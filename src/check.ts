@@ -10,6 +10,7 @@ import {
   extractNumerals,
   hasNumeral,
   normalizeNumeralText,
+  trimDecimalZeros,
   stripHtmlComments,
   type Unit,
   TOKEN_RE,
@@ -440,7 +441,7 @@ export function runCheck(
     let t = normCache.get(id);
     if (t === undefined) {
       const raw = textOf(id);
-      t = raw === null ? null : normalizeNumeralText(sourceTextWithoutPassageLabels(raw));
+      t = raw === null ? null : trimDecimalZeros(normalizeNumeralText(sourceTextWithoutPassageLabels(raw)));
       normCache.set(id, t);
     }
     return t;
@@ -459,7 +460,8 @@ export function runCheck(
         const texts = cited.map(normOf).filter((t): t is string => t !== null);
         if (!texts.length) continue;
         for (const n of nums) {
-          if (!texts.some((t) => hasNumeral(t, n))) {
+          const bare = trimDecimalZeros(n);
+          if (!texts.some((t) => hasNumeral(t, bare))) {
             numeralIssues.push({ file: a.file, claim: claim.trim().slice(0, 120), numeral: n, sourceIds: cited });
           }
         }

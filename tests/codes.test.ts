@@ -133,6 +133,42 @@ describe("extractCodes — real codes", () => {
   });
 });
 
+describe("extractCodes — where aggregators actually print codes (live: jwpei.fr, issue #77)", () => {
+  const jw = { lang: "fr", region: "fr", now: NOW, merchant: "jwpei" };
+  const en = { lang: "en", region: "us", now: NOW, merchant: "jwpei" };
+
+  it("reads the code under a reveal button (fr.coupert.com: 'Voir le code')", () => {
+    const text = "### Code promo JW PEI : 12 % de remise sur TOUT le site\nDernière économie : il y a 0 min\nVoir le code\nRC12\nCapture de validation";
+    expect(codesOf(extractCodes(text, jw))).toEqual(["RC12"]);
+  });
+
+  it("reads the code a shopper report names (dontpayfull.com, shopilo.fr)", () => {
+    expect(codesOf(extractCodes('On Oct 27, 2026 Anika T. tested the code "HELLO10" at checkout on jwpei.com.', en))).toEqual(["HELLO10"]);
+    expect(codesOf(extractCodes('On Nov 24, 2026 max896tink successfully applied the code "HELLO10" via DontPayFull extension.', en))).toEqual(["HELLO10"]);
+    expect(codesOf(extractCodes("Le 28 nov. 2026, marieaimelegrand a testé le code « 26BF12 » au moment du paiement sur jwpei.fr.", jw))).toEqual(["26BF12"]);
+    expect(codesOf(extractCodes("Le 25 nov. 2026, nadia-bensaid a trouvé le code « 26BF15 » sur JW PEI.", jw))).toEqual(["26BF15"]);
+  });
+
+  it("reads every code of a chained pair (jwpei.fr's own banner)", () => {
+    const text = "Cyber Monday | Livraison standard offerte pendant 24 h + Jusqu’à -50 % avec les codes 26BF12 / 26BF15*";
+    expect(codesOf(extractCodes(text, jw))).toEqual(["26BF12", "26BF15"]);
+    expect(codesOf(extractCodes("Up to 45% Off with Code 26BF12 or 26BF15 this week.", en))).toEqual(["26BF12", "26BF15"]);
+    // A chained word with no digit is the sentence going on, not a code.
+    expect(codesOf(extractCodes("Use code SAVE10 or WELCOME at checkout.", en))).toEqual(["SAVE10"]);
+  });
+
+  it("never reads what a shopper SAVED as the code's discount (jwpei.valuecom.com)", () => {
+    const [m] = extractCodes("A US shopper saved $12.6 using code JW12", en);
+    expect(m).toMatchObject({ code: "JW12" });
+    expect(m).not.toHaveProperty("discount");
+    const [avg] = extractCodes("Utilisez le code RC12. Économies moyennes : 15,93€", jw);
+    expect(avg).not.toHaveProperty("discount");
+    // …while the imperative still names one.
+    expect(extractCodes("Save $10 with code TENOFF10 today.", en)[0]).toMatchObject({ discount: "$10" });
+    expect(extractCodes("Économisez 10 € avec le code DIXEUROS10.", jw)[0]).toMatchObject({ discount: "10 €" });
+  });
+});
+
 describe("extractCodes — decoys", () => {
   const none = (text: string, opts: ExtractOptions = fr) => expect(codesOf(extractCodes(text, opts)), text).toEqual([]);
 
@@ -165,6 +201,36 @@ describe("extractCodes — decoys", () => {
 
   it("never reads a bare 'code' in a technical sense as a coupon", () => {
     none("Error code E404 occurred; the HTTP status code ABCD was logged.", { lang: "en", now: NOW });
+  });
+
+  // The cases below are a live `--mode deals` run on jwpei.fr (issue #77): 25
+  // candidates, about six of them real.
+  const jw = { lang: "fr", region: "fr", now: NOW, merchant: "jwpei" };
+  const en = { lang: "en", region: "us", now: NOW, merchant: "jwpei" };
+
+  it("never takes the visible tail of a masked code (live: dontpayfull.com's '***LLO10')", () => {
+    none("### JW PEI Discount Code: Save 10%\nEnds Dec 6, 2026\nShow promo code\n***LLO10\n*see terms", en);
+    none("Show promo code ***6BF12 and promo code ***FF10%", en);
+    // Bold is not a mask.
+    expect(codesOf(extractCodes("Use promo code **SAVE10** today.", en))).toEqual(["SAVE10"]);
+  });
+
+  it("reads 'code promotionnel' as a keyword, not as a code (live: trustdeals.fr)", () => {
+    none("### UTILISEZ LE CODE PROMOTIONNEL JW PEI : économisez 10% sur tout le site, sans minimum d’achat !", jw);
+  });
+
+  it("reads a capitalised name after a bare keyword as another shop (live: fr.promocodie.com's related stores)", () => {
+    none("Code Promo Aquadesigner\nCode Promo Infinity\nCode Promo Apo24\nCode Promo Powerfood", jw);
+    // An all-caps code with a digit still reads.
+    expect(codesOf(extractCodes("Code promo AFF15 : 15 € de remise dès 129 € d’achat.", jw))).toEqual(["AFF15"]);
+  });
+
+  it("drops a padded list of generic guesses (live: dealrated.com)", () => {
+    none("JW PEI might also employ these frequently utilized coupon codes:\nFALL, SPRING, FRIEND, WELCOME, WELCOME10, WELCOME20, SAVE10", en);
+  });
+
+  it("never reads a letter run that goes on in an accented letter as a code", () => {
+    none("Voir le code\nDONNÉES D’UTILISATION", jw);
   });
 
   it("rejects a product name repeated outside any keyword window", () => {

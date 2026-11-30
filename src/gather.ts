@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { merchantOf, namesMerchant } from "./codes.js";
+import { siteBannerText } from "./banner.js";
 import { VERSION, RECALL_FLOORS, PAGES_PER_DEPTH, WEB_BREADTH_PER_DEPTH } from "./types.js";
 import type {
   BackendKind,
@@ -526,10 +528,18 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // web search per domain (cap 3) so the primary source is actually retrieved —
   // keyless discovery otherwise surfaced 0/5 must-hit vendor docs in the eval.
   // Deterministic: results still come from real searches, no synthetic URLs.
+  //
+  // Under the `light` profile `auto` picks whenever --web-results is passed,
+  // there is no discovery engine left to run them on, and the flag used to be
+  // a silent no-op on the very route the skill documents it for (issue #77).
+  // Naming the hosts IS asking for those searches, so they run on the keyless
+  // engines anyway. A `--search light` the caller typed is kept as typed.
   const seedDomains = hostList(options.seedDomains ?? []).slice(0, 3);
   const excludeDomains = hostList(options.excludeDomains);
-  if (seedDomains.length && webBackends.length > 0 && !explicit) {
-    const cascade = options.webEngine === "auto" ? [...DISCOVERY] : DISCOVERY.filter((d) => webBackends.includes(d));
+  const autoLight = profile === "light" && (options.search ?? "auto") === "auto";
+  const seedRan = seedDomains.length > 0 && !explicit && (webBackends.length > 0 || autoLight);
+  if (seedRan) {
+    const cascade = options.webEngine === "auto" || webBackends.length === 0 ? [...DISCOVERY] : DISCOVERY.filter((d) => webBackends.includes(d));
     const kw = rankedKeywords(options.question).slice(0, 4).join(" ");
     const seedResults = await Promise.all(
       seedDomains.map((d) => {
@@ -589,7 +599,18 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       docExtractorUse.set(k, (docExtractorUse.get(k) ?? 0) + 1);
     }
   };
-  const extractOpts = { acceptLanguage, firecrawl: options.firecrawl, browser };
+  // A deals run reads the shop's own announcement bar too (src/banner.ts): the
+  // main-content reader drops it as chrome, and it is where the shop prints the
+  // code of the week. That needs the raw HTML, so a deals run keeps it.
+  const dealsMerchant = options.mode === "deals" ? merchantOf(options.question) : undefined;
+  const extractOpts = { acceptLanguage, firecrawl: options.firecrawl, browser, ...(dealsMerchant ? { keepHtml: true } : {}) };
+  const isSeed = (url: string): boolean => {
+    const d = domainOf(url);
+    return seedDomains.some((s) => d === s || d.endsWith("." + s));
+  };
+  // Only on the merchant's OWN pages: an aggregator's bar advertises its app.
+  const shopBanner = (url: string, html: string | undefined): string =>
+    dealsMerchant && html && (namesMerchant(domainOf(url), dealsMerchant) || isSeed(url)) ? siteBannerText(html) : "";
   // Declared AFTER everything it closes over (`cacheHits`, `tallyExtractor`,
   // `extractOpts`): as a `const` arrow it would hit the temporal dead zone if it
   // were ever called from above this line.
@@ -906,7 +927,8 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       }
 
       if (text && !junk) {
-        it.text = text;
+        const banner = shopBanner(it.url, res.html);
+        it.text = banner && !text.includes(banner.split("\n")[0]!) ? `Site banner:\n${banner}\n\n${text}` : text;
         it.fullText = true;
         if (!it.snippet) it.snippet = bestExcerpt(text, options.question);
         if ((!it.title || it.title === it.url) && title) it.title = title;
@@ -958,24 +980,31 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
     // review of lens implantation in infants ranked with the Carlevale papers
     // because it shared "intraocular", "lens", "outcomes" and "complications".
     const named = namedTerms(options.question);
+    // A deals run is about ONE shop, and the shop's name is spelt every way
+    // there is: the question says "jwpei.fr", coupons.com says "jw-pei", the
+    // pages say "JW PEI". No term of the question matches the last two, so a
+    // JW PEI coupon page was flagged off-topic and cleared by `drop --where
+    // offtopic` (issue #77). A page that names the merchant, spacing and case
+    // aside, is on topic.
+    const namesTheMerchant = new Set(
+      dealsMerchant
+        ? withContent.filter((it) => namesMerchant(`${it.title ?? ""} ${it.url} ${it.text || it.snippet || ""}`, dealsMerchant)).map((it) => it.url)
+        : [],
+    );
     const contentMax = Math.max(1e-9, ...rawContent);
     const rrfMax = Math.max(1e-9, ...withContent.map((it) => it.score));
     const years = withContent.map((it) => it.meta?.year).filter((y): y is number => typeof y === "number");
     const minYear = years.length ? Math.min(...years) : 0;
     const maxYear = years.length ? Math.max(...years) : 0;
-    const isSeedDomain = (url: string): boolean => {
-      const d = domainOf(url);
-      return seedDomains.some((s) => d === s || d.endsWith("." + s));
-    };
     withContent.forEach((it, i) => {
       const content = rawContent[i]! / contentMax;
       const rrfN = it.score / rrfMax;
       // A seeded primary domain is ranked as primary (≥0.95) regardless of the
       // route it arrived by — the agent named that host explicitly, which is a
       // judgment from someone who can read, unlike anything the engine has.
-      const trust = Math.max(trustScore(it.url, it.backend), isSeedDomain(it.url) ? 0.95 : 0);
+      const trust = Math.max(trustScore(it.url, it.backend), isSeed(it.url) ? 0.95 : 0);
       const recency = recencyScore(it.meta, minYear, maxYear);
-      const missesNamed = named.length > 0 && !(matchedByUrl.get(it.url) ?? []).some((t) => named.includes(t));
+      const missesNamed = named.length > 0 && !namesTheMerchant.has(it.url) && !(matchedByUrl.get(it.url) ?? []).some((t) => named.includes(t));
       it.score = Number(((0.45 * rrfN + 0.35 * content + 0.15 * trust + 0.05 * recency) * (missesNamed ? NAMED_MISS_FACTOR : 1)).toFixed(6));
       // Keep the COMPONENTS, not just the blend. Without them a weighting can
       // only be evaluated by re-running, and two runs never return the same
@@ -1002,7 +1031,9 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
     // from emptying itself.
     const isDisambiguation = (it: RawSource): boolean => /^.{0,80}?\bmay (also )?refer to\b/i.test((it.text || "").trim());
     const floor = Math.min(RECALL_FLOORS[options.depth], options.maxSources ?? Number.POSITIVE_INFINITY);
-    const { kept, dropped } = applyRelevanceFloor(withContent, (it) => (isDisambiguation(it) ? [] : (matchedByUrl.get(it.url) ?? [])), bm25.queryTerms, floor);
+    const matchedOf = (it: RawSource): string[] =>
+      isDisambiguation(it) ? [] : namesTheMerchant.has(it.url) ? [dealsMerchant!, ...(matchedByUrl.get(it.url) ?? [])] : (matchedByUrl.get(it.url) ?? []);
+    const { kept, dropped } = applyRelevanceFloor(withContent, matchedOf, bm25.queryTerms, floor);
     const floorDropped = dropped.length;
     // What survives the floor can still be off-topic: an item the floor's
     // safety valve put back, or one matching only a stray term of a longer
@@ -1022,9 +1053,10 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
         const matched = (matchedByUrl.get(it.url) ?? []).filter((t) => /\p{L}/u.test(t));
         const content = it.meta?.rank?.content ?? 0;
         const off =
-          isDisambiguation(it) ||
-          matched.length === 0 ||
-          (alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT);
+          !namesTheMerchant.has(it.url) &&
+          (isDisambiguation(it) ||
+            matched.length === 0 ||
+            (alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT));
         if (off) it.offTopic = true;
         else delete it.offTopic;
       }
@@ -1166,7 +1198,12 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
             `(+${OVERSHOOT[options.depth] ?? 10} overshoot). They were never retrieved, so they are not in this dossier: raise --max-sources or --depth to reach them.`,
         ]
       : []),
-    ...(seedDomains.length ? [`Ran a targeted site: search for seed domain(s): ${seedDomains.join(", ")}.`] : []),
+    ...(seedRan
+      ? [
+          `Ran a targeted site: search for seed domain(s): ${seedDomains.join(", ")}` +
+            (webBackends.length === 0 ? ` — on the keyless engines, which --search light otherwise leaves off: --seed-domains asked for it.` : "."),
+        ]
+      : []),
     ...(gapNote ? [gapNote] : []),
     ...(explicit
       ? [
@@ -1224,9 +1261,9 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       ? [
           `--search light: the keyless scraped cascade and SearXNG are OFF (the web-search lane is the discovery). ` +
             `Firecrawl still extracts. Use --search full to fuse the keyless engines in as well.`,
-          ...(seedDomains.length
+          ...(seedDomains.length && !seedRan
             ? [
-                `--seed-domains needs a discovery engine to run its site: queries; --search light has none. Use --search full, or pass those pages in --web-results.`,
+                `--seed-domains was NOT searched: --search light (as typed) runs no discovery engine for its site: queries. Use --search full, or pass those pages in --web-results.`,
               ]
             : []),
           ...((options.rounds ?? 1) >= 2 ? [`--rounds 2 needs a discovery engine for its gap search; --search light has none. Use --search full.`] : []),

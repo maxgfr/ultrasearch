@@ -45,6 +45,8 @@ const KEYWORDS = [
   "code de remise",
   "code remise",
   "code avantage",
+  "codes promotionnels",
+  "code promotionnel",
   "codes promo",
   "code promo",
   // de
@@ -80,10 +82,15 @@ const KEYWORDS = [
   "kupon",
 ].sort((a, b) => b.length - a.length);
 
-// "use code X", "avec le code X", "mit dem Code X", "con el código X", "z kodem X".
+// "use code X", "avec le code X", "mit dem Code X", "con el código X", "z kodem X",
+// "avec les codes X / Y". Also the verbs of a deal site's own reveal button and
+// its shopper reports — "Voir le code RC12", "tested the code "HELLO10"", "a
+// testé le code « 26BF12 »" — which is where an aggregator actually prints the
+// code: measured on fr.coupert.com, whose three best codes sat only there.
 const LEAD =
-  "(?:use|using|with|enter|apply|redeem|avec|grâce au|grace au|via|utilise[rz]?|saisi(?:ssez|r)|entrez|tape[rz]?|mit|gib|nutze|usa(?:ndo)?|con|inserisci|met|gebruik|z|użyj|com)" +
-  "(?:\\s+(?:the|le|la|dem|den|el|il|lo|de|o))?\\s+(?:code|codice|código|codigo|kod(?:em)?)";
+  "(?:use|using|with|enter|apply|applied|redeem|tested|tried|show|reveal|copy|avec|grâce au|grace au|via|utilise[rz]?|saisi(?:ssez|r)|entrez|tape[rz]?|" +
+  "testé|teste|appliqué|applique|trouvé|trouve|essayé|voir|copier|mit|gib|nutze|usa(?:ndo)?|con|inserisci|met|gebruik|z|użyj|com)" +
+  "(?:\\s+(?:the|le|la|les|dem|den|die|el|il|lo|de|o))?\\s+(?:codes?|codice|código|codigo|kod(?:em)?)";
 
 // Discount-adjacent words that look like codes when a heading is in capitals.
 const STOP_TOKENS = new Set([
@@ -91,6 +98,11 @@ const STOP_TOKENS = new Set([
   "CODES",
   "PROMO",
   "PROMOS",
+  "PROMOTION",
+  "PROMOTIONS",
+  "PROMOTIONAL",
+  "PROMOTIONNEL",
+  "PROMOTIONNELS",
   "COUPON",
   "COUPONS",
   "VOUCHER",
@@ -217,7 +229,21 @@ const KEYWORD_RE = new RegExp(`${BOUNDARY_BEFORE}(?:${KEYWORDS.map(escapeRegExp)
 const HAS_KEYWORD = new RegExp(KEYWORD_RE.source, "iu"); // non-global: safe to .test()
 const LEAD_RE = new RegExp(`${BOUNDARY_BEFORE}${LEAD}(?![\\p{L}\\p{N}])|${BOUNDARY_BEFORE}code\\s*[:：]`, "giu");
 // What may sit between a keyword and its code: punctuation, quotes, emphasis.
-const STRONG_RE = /^[\s:：=\-–—>»«"“”„'‘’*`([]{0,6}([A-Za-z0-9][A-Za-z0-9_-]{3,19})(?![A-Za-z0-9_-]|\.\.|…)/u; // "IMAG…" is a truncated code, never a code
+// The token may not run on into another letter of any script: "DONNÉES" is not
+// the code "DONN". And "IMAG…" is a truncated code, never a code.
+const STRONG_RE = /^[\s:：=\-–—>»«"“”„'‘’*`([]{0,6}([A-Za-z0-9][A-Za-z0-9_-]{3,19})(?![\p{L}\p{N}_-]|\.\.|…)/u;
+// A code shown with its head masked ("Show promo code ***LLO10" on
+// dontpayfull.com): what is left is the tail of a code, and a tail is never a
+// code. Three stars, or two left unclosed — "**SAVE10**" is markdown bold.
+const MASKED_LEAD = /\*{3,}$/;
+// "avec les codes 26BF12 / 26BF15": the codes a strong one is chained to.
+const CHAINED_RE = /^\s*(?:\/|,|&|\+|or|ou|et|and|oder|of|o|y)\s*([A-Za-z0-9][A-Za-z0-9_-]{3,19})(?![\p{L}\p{N}_-]|\.\.|…)/iu;
+// "codes: FALL, SPRING, FRIEND, WELCOME, …" — four or more in a comma run is a
+// list of guesses an aggregator pads its page with, not codes anyone printed.
+const GUESS_LIST_RE = /^(?:\s*,\s*[A-Za-z0-9][A-Za-z0-9_-]{2,19}){3,}/u;
+// "Code Promo Apo24": a capitalised word after a bare keyword is another shop's
+// name — an aggregator's list of related stores — not a code.
+const BRAND_WORD = /^[A-Z][a-z]+\d*$/;
 const QUOTED_RE = /(?:\*\*|__|["“”«»„'‘’`])\s*([A-Za-z0-9][A-Za-z0-9_-]{3,19})\s*(?:\*\*|__|["“”«»'‘’`])/gu;
 const WEAK_WINDOW = 60;
 const REPEAT_WINDOW = 80;
@@ -385,6 +411,13 @@ const AMOUNT_RE = new RegExp(AMOUNT, "giu");
 const MIN_UNACCENTED = `des\\s*${AMOUNT}(?=\\s*(?:d['’]achats?|de commande|minimum))`;
 const MIN_RE = new RegExp(`${BOUNDARY_BEFORE}(?:${MIN_MARKER}\\s*${AMOUNT}|${MIN_UNACCENTED})`, "giu");
 const PERCENT_RE = /(?<![\d.,])(\d{1,2}(?:[.,]\d)?)\s?%/g;
+// What a shopper SAVED is a report about one basket, not the code's discount:
+// "A US shopper saved $12.6 using code JW12" made JW12 a "$12.6" code.
+// Past tense and averages only — "save $10 with code X" is a discount.
+const SAVED_MARKER =
+  "(?:saved|saving|savings|average savings?|avg\\.? savings?|économisée?s?|economisee?s?|économies moyennes|economies moyennes|" +
+  "gespart|ersparnis|ahorr(?:ó|o|aron)|risparmiat[oi])(?![\\p{L}])";
+const SAVED_RE = new RegExp(`${BOUNDARY_BEFORE}${SAVED_MARKER}\\s*(?:of|de|:|up to|jusqu['’]à)?\\s*${AMOUNT}`, "giu");
 const FREE_SHIPPING_RE =
   /livraison (?:offerte|gratuite)|frais de port (?:offerts|gratuits)|free (?:shipping|delivery|postage)|versandkostenfrei|kostenlose[rn]? versand|gratis versand|env[ií]o gratis|envio gratuito|spedizione gratuita|gratis verzending|darmowa dostawa/i;
 
@@ -404,6 +437,7 @@ function readDiscount(window: string): { discount?: string; minSpend?: string } 
     out.minSpend ??= formatAmount(amount);
     minSpans.push([m.index!, m.index! + m[0].length]);
   }
+  for (const m of window.matchAll(SAVED_RE)) minSpans.push([m.index!, m.index! + m[0].length]);
   const insideMin = (i: number) => minSpans.some(([a, b]) => i >= a && i < b);
   const hits: { at: number; value: string }[] = [];
   for (const m of window.matchAll(PERCENT_RE)) if (!insideMin(m.index!)) hits.push({ at: m.index!, value: `${m[1]!.replace(",", ".")}%` });
@@ -516,11 +550,14 @@ export function extractCodes(text: string, opts: ExtractOptions): CodeMention[] 
   if (!text) return [];
   // `applied` = introduced by a verb that applies a code ("use code", "avec le
   // code promo"), as opposed to a bare keyword ("les codes promo ASOS").
-  const leads = [...text.matchAll(LEAD_RE)].map((m) => ({ start: m.index!, end: m.index! + m[0].length }));
-  const anchors: { end: number; applied: boolean }[] = leads.map((l) => ({ end: l.end, applied: true }));
+  // A plural lead ("utiliser les codes promo ASOS") talks about codes in
+  // general: it applies none, so a bare word after it is still a brand. It only
+  // reads "avec les codes 26BF12 / 26BF15", whose codes carry a digit.
+  const leads = [...text.matchAll(LEAD_RE)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, plural: /s$/i.test(m[0]) }));
+  const anchors: { end: number; applied: boolean }[] = leads.map((l) => ({ end: l.end, applied: !l.plural }));
   for (const m of text.matchAll(KEYWORD_RE)) {
     const [start, end] = [m.index!, m.index! + m[0].length];
-    anchors.push({ end, applied: leads.some((l) => l.end > start && l.end <= end) });
+    anchors.push({ end, applied: leads.some((l) => !l.plural && l.end > start && l.end <= end) });
   }
   if (!anchors.length) return [];
   anchors.sort((a, b) => a.end - b.end);
@@ -528,12 +565,30 @@ export function extractCodes(text: string, opts: ExtractOptions): CodeMention[] 
   const found: { code: string; at: number; strength: CodeMention["strength"] }[] = [];
   for (const { end, applied } of anchors) {
     const strong = STRONG_RE.exec(text.slice(end, end + 40));
-    // A bare word straight after a keyword names a brand ("codes promo ASOS");
-    // it is a code only with a digit, a separator or quotes, or a verb applying it.
-    const bareWord = !!strong && !applied && !/\d/.test(strong[1]!) && !/\S/.test(strong[0].slice(0, -strong[1]!.length));
+    const lead = strong ? strong[0].slice(0, -strong[1]!.length) : "";
+    const tokenEnd = strong ? end + strong[0].length : end;
+    // A bare word straight after a keyword names a brand ("codes promo ASOS",
+    // "Code Promo Apo24"); it is a code only with a digit, a separator or
+    // quotes, or a verb applying it — and a capitalised word is a name even
+    // with a digit.
+    const bareWord = !!strong && !applied && !/\S/.test(lead) && (!/\d/.test(strong[1]!) || BRAND_WORD.test(strong[1]!));
+    const masked = MASKED_LEAD.test(lead.trimEnd()) || (/(?<!\*)\*\*$/.test(lead.trimEnd()) && !text.startsWith("**", tokenEnd));
+    if (strong && masked) continue;
+    if (strong && GUESS_LIST_RE.test(text.slice(tokenEnd, tokenEnd + 200))) continue;
     const code = strong && !bareWord ? acceptToken(strong[1]!, opts.merchant) : undefined;
     if (code) {
-      found.push({ code, at: end + strong!.index + strong![0].length - strong![1]!.length, strength: "strong" });
+      found.push({ code, at: tokenEnd - strong![1]!.length, strength: "strong" });
+      // "avec les codes 26BF12 / 26BF15": each chained code carries a digit, so
+      // "… or VOIR" never joins the chain.
+      let at = tokenEnd;
+      for (let i = 0; i < 3; i++) {
+        const next = CHAINED_RE.exec(text.slice(at, at + 40));
+        if (!next || !/\d/.test(next[1]!)) break;
+        const chained = acceptToken(next[1]!, opts.merchant);
+        if (!chained) break;
+        at += next[0].length;
+        found.push({ code: chained, at: at - next[1]!.length, strength: "strong" });
+      }
       continue;
     }
     const window = text.slice(end, end + WEAK_WINDOW);
@@ -587,6 +642,16 @@ export function extractCodes(text: string, opts: ExtractOptions): CodeMention[] 
 }
 
 /**
+ * Whether a text names the merchant, spacing and case aside: "JW PEI",
+ * "jw-pei" and "jwpei.fr" all name `jwpei`. A merchant that folds to fewer
+ * than three characters names nothing — "h" is in every page.
+ */
+export function namesMerchant(text: string, merchant: string): boolean {
+  const m = foldText(merchant);
+  return m.length >= 3 && foldText(text).includes(m);
+}
+
+/**
  * Fold the codes a source's text presents into its meta, alongside any a
  * backend already recorded (Pepper's own voucher field). Idempotent: running it
  * again over the same text changes nothing, which is what lets `merge`
@@ -601,7 +666,7 @@ export function extractCodes(text: string, opts: ExtractOptions): CodeMention[] 
  * codes page never repeats its name in the body (boulanger.com's doesn't).
  */
 export function annotateCodes(text: string, meta: SourceMeta | undefined, opts: ExtractOptions, about = ""): SourceMeta | undefined {
-  if (opts.merchant && !foldText(`${about} ${text}`).includes(foldText(opts.merchant))) return meta;
+  if (opts.merchant && !namesMerchant(`${about} ${text}`, opts.merchant)) return meta;
   const extracted = extractCodes(text, opts);
   if (!extracted.length) return meta;
   const merged = new Map<string, CodeMention>();

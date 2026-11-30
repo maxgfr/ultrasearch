@@ -365,6 +365,47 @@ describe("E6b: --seed-domains issues targeted site: web searches", () => {
     expect(r.manifest.notes.join(" ")).toMatch(/seed domain/i);
     rmSync(dir, { recursive: true, force: true });
   });
+
+  // Live (issue #77): `--web-results` makes `auto` resolve to `light`, which
+  // runs no discovery engine — and the seed search silently did not happen,
+  // while the notes still said "Ran a targeted site: search".
+  const seedRun = async (search?: "light") => {
+    const DDG = `
+<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.jwpei.fr%2Fpages%2Fcodes">JW PEI codes</a><a class="result__snippet">code promo jwpei</a>`;
+    const spy = installFetchMock((url) => {
+      if (url.includes("/search/page")) return { body: JSON.stringify({ pages: [] }), contentType: "application/json" };
+      if (url.includes("duckduckgo.com")) return { body: DDG };
+      if (url.includes("jwpei.fr") || url.includes("hits.test")) return { body: "<p>Code promo jwpei.fr : avec le code HELLO10, 10 % de réduction.</p>" };
+      return undefined;
+    });
+    const dir = mkdtempSync(join(tmpdir(), "us-seed-light-"));
+    const r = await runGather(
+      opts({
+        question: "code promo jwpei.fr",
+        webResults: [{ url: "https://hits.test/jwpei" }],
+        seedDomains: ["jwpei.fr"],
+        ...(search ? { search } : {}),
+        out: dir,
+      }),
+    );
+    const siteQueries = spy.mock.calls.map((c) => decodeURIComponent(String(c[0]))).filter((u) => /site:jwpei\.fr/.test(u));
+    rmSync(dir, { recursive: true, force: true });
+    return { siteQueries, notes: r.manifest.notes.join("\n") };
+  };
+
+  it("still runs the site: search when --web-results made the profile light", async () => {
+    const { siteQueries, notes } = await seedRun();
+    expect(siteQueries.length).toBeGreaterThan(0);
+    expect(notes).toMatch(/Ran a targeted site: search for seed domain\(s\): jwpei\.fr — on the keyless engines/);
+    expect(notes).not.toMatch(/was NOT searched/);
+  });
+
+  it("keeps a typed --search light as typed, and says the seed search did not run", async () => {
+    const { siteQueries, notes } = await seedRun("light");
+    expect(siteQueries).toEqual([]);
+    expect(notes).toMatch(/--seed-domains was NOT searched/);
+    expect(notes).not.toMatch(/Ran a targeted site: search/);
+  });
 });
 
 describe("E7: web cascade fuses multiple engines at standard/deep, short-circuits at summary", () => {

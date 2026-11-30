@@ -293,6 +293,51 @@ describe("gather — off-topic flag", () => {
     expect(r.sources.filter((s) => s.offTopic).map((s) => s.url)).toEqual(["https://llm-eval.test/"]);
     rmSync(dir, { recursive: true, force: true });
   });
+
+  // Live (issue #77): `code promo jwpei.fr` flagged coupons.com's JW PEI page —
+  // English, "JW PEI" spaced, "coupon" for "promo" — and `drop --where
+  // offtopic` cleared it.
+  it("deals: a page naming the merchant, spacing and case aside, is never flagged", async () => {
+    const dir = scratch();
+    const fr = (n: number) =>
+      `<title>Code promo jwpei.fr ${n}</title><article><p>${"Code promo jwpei.fr : 10 % de réduction avec le code promo HELLO10 sur jwpei.fr, valable sur tout le site. ".repeat(6)}</p></article>`;
+    installFetchMock(
+      routes([
+        ["deals-a.test", { body: fr(1) }],
+        ["deals-b.test", { body: fr(2) }],
+        ["deals-c.test", { body: fr(3) }],
+        [
+          "coupons.test",
+          {
+            body: `<title>15% OFF JW PEI Discount Codes</title><article><p>${"Shoppers who sign up for the JW PEI newsletter get 15% off their first handbag order. ".repeat(4)}</p></article>`,
+          },
+        ],
+        [
+          "other-shop.test",
+          {
+            body: `<title>Garden furniture</title><article><p>${"Teak garden furniture weathers to silver grey within a year outdoors. ".repeat(4)}</p></article>`,
+          },
+        ],
+      ]),
+    );
+    const r = await runGather({
+      question: "code promo jwpei.fr",
+      mode: "deals",
+      depth: "standard",
+      perSource: 6,
+      lang: "fr",
+      webEngine: "auto",
+      excludeDomains: [],
+      json: false,
+      backends: ["host"],
+      webResults: ["deals-a", "deals-b", "deals-c", "coupons", "other-shop"].map((h) => ({ url: `https://${h}.test/jw-pei` })),
+      out: dir,
+    });
+    const coupons = r.sources.find((s) => s.url === "https://coupons.test/jw-pei");
+    expect(coupons).toBeDefined();
+    expect(coupons!.offTopic).toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 // A real run flagged SecretBench (a secret-detection dataset paper) as off-topic

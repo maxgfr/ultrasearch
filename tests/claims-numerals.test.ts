@@ -113,6 +113,31 @@ describe("check — numerals-absent-from-source heuristic", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  // Live (issue #77): jwpei.fr prints "9,9 €"; the report said "9,90 €".
+  it("a decimal's trailing zeros are the same figure, both ways round", () => {
+    for (const [source, claim] of [
+      ["Frais de Livraison Standard : 9,9 €", "La livraison standard coûte 9,90 € [S1]."],
+      ["Standard delivery costs 9.90 EUR.", "Standard delivery costs 9.9 EUR here [S1]."],
+      ["The fee is 15 EUR flat.", "The fee is 15.00 EUR flat today [S1]."],
+    ]) {
+      const dir = scratch();
+      writeFixtureDossier(dir, 1);
+      extract(dir, "S1", `# S1\n${source}\n`);
+      report(dir, `# X\n${claim}`);
+      expect(runCheck(dir).numeralIssues ?? [], claim).toEqual([]);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("trailing-zero trimming never makes a different figure match", () => {
+    const dir = scratch();
+    writeFixtureDossier(dir, 1);
+    extract(dir, "S1", "# S1\nThe price is 9.95 EUR, version 1.10.0.\n");
+    report(dir, "# X\nThe price is 9.90 EUR in this shop [S1].");
+    expect((runCheck(dir).numeralIssues ?? []).map((i) => i.numeral)).toEqual(["9.90"]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("skips numerals when the cited extract file is missing (unknown, not absent)", () => {
     const dir = scratch();
     writeFixtureDossier(dir, 1);
