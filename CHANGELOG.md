@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+# [1.48.0](https://github.com/maxgfr/ultrasearch/compare/v1.47.2...v1.48.0) (2026-11-30)
+
+
+### Features
+
+* **harness:** opt-in multi-harness search and wall rescue; read dated code tests ([#80](https://github.com/maxgfr/ultrasearch/issues/80)) ([c14a4cf](https://github.com/maxgfr/ultrasearch/commit/c14a4cff894160b854d96630fa58177ba6ac543e)), closes [#79](https://github.com/maxgfr/ultrasearch/issues/79)
+
 ## [1.47.2](https://github.com/maxgfr/ultrasearch/compare/v1.47.1...v1.47.2) (2026-11-30)
 
 
