@@ -43,6 +43,9 @@ export type BackendKind =
   | "generic"
   | "fixture"
   | "host"
+  // Other agent CLIs' own web search (`--harnesses`, src/harness.ts): the
+  // run's queries, run by Claude Code / Codex / OpenCode on the user's machine.
+  | "harness"
   // A document read off the local filesystem (`ingest --files`). Deliberately
   // absent from ALL_BACKENDS below: it is a provenance label, not something a
   // run can be pointed at, so `--backends file` stays an error.
@@ -74,6 +77,7 @@ export const ALL_BACKENDS: readonly BackendKind[] = [
   "generic",
   "fixture",
   "host",
+  "harness",
 ];
 
 // The seven report shapes. Each maps to a ModeProfile (backend priority +
@@ -279,6 +283,10 @@ export interface WebSearchHit {
   // `ingest` only: read the text from `url` but CITE this page — the per-hit
   // form of `fetch --cite-url`, for an endpoint whose document you already know.
   citeUrl?: string;
+  // The page's text as the agent's OWN reader got it (its web fetch tool), for
+  // a page the built-in reader is refused: used only when the page is walled,
+  // and marked `textVia: "agent"` / `relayed` — never mistaken for a fetch.
+  text?: string;
 }
 
 // Optional, backend-specific metadata carried on a source.
@@ -296,7 +304,8 @@ export interface SourceMeta {
   htmlUrl?: string; // arxiv: the /html/<id> full-text URL
   absUrl?: string; // arxiv: the /abs/<id> abstract page (hydration fallback)
   waybackSnapshot?: string; // timestamp of the Wayback snapshot a dead link was recovered from
-  textVia?: string; // API endpoint the text was hydrated from when the landing page was walled (the source url stays the page)
+  textVia?: string; // API endpoint the text was hydrated from when the landing page was walled (the source url stays the page); "agent" / "harness:<name>" for a page another reader got past a wall
+  relayed?: boolean; // the text came through a model (an agent's or a harness's retelling), not a fetch: confirm before citing
   foundBy?: number; // independent backend lists that surfaced this source (cross-engine corroboration)
   alsoAt?: string[]; // other addresses of the same paper (same DOI / PMID / PMCID), merged into this source
   // The score's components, kept so a re-weighting can be replayed exactly
@@ -390,6 +399,7 @@ export interface CodeMention {
   minSpend?: string; // "50 €"
   expires?: string; // ISO date, YYYY-MM-DD
   expired?: boolean; // the source itself marks the code expired
+  workedOn?: string; // ISO date a shopper report says the code was applied ("Le 28 nov. 2026, X a testé le code « Y »" + "appliqué")
   context?: string; // the words around it, for the reader
 }
 
@@ -446,6 +456,8 @@ export interface GatherOptions {
   since?: string; // recency filter where a backend supports it
   excludeDomains: string[];
   seedDomains?: string[]; // --seed-domains: primary hosts to also search with `site:` and rank as primary
+  harnesses?: string; // --harnesses: none | auto | claude,codex,opencode — other agent CLIs to search with and to read walled pages
+  harnessUse?: string[]; // the harnesses --harnesses resolved to (set by runGather)
 
   concurrency?: number; // in-flight page hydration fetches (default 6)
   rounds?: number; // retrieval rounds; ≥2 enables a gap-driven follow-up web search

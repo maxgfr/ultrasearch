@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { merchantOf, namesMerchant } from "./codes.js";
 import { siteBannerText } from "./banner.js";
+import { detectHarness, type HarnessName, readVia, resolveHarnesses } from "./harness.js";
 import { VERSION, RECALL_FLOORS, PAGES_PER_DEPTH, WEB_BREADTH_PER_DEPTH } from "./types.js";
 import type {
   BackendKind,
@@ -346,6 +347,7 @@ export function ignoredByExplicitBackends(options: GatherOptions): string[] {
   // The loudest one: the agent went and ran its own web search, and pinning the
   // backends threw every hit away unless "host" is in the pinned set.
   if (options.webResults?.length && !options.backends.includes("host")) out.push("--web-results");
+  if (options.harnessUse?.length && !options.backends.includes("harness")) out.push("--harnesses");
   return out;
 }
 
@@ -395,8 +397,14 @@ export function resolveBackends(options: GatherOptions, mode: ModeProfile): Back
   // The lane runs whenever the agent supplied hits, whatever the mode profile
   // listed. It searched already; its hits are never silently discarded.
   const lane: BackendKind[] = options.webResults?.length ? ["host"] : [];
-  return [...new Set([...lane, ...discovery, ...ceiling])];
+  // `--harnesses`: naming the other agent CLIs IS asking them to search, under
+  // every profile (issue #79).
+  const harnessLane: BackendKind[] = options.harnessUse?.length ? ["harness"] : [];
+  return [...new Set([...lane, ...harnessLane, ...discovery, ...ceiling])];
 }
+
+// Pages the --harnesses wall rung may hand to other agent CLIs in one run.
+export const HARNESS_RESCUE_CAP = 8;
 
 // The recall knobs `--search max` raises, for any the caller did not pin.
 // `pages` and `webBreadth` are capped at 5 by the CLI, so those ARE the limits.
@@ -479,6 +487,22 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // deep run is learning it too late. A default directory is new by construction.
   const staleReports = options.out && !isNoWrite() ? reportsOverwritten(options.out, options.force, RENUMBERS("gather")) : [];
   const mode = getMode(options.mode);
+  // `--harnesses`: resolved once, before the backends — the lane and the wall
+  // rung read the same list. Never under --stdout: a harness call writes its
+  // own session and temp files, and that mode promises nothing reaches disk.
+  const harnessNotes: string[] = [];
+  let currentHarness: string | undefined;
+  if (options.harnesses && options.harnesses !== "none") {
+    if (isNoWrite()) harnessNotes.push("--harnesses is off under --stdout: another harness's session writes to disk.");
+    else {
+      const resolved = await resolveHarnesses(options.harnesses);
+      options.harnessUse = resolved.use;
+      currentHarness = resolved.current;
+      harnessNotes.push(...resolved.notes);
+      if (!resolved.use.length) harnessNotes.push("--harnesses resolved to no other installed harness: the lane did not run.");
+    }
+  } else currentHarness = detectHarness();
+  const harnessUse = (options.harnessUse ?? []) as HarnessName[];
   const backends = resolveBackends(options, mode);
   const profile = resolveSearchProfile(options);
   // `max` raises every recall knob the caller left alone. Done here, before the
@@ -566,7 +590,10 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // down), so a second assemble pass reuses the RECOVERED page rather than
   // re-paying archive.org for the same dead link. A fold carries the snapshot id
   // so a later cache hit can re-apply the `meta` + note the rescue itself wrote.
-  const hydrateCache = new Map<string, Promise<ExtractResult & { cached?: boolean; waybackSnapshot?: string }>>();
+  const hydrateCache = new Map<
+    string,
+    Promise<ExtractResult & { cached?: boolean; waybackSnapshot?: string; harnessVia?: { textVia: string; relayed: boolean } }>
+  >();
   // Pages served from the on-disk cache instead of the network, across every
   // round of this run. Recorded on the manifest so a dossier is self-describing
   // about how fresh its page bodies are.
@@ -579,6 +606,10 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // run, and how many renders it has spent.
   const browserTried = new Set<string>();
   let browserRescues = 0;
+  // The --harnesses wall rung's budget, kept the same way: each read is a
+  // whole agent session, minutes and the user's quota.
+  const harnessTried = new Set<string>();
+  let harnessRescues = 0;
   // Pages whose text came from a self-hosted Firecrawl rather than the built-in
   // reader. Reported as ONE note (like the cache-hit count) instead of one per
   // page, so a dossier says how it was extracted without drowning in notes.
@@ -926,7 +957,43 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
         }
       }
 
+      // The other readers, once the built-in one, Firecrawl and the browser were
+      // all refused (issue #79): first the text the agent's OWN reader supplied
+      // with its hit, then each --harnesses CLI in turn. Both are marked — the
+      // agent's text and a harness's retelling went through a model.
+      let via = res.harnessVia;
+      if (!text || junk) {
+        const supplied = typeof it.meta?.agentText === "string" ? it.meta.agentText : "";
+        if (it.meta && "agentText" in it.meta) {
+          // Read once, never persisted: sources.json is no place for a page copy.
+          const { agentText: _page, ...rest } = it.meta;
+          it.meta = rest;
+        }
+        if (supplied.trim() && usefulChars(supplied) >= MIN_USEFUL_CHARS && !looksLikeWall(supplied)) {
+          text = supplied;
+          junk = undefined;
+          via = { textVia: "agent", relayed: true };
+          hydrateNotes.push(`Used the page text the agent's own reader supplied for ${it.url}: the built-in read was refused.`);
+        } else if (harnessUse.length && !harnessTried.has(key) && harnessRescues < HARNESS_RESCUE_CAP) {
+          harnessTried.add(key); // reserved before the await, like the browser rung
+          harnessRescues++;
+          for (const h of harnessUse) {
+            const got = await readVia(h, it.url);
+            hydrateNotes.push(got.note);
+            if (got.status !== "read" || !got.text || usefulChars(got.text) < MIN_USEFUL_CHARS || looksLikeWall(got.text)) continue;
+            text = got.text;
+            junk = undefined;
+            title = title || got.title;
+            via = { textVia: `harness:${h}`, relayed: got.relayed };
+            tallyExtractor({ extractor: `harness:${h}` });
+            hydrateCache.set(key, Promise.resolve({ ...res, text: got.text, title, harnessVia: via }));
+            break;
+          }
+        }
+      }
+
       if (text && !junk) {
+        if (via) it.meta = { ...it.meta, textVia: via.textVia, ...(via.relayed ? { relayed: true } : {}) };
         const banner = shopBanner(it.url, res.html);
         it.text = banner && !text.includes(banner.split("\n")[0]!) ? `Site banner:\n${banner}\n\n${text}` : text;
         it.fullText = true;
@@ -1196,6 +1263,16 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       ? [
           `Discovery found ${r.notFetched} more candidate(s) than this run fetched — \`--max-sources ${options.maxSources}\` is the FETCH budget ` +
             `(+${OVERSHOOT[options.depth] ?? 10} overshoot). They were never retrieved, so they are not in this dossier: raise --max-sources or --depth to reach them.`,
+        ]
+      : []),
+    ...harnessNotes,
+    ...(harnessUse.length
+      ? [
+          `--harnesses: searched and read walled pages with ${harnessUse.join(", ")}` +
+            (currentHarness && !harnessUse.includes(currentHarness as HarnessName)
+              ? ` (the current harness, ${currentHarness}, searched through --web-results)`
+              : "") +
+            `. A page one of them read is marked \`textVia: harness:<name>\`; when the text came through its model it is \`relayed\` — confirm what you cite.`,
         ]
       : []),
     ...(seedRan

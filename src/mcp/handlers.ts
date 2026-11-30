@@ -63,6 +63,7 @@ export interface HandlerDefaults {
 // protocol error by INSTANCE, so both halves must use the same class.
 export { ToolError } from "../engine.js";
 import { ToolError } from "../engine.js";
+import { resolveHarnesses } from "../harness.js";
 
 export type { ToolOutcome } from "../engine.js";
 import type { ToolOutcome } from "../engine.js";
@@ -199,6 +200,7 @@ function gatherOptions(args: Record<string, unknown>): GatherOptions {
     since: str(args.since),
     excludeDomains: strArray(args.exclude_domains) ?? [],
     seedDomains: strArray(args.seed_domains),
+    ...(str(args.harnesses) ? { harnesses: str(args.harnesses) } : {}),
     browser: browserArg(args),
     ...(templateArg(args) ? { template: templateArg(args) } : {}),
     out,
@@ -491,7 +493,14 @@ function handleMerge(args: Record<string, unknown>): unknown {
 async function handleFetch(args: Record<string, unknown>, run: string): Promise<unknown> {
   const url = requiredStr(args, "url", "an absolute http(s) URL to fetch.");
   if (!/^https?:\/\//i.test(url)) throw new ToolError("`url` must be an absolute http(s) URL.");
-  const res = await addSource(run, url, { question: str(args.question), title: str(args.title), citeUrl: str(args.cite_url), browser: browserArg(args) });
+  const harnessUse = await harnessUseArg(args);
+  const res = await addSource(run, url, {
+    question: str(args.question),
+    title: str(args.title),
+    citeUrl: str(args.cite_url),
+    browser: browserArg(args),
+    ...(harnessUse.length ? { harnessUse } : {}),
+  });
   return { run, url, ...res };
 }
 
@@ -537,6 +546,13 @@ async function handleRefcheck(args: Record<string, unknown>): Promise<unknown> {
   };
 }
 
+// `harnesses` for ingest / fetch: the other agent CLIs the wall rung may ask.
+async function harnessUseArg(args: Record<string, unknown>): Promise<string[]> {
+  const spec = str(args.harnesses);
+  if (!spec || spec === "none") return [];
+  return (await resolveHarnesses(spec)).use;
+}
+
 async function handleIngest(args: Record<string, unknown>, run: string): Promise<unknown> {
   const web = webResultsArg(args.web_results);
   const listed = strArray(args.urls) ?? [];
@@ -551,7 +567,14 @@ async function handleIngest(args: Record<string, unknown>, run: string): Promise
   }
   if (!hits.length) throw new ToolError("`web_results` or `urls` is required — the URLs to fold into the dossier.");
 
-  const res = await addSources(run, hits, { question: str(args.question), firecrawl: str(args.firecrawl), cache: true, browser: browserArg(args) });
+  const harnessUse = await harnessUseArg(args);
+  const res = await addSources(run, hits, {
+    question: str(args.question),
+    firecrawl: str(args.firecrawl),
+    cache: true,
+    browser: browserArg(args),
+    ...(harnessUse.length ? { harnessUse } : {}),
+  });
   return {
     run,
     ...res,

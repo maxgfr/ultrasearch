@@ -434,7 +434,15 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
         : "";
     // Under no-write `sources/S#.md` is a stream label, not a path on disk.
     const where = noWrite ? `extract: streamed as \`${s.extract}\`` : `extract: \`${s.extract}\``;
-    out.push(`url: ${s.url} · backend: ${s.backend} · trust: ${s.trust} · ${where}${quality}${off}`);
+    // A page another reader got past a wall (issue #79): say which, and whether
+    // its text came through a model — a retelling, not a fetch.
+    const textVia = typeof s.meta?.textVia === "string" && /^(?:agent|harness:)/.test(s.meta.textVia) ? s.meta.textVia : undefined;
+    const via = textVia
+      ? s.meta?.relayed
+        ? ` · 🤖 read via ${textVia} (model-relayed — confirm before citing)`
+        : ` · read via ${textVia} (its fetch tool's own output)`
+      : "";
+    out.push(`url: ${s.url} · backend: ${s.backend} · trust: ${s.trust} · ${where}${quality}${off}${via}`);
     // Measured facts about the document, on their own line. Never a verdict —
     // they cost one line per source and let the reader judge without opening
     // every extract first.

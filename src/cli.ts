@@ -69,6 +69,16 @@ import { runRefcheck } from "./refcheck/index.js";
 import { setDossierTemplate } from "./templates.js";
 import { withDossierLock } from "./dossier-lock.js";
 import { defaultRunOutside } from "./mcp/confine.js";
+import { resolveHarnesses } from "./harness.js";
+
+// `--harnesses` for ingest / fetch: the other agent CLIs the wall rung may ask,
+// resolved once per command. Never under --stdout (those commands refuse it).
+async function harnessesFor(spec: string | undefined): Promise<string[]> {
+  if (!spec || spec === "none") return [];
+  const r = await resolveHarnesses(spec);
+  for (const n of r.notes) process.stderr.write(`ultrasearch: ${n}\n`);
+  return r.use;
+}
 
 export const HELP = `ultrasearch v${VERSION}
 Recap everything the web says about a topic — fan out keyless web search,
@@ -79,8 +89,8 @@ Usage:
   ultrasearch gather --q "<topic/question>" [--mode <m>] [--depth <d>] [--out <dir>] [--force] [options]
   ultrasearch queries --q "<question>" [--mode <m>] [--depth <d>] [--lang <c>] [--json]
   ultrasearch search --backend <kind> --q "<query>" [options]
-  ultrasearch fetch  --url <u> --out <dossier-dir> [--q "<question>"] [--title <s>] [--cite-url <page>]
-  ultrasearch ingest --run <dossier-dir> [--web-results <f.json|->] [--urls <u,...>] [--files <p,...>] [--template <t>] [--json]
+  ultrasearch fetch  --url <u> --out <dossier-dir> [--q "<question>"] [--title <s>] [--cite-url <page>] [--harnesses <spec>]
+  ultrasearch ingest --run <dossier-dir> [--web-results <f.json|->] [--urls <u,...>] [--files <p,...>] [--template <t>] [--harnesses <spec>] [--json]
   ultrasearch refcheck --refs <list.txt|.docx|.pdf|.bib> [--citing <text.md|.docx>] [--out <dir>] [--offline] [--force] [--json]
   ultrasearch render --run <dossier-dir> [--no-html] [--no-md]
   ultrasearch check  --run <dossier-dir> [--semantic] [--require-verify] [--strict-numerals] [--fail-on-wall] [--min-sources <n>]
@@ -279,6 +289,14 @@ Options:
   --exclude-domains <list>  Drop these hosts from results
   --seed-domains <list>     Also run a targeted site: search for these primary
                        hosts and rank them as primary (up to 3, comma-separated)
+  --harnesses <spec>   Opt-in: other agent CLIs installed here also search the
+                       run's queries and read pages every reader was refused —
+                       none (default) | auto (every installed one but the
+                       current harness) | a list: claude,codex,opencode. For
+                       gather, ingest and fetch. Read-only, no shell, timed out
+                       (ULTRASEARCH_HARNESS_TIMEOUT, seconds). Text relayed by a
+                       model is marked relayed. ULTRASEARCH_HARNESS names the
+                       current harness when its markers are missing.
   --concurrency <n>    In-flight page-fetch concurrency      (default: 6)
   --rounds <n>         Retrieval rounds; 2 adds a gap-driven follow-up web
                        search for under-covered terms          (default: 1)
@@ -397,6 +415,7 @@ export const VALUE_FLAGS = new Set([
   "where",
   "exclude-domains",
   "seed-domains",
+  "harnesses",
   "title",
   "subquestions",
   "runs",
@@ -824,6 +843,7 @@ export function buildGatherOptions(p: Parsed, opts: { requireQuestion?: boolean 
     since: p.values.since,
     excludeDomains: p.values["exclude-domains"] ? parseList(p.values["exclude-domains"]) : [],
     seedDomains: p.values["seed-domains"] ? parseList(p.values["seed-domains"]) : undefined,
+    harnesses: p.values.harnesses,
     concurrency: p.values.concurrency ? num("concurrency", p.values.concurrency, 6) : undefined,
     rounds: p.values.rounds ? num("rounds", p.values.rounds, 1) : undefined,
     // Default ON: the on-disk cache is a pure win for the deep tier's fan-out,
@@ -1291,6 +1311,7 @@ async function dispatch(p: Parsed): Promise<void> {
       const url = p.values.url;
       if (!url) fail("missing --url <u>");
       const browser = browserMode(p);
+      const harnessUse = await harnessesFor(p.values.harnesses);
       let r = await addSource(resolve(dir), url, {
         question: p.values.q ?? p.values.question,
         title: p.values.title,
@@ -1298,6 +1319,7 @@ async function dispatch(p: Parsed): Promise<void> {
         firecrawl: p.values.firecrawl,
         cache: !p.bools.has("no-cache"), // same default-on policy as gather
         browser,
+        ...(harnessUse.length ? { harnessUse } : {}),
       });
       // A page a challenge stopped goes to the person now only when they asked
       // for that (ULTRASEARCH_HUMAN_ASK=always): fetch is an agent's command,
@@ -1355,11 +1377,13 @@ async function dispatch(p: Parsed): Promise<void> {
         hits.push(...parsed.hits);
       }
 
+      const harnessUse = await harnessesFor(p.values.harnesses);
       const enrichOpts = {
         question: p.values.q ?? p.values.question,
         cache: !p.bools.has("no-cache"),
         firecrawl: p.values.firecrawl,
         browser: browserMode(p),
+        ...(harnessUse.length ? { harnessUse } : {}),
       };
       // URLs and files share one ingest so an agent can pin a page and the deck
       // it links to in a single call. Sequential for the reason addSources is:
