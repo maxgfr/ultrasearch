@@ -419,6 +419,16 @@ export function runCheck(
     if (opts.failOnWall) errors.push(`--fail-on-wall: ${msg}`);
     else warnings.push(msg);
   }
+  // A page another reader got past a wall, its text retold by a model (issue
+  // #79): citable, but a paraphrase or an invented figure would pass every gate
+  // above. Said once, so the writer confirms what rests on them.
+  const relayedCited = sources.filter((s) => citedIds.has(s.id) && s.meta?.relayed).map((s) => s.id);
+  if (relayedCited.length) {
+    warnings.push(
+      `${relayedCited.length} cited source(s) hold text relayed by a model, not fetched: ${relayedCited.slice(0, 5).join(", ")}${relayedCited.length > 5 ? ", …" : ""}. ` +
+        `Confirm each claim resting on them against another source, or say in the report that it rests on a relayed read.`,
+    );
+  }
   if (apiCited.length) {
     warnings.push(
       `${apiCited.length} cited source(s) point at an API endpoint, not a page a reader can open: ${apiCited.slice(0, 5).join(", ")}. ` +

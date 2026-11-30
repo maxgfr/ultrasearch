@@ -27,6 +27,15 @@ const DEPTH_ENUM = [...ALL_DEPTHS].sort();
 const LEGACY_ENUM = Object.keys(LEGACY_BACKEND_ALIASES);
 const BACKEND_ENUM = [...ALL_BACKENDS, ...LEGACY_ENUM].sort();
 
+// `--harnesses` (src/harness.ts): opt-in, the default asks no other harness.
+const harnessesProp: JsonSchemaProp = {
+  type: "string",
+  description:
+    "Opt-in: other agent CLIs installed on this machine also search the run's queries and read pages every reader was refused — " +
+    "`none` (default), `auto` (every installed one but the harness you are running in), or a list like `codex,opencode`. " +
+    "Read-only and timed out; a page text relayed by a model is marked `relayed`.",
+};
+
 const runProp: JsonSchemaProp = { type: "string", description: "The dossier directory returned by ultrasearch_gather." };
 const questionProp: JsonSchemaProp = { type: "string", description: "The topic or question, in natural language." };
 const modeProp: JsonSchemaProp = {
@@ -144,6 +153,7 @@ export const TOOLS: ToolDecl[] = [
         region: { type: "string", description: "Region/country for locale-aware search (else derived from lang)." },
         since: { type: "string", description: "Recency filter, where the backend supports it (e.g. 2024)." },
         seed_domains: { type: "array", items: { type: "string" }, description: "Primary hosts to also search with site: and rank as primary." },
+        harnesses: harnessesProp,
         exclude_domains: { type: "array", items: { type: "string" }, description: "Hosts to drop from results." },
         web_engine: webEngineProp,
         searxng: searxngProp,
@@ -175,6 +185,7 @@ export const TOOLS: ToolDecl[] = [
         question: { type: "string", description: "What you're looking for on these pages — ranks the excerpts kept. Defaults to the dossier's question." },
         firecrawl: firecrawlProp,
         browser: browserProp,
+        harnesses: harnessesProp,
         template: { ...templateProp, description: `${templateProp.description} Alone (no urls/web_results), it only switches the template.` },
       },
       required: ["run"],
@@ -198,6 +209,7 @@ export const TOOLS: ToolDecl[] = [
           description: "Read the text from `url` but record THIS page as the citation. For when `url` is an API endpoint whose document you already know.",
         },
         browser: browserProp,
+        harnesses: harnessesProp,
       },
       required: ["run", "url"],
     },

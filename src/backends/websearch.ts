@@ -29,6 +29,12 @@ const URL_KEYS = ["url", "link", "href", "uri"];
 const TITLE_KEYS = ["title", "name", "heading"];
 const SNIPPET_KEYS = ["snippet", "description", "summary", "content", "text", "excerpt"];
 const CITE_KEYS = ["citeUrl", "cite_url", "citeURL", "cite"];
+// The page itself, as the agent's own reader got it (issue #79). `text` and
+// `content` are also snippet keys: they count as the page only when they are
+// longer than any snippet is.
+const PAGE_KEYS = ["pageText", "page_text", "fullText", "full_text", "body"];
+const LONG_SNIPPET_KEYS = ["text", "content"];
+const PAGE_MIN_CHARS = 500;
 
 function firstString(o: Record<string, unknown>, keys: string[]): string | undefined {
   for (const k of keys) {
@@ -67,11 +73,18 @@ function hitFrom(entry: unknown): WebSearchHit | undefined {
   // Kept as given, not normalised: an unusable cite url must reach `ingest`,
   // which refuses that one hit with a note instead of silently citing the endpoint.
   const citeUrl = firstString(o, CITE_KEYS);
+  const long = firstString(o, LONG_SNIPPET_KEYS);
+  const text = firstString(o, PAGE_KEYS) ?? (long && long.length >= PAGE_MIN_CHARS ? long : undefined);
+  const snippet = firstString(
+    o,
+    SNIPPET_KEYS.filter((k) => !(text && text === long && LONG_SNIPPET_KEYS.includes(k))),
+  );
   return {
     url,
     title: firstString(o, TITLE_KEYS),
-    snippet: firstString(o, SNIPPET_KEYS),
+    snippet: snippet ?? (text ? text.slice(0, 300) : undefined),
     ...(citeUrl ? { citeUrl } : {}),
+    ...(text ? { text } : {}),
   };
 }
 
@@ -158,6 +171,9 @@ export const websearchBackend: Backend = async (ctx): Promise<BackendResult> => 
     // No `text`: the page is hydrated by the gatherer through the same rescue
     // ladder as any other candidate, so a web search hit is held to the same
     // evidentiary standard. The snippet is only the fallback when it fails.
+    // A page text the agent's own reader supplied waits in `meta.agentText`,
+    // used only when every reader of the ladder is refused.
+    ...(h.text ? { meta: { agentText: h.text } } : {}),
   }));
   return {
     backend: "host",

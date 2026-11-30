@@ -384,6 +384,31 @@ not hand control back mid-retrieval.
 7. **Present.** Give the user the SUMMARY, the run folder path, `index.html` and
    `index.md`, the source count, and any gaps or contradictions you found.
 
+## Walled pages and other harnesses
+
+**Your own reader first.** When a page you found is walled for the engine (a
+403, a Cloudflare challenge) but your host's own fetch tool can read it, hand
+its text over with the hit: `"pageText": "<the page's words>"` in the
+`--web-results` JSON (also `fullText`, `body`, or a `text` longer than a
+snippet). The engine uses it only when every reader of its own was refused,
+cites the page, and marks the source `textVia: agent`, `relayed`: it came
+through a model, so `check` asks you to confirm what rests on it.
+
+**Other harnesses — opt-in.** By default only your harness searches.
+`--harnesses auto` (on `gather`, `ingest` and `fetch`) also asks the OTHER
+agent CLIs installed on the machine — Claude Code, Codex, OpenCode — to run
+the run's queries and to read the pages every reader was refused; `auto` skips
+the harness you are running in, a list (`--harnesses codex,opencode`) names
+them. Each call is one-shot, read-only and shell-less, and times out
+(`ULTRASEARCH_HARNESS_TIMEOUT`, seconds, default 180); `doctor` shows the
+current harness and the installed ones (`ULTRASEARCH_HARNESS` names the
+current one when its markers are missing). A page one of them read says `read
+via harness:<name>` in `DOSSIER.md`: from its fetch tool's own output, or
+`model-relayed` when its model retold it. A code only relayed pages show stays
+`low`. Their hits get no trust for having come from a model: every page is
+fetched and wall-checked like any other. Each call spends that harness's quota
+— use it when the walls cost you sources, not by default.
+
 ## Human handoff
 
 A walled page is seldom the only copy of its document: a paper behind SSRN's

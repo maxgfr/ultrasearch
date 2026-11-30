@@ -15,7 +15,8 @@ import { resolveProvider } from "./providers.js";
 import { addressedIdCount, deriveCitableUrl, isCitableUrl } from "./citable.js";
 import { arxivIdFromUrl, titleFromText, urlIdentity } from "./util.js";
 import { arxivMeta, readArxivRecords, type ArxivRecord } from "./backends/arxiv.js";
-import { looksLikeWall, readPastCachedWall, wallPattern } from "./walls.js";
+import { looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars, wallPattern } from "./walls.js";
+import { type HarnessName, readVia } from "./harness.js";
 import { ncbiDocument, readNcbiDocument } from "./providers/ncbi.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
 import { identityKeys, readFromEutils } from "./identity.js";
@@ -218,15 +219,29 @@ function flushIndex(dir: string, state: IngestState): void {
 //
 // Every URL gets an outcome, including the refusals: an ingest that quietly
 // dropped half its input would be worse than one that failed.
+// Pages one ingest batch may hand to other agent CLIs (`--harnesses`).
+export const HARNESS_READ_CAP = 8;
+
 export async function addSources(
   dir: string,
   hits: (string | WebSearchHit)[],
-  opts: { question?: string; backend?: BackendKind; cache?: boolean; firecrawl?: string; browser?: BrowserMode; human?: BrowserHumanHandoff } = {},
+  opts: {
+    question?: string;
+    backend?: BackendKind;
+    cache?: boolean;
+    firecrawl?: string;
+    browser?: BrowserMode;
+    human?: BrowserHumanHandoff;
+    /** `--harnesses`, resolved: other agent CLIs that may read a page every rung was refused. */
+    harnessUse?: string[];
+  } = {},
 ): Promise<IngestResult> {
   // Resolved once for the whole batch, not once per URL — and so is the browser
   // rescue's budget: each render is a serialized browser read of up to 30 s.
   opts = { ...opts, browser: opts.browser ?? resolveBrowserRung().mode };
   const rescues = { left: BROWSER_RESCUE_CAP };
+  // The --harnesses rung's budget, shared the same way: each read is a whole agent session.
+  const harnessBudget = { left: HARNESS_READ_CAP };
   const results: IngestOutcome[] = [];
   let state: IngestState | undefined;
   const stateOf = (): IngestState => (state ??= loadState(dir));
@@ -238,10 +253,17 @@ export async function addSources(
   const arxiv = arxivIds.length ? (await readArxivRecords(arxivIds)).records : new Map<string, ArxivRecord>();
   try {
     for (const hit of hits) {
-      const { url, title, citeUrl } = typeof hit === "string" ? { url: hit, title: undefined, citeUrl: undefined } : hit;
+      const { url, title, citeUrl, text: agentText } = typeof hit === "string" ? { url: hit, title: undefined, citeUrl: undefined, text: undefined } : hit;
       // A hit's own citeUrl is `fetch --cite-url` for that hit: the text comes
       // from `url`, the citation is the page. Without one, the provider decides.
-      const p = await prepareSource(stateOf, url, { ...opts, title, ...(citeUrl ? { citeUrl } : {}), rescues });
+      const p = await prepareSource(stateOf, url, {
+        ...opts,
+        title,
+        ...(citeUrl ? { citeUrl } : {}),
+        ...(agentText ? { agentText } : {}),
+        rescues,
+        harnessBudget,
+      });
       if (p.ok) withArxivRecord(p, arxiv.get(arxivIdFromUrl(citeUrl ?? url) ?? ""));
       let r: EnrichResult;
       if (p.ok) {
@@ -405,10 +427,19 @@ async function prepareFile(stateOf: () => IngestState, abs: string, opts: { ques
 export async function addSource(
   dir: string,
   url: string,
-  opts: { question?: string; title?: string; citeUrl?: string; backend?: BackendKind; cache?: boolean; firecrawl?: string; browser?: BrowserMode } = {},
+  opts: {
+    question?: string;
+    title?: string;
+    citeUrl?: string;
+    backend?: BackendKind;
+    cache?: boolean;
+    firecrawl?: string;
+    browser?: BrowserMode;
+    harnessUse?: string[];
+  } = {},
 ): Promise<EnrichResult> {
   const state = loadState(dir);
-  const p = await prepareSource(() => state, url, opts);
+  const p = await prepareSource(() => state, url, { ...opts, harnessBudget: { left: 1 } });
   if (!p.ok) return p.result;
   // An arXiv paper gets its record (title, authors, year, DOI) as it does in a
   // batch ingest — without it the source has no authors or year and is left
@@ -440,6 +471,10 @@ async function prepareSource(
     human?: BrowserHumanHandoff;
     /** The batch's browser-rescue budget, shared across its URLs. */
     rescues?: { left: number };
+    /** The page's text as the agent's own reader got it — used only when every rung is refused. */
+    agentText?: string;
+    harnessUse?: string[];
+    harnessBudget?: { left: number };
   },
 ): Promise<PrepareResult> {
   const state = stateOf();
@@ -571,6 +606,9 @@ async function readSource(
     human?: BrowserHumanHandoff;
     rescues?: { left: number };
     repairs?: string;
+    agentText?: string;
+    harnessUse?: string[];
+    harnessBudget?: { left: number };
   },
 ): Promise<PrepareResult> {
   let citeUrl = citeUrlIn;
@@ -707,6 +745,37 @@ async function readSource(
       meta.waybackSnapshot = wb.timestamp;
     }
   }
+  // The other readers, once every rung above was refused (issue #79): the text
+  // the agent's OWN reader supplied with its hit, then each --harnesses CLI in
+  // turn. Marked either way: both went through a model unless the harness
+  // handed back its fetch tool's raw output.
+  if (!text?.trim() || wall) {
+    const readable = (t: string | undefined): t is string => !!t?.trim() && usefulChars(t) >= MIN_USEFUL_CHARS && !looksLikeWall(t);
+    if (readable(opts.agentText)) {
+      text = opts.agentText;
+      wall = undefined;
+      rendered = false;
+      meta.textVia = "agent";
+      meta.relayed = true;
+      note = `Used the page text the agent's own reader supplied for ${readUrl}: the built-in read was refused.`;
+    } else if (opts.harnessUse?.length && (opts.harnessBudget?.left ?? 0) > 0) {
+      opts.harnessBudget!.left--;
+      const tried: string[] = [];
+      for (const h of opts.harnessUse as HarnessName[]) {
+        const got = await readVia(h, readUrl);
+        tried.push(got.note);
+        if (got.status !== "read" || !readable(got.text)) continue;
+        text = got.text;
+        title = title || got.title;
+        wall = undefined;
+        rendered = false;
+        meta.textVia = `harness:${h}`;
+        if (got.relayed) meta.relayed = true;
+        break;
+      }
+      note = tried.join(" ");
+    }
+  }
   if (text?.trim() && wall) {
     return {
       ok: false,
@@ -723,7 +792,7 @@ async function readSource(
   if (!text?.trim()) {
     const why = home
       ? `${readUrl} redirected to the site's home page (${home}) — the document is gone, and the archive has no copy; not added`
-      : (fetched.note ?? `no readable content at ${readUrl}`);
+      : (fetched.note ?? `no readable content at ${readUrl}`) + (note ? ` ${note}` : "");
     return { ok: false, result: { id: "", added: false, note: ncbiMiss ? `${why} (${ncbiMiss}.)` : why, ...handoff } };
   }
 

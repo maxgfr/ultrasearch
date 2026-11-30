@@ -500,8 +500,24 @@ const SENTENCE_END = /[.!?;](?=\s+[\p{Lu}\d"“«(*]|\s*$)|\n/gu;
 // that repeats its codes dozens of times asked for the sentence around each
 // mention, and each ask used to walk the text again from its first character.
 function sentenceStops(text: string): number[] {
-  return [...text.matchAll(SENTENCE_END)].map((m) => m.index! + 1);
+  const stops: number[] = [];
+  for (const m of text.matchAll(SENTENCE_END)) {
+    // "Le 28 nov. 2026, X a testé le code" is ONE sentence: a month written
+    // short ends in a point, and the year after it is not a new sentence. Cut
+    // there, and the code's sentence lost its date (issue #79).
+    if (m[0] === "." && MONTH_ABBREV_BEFORE.test(text.slice(Math.max(0, m.index! - 6), m.index!)) && /^\s+\d/.test(text.slice(m.index! + 1, m.index! + 4)))
+      continue;
+    stops.push(m.index! + 1);
+  }
+  return stops;
 }
+const MONTH_ABBREV_BEFORE = new RegExp(
+  `(?<![\\p{L}])(?:${Object.keys(MONTHS)
+    .filter((k) => k.length <= 5)
+    .map(escapeRegExp)
+    .join("|")})$`,
+  "iu",
+);
 function sentenceAround(text: string, at: number, stops: number[]): { here: string; next: string } {
   // The first stop past `at`, by bisection.
   let lo = 0;
@@ -536,7 +552,66 @@ function mergeMention(a: CodeMention, b: CodeMention): CodeMention {
   if (b.strength === "strong") out.strength = "strong";
   for (const k of ["discount", "minSpend", "expires", "context"] as const) if (out[k] === undefined && b[k] !== undefined) out[k] = b[k];
   if (b.expired) out.expired = true;
+  if (b.workedOn && (!out.workedOn || b.workedOn > out.workedOn)) out.workedOn = b.workedOn;
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Shopper reports and expired listings
+// ---------------------------------------------------------------------------
+
+// "On Oct 27, 2026 Anika T. tested the code "HELLO10" at checkout on jwpei.com."
+// / "The code was successfully applied." — and its French twin on shopilo.fr:
+// "Le 28 nov. 2026, gratton_j a testé le code « HELLO10 » …" / "Le code a bien
+// été appliqué". A dated report that the code went through is the strongest
+// evidence a page holds, and a stale "ends Nov 5" elsewhere filed HELLO10 as
+// expired three weeks after shoppers last used it (issue #79).
+const REPORT_OPEN = /^\s*(?:on|le|am|el|il|op)\s+/i;
+const REPORT_VERB =
+  /\b(?:tested|tried|applied|used|redeemed)\b|test[ée]|appliqu[ée]|essay[ée]|utilis[ée]|getestet|angewendet|prob[óo]|aplic[óo]|provato|applicato/iu;
+const REPORT_OK =
+  /successfully applied|was applied|worked|bien été appliqué|a été appliqué|avec succès|fonctionne|erfolgreich|funcion[óo]|ha funzionato|zadziałał/iu;
+const REPORT_FAIL =
+  /not (?:be )?applied|did not|didn['’]t|failed|doesn['’]t work|ne s['’]est pas appliqué|n['’]a pas (?:été appliqué|fonctionné)|ne fonctionne pas|expiré|nicht|no funcion|non ha funzionato/iu;
+
+/** The date a shopper report on the code's line says it was applied, or undefined. */
+function readWorkedOn(text: string, at: number, opts: ExtractOptions): string | undefined {
+  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+  const before = text.slice(lineStart, at);
+  const open = REPORT_OPEN.exec(before);
+  if (!open || !REPORT_VERB.test(before)) return undefined;
+  const date = parseDateAt(before.slice(open[0].length), opts);
+  if (!date) return undefined;
+  // The outcome: the rest of this line and the next one — never further, or
+  // the NEXT report's "applied" would be read as this one's.
+  const lineEnd = text.indexOf("\n", at);
+  const nextEnd = lineEnd === -1 ? text.length : text.indexOf("\n", lineEnd + 1);
+  const outcome = text.slice(at, nextEnd === -1 ? text.length : nextEnd);
+  return REPORT_OK.test(outcome) && !REPORT_FAIL.test(outcome) ? date : undefined;
+}
+
+// "### Promotions Expirées de JW PEI France", "## Expired coupons": every code
+// under it until the next heading is a dead one, whatever it once offered.
+const EXPIRED_HEADING = /^#{1,6}\s.*(?:expir[ée]e?s?|expired|abgelaufen|caducad[oa]s|scadut[ie]|verlopen|wygas[łl]e)\b/imu;
+// "Voir le Code / AFF5 / Expiré:" — a per-code label within two lines after it.
+const EXPIRED_LABEL = /^\s*(?:expiré(?:e|s|es)?|expired|abgelaufen|caducado|scaduto|verlopen)\s*[:!.]?\s*$/imu;
+
+function underExpiredHeading(text: string, at: number): boolean {
+  const before = text.slice(0, at);
+  const lastHeading = before.lastIndexOf("\n#");
+  const start = lastHeading === -1 ? (before.startsWith("#") ? 0 : -1) : lastHeading + 1;
+  if (start === -1) return false;
+  const line = text.slice(start, text.indexOf("\n", start) === -1 ? text.length : text.indexOf("\n", start));
+  return EXPIRED_HEADING.test(line);
+}
+function labelledExpired(text: string, at: number): boolean {
+  const lineEnd = text.indexOf("\n", at);
+  if (lineEnd === -1) return false;
+  const lines = text
+    .slice(lineEnd + 1, lineEnd + 200)
+    .split("\n")
+    .slice(0, 2);
+  return lines.some((l) => EXPIRED_LABEL.test(l));
 }
 
 /**
@@ -623,6 +698,8 @@ export function extractCodes(text: string, opts: ExtractOptions): CodeMention[] 
     const terms = readDiscount(here);
     const discount = terms.discount ?? (tail ? readDiscount(tail).discount : undefined);
     const expires = readExpiry(here, opts) ?? (tail ? readExpiry(tail, opts) : undefined);
+    const workedOn = readWorkedOn(text, f.at, opts);
+    const expired = underExpiredHeading(text, f.at) || labelledExpired(text, f.at);
     const mention: CodeMention = {
       code: f.code,
       via: "text",
@@ -630,6 +707,8 @@ export function extractCodes(text: string, opts: ExtractOptions): CodeMention[] 
       ...(discount ? { discount } : {}),
       ...(terms.minSpend ? { minSpend: terms.minSpend } : {}),
       ...(expires ? { expires } : {}),
+      ...(expired ? { expired: true } : {}),
+      ...(workedOn ? { workedOn } : {}),
       context: here.replace(/\s+/g, " ").trim().slice(0, 160),
     };
     const prev = byCode.get(f.code);
@@ -689,6 +768,8 @@ export interface CodeCandidate {
   discount?: string;
   minSpend?: string;
   expires?: string;
+  /** The latest date a shopper report says the code was applied. */
+  workedOn?: string;
   sources: string[]; // [S#] ids, dossier order
   domains: number; // DISTINCT domains — two pages of one site are one witness
   structured: boolean;
@@ -703,6 +784,11 @@ export interface CodesFile {
   builtAt: string;
   candidates: CodeCandidate[];
   expired: CodeCandidate[];
+}
+
+function isoDaysBefore(day: string, n: number): string {
+  const t = Date.parse(`${day}T00:00:00Z`) - n * 86_400_000;
+  return new Date(t).toISOString().slice(0, 10);
 }
 
 function idNum(id: string): number {
@@ -749,8 +835,19 @@ export function aggregateCodes(sources: Source[], manifest: Pick<Manifest, "buil
       .filter((d): d is string => !!d)
       .sort()
       .at(-1);
+    const workedOn = ms
+      .map((m) => m.workedOn)
+      .filter((d): d is string => !!d)
+      .sort()
+      .at(-1);
     const future = !!expires && expires >= today;
-    const isExpired = (!!expires && expires < today) || (ms.some((m) => m.expired) && !future);
+    // A dated report that the code went through outranks an end date it
+    // outlived (HELLO10: "ends Nov 5" on one page, applied on Nov 28 on
+    // another), and an "expired" listing when it is recent — 30 days before the
+    // run. Never a report from the future of the run.
+    const workedRecently = !!workedOn && workedOn <= today && workedOn >= isoDaysBefore(today, 30);
+    const outlived = !!workedOn && workedOn <= today && !!expires && workedOn >= expires;
+    const isExpired = !outlived && !workedRecently && ((!!expires && expires < today) || (ms.some((m) => m.expired) && !future));
     const discount = consensus(ms.map((m) => m.discount));
     const minSpend = consensus(ms.map((m) => m.minSpend));
     const score =
@@ -760,15 +857,24 @@ export function aggregateCodes(sources: Source[], manifest: Pick<Manifest, "buil
       ...(discount ? { discount } : {}),
       ...(minSpend ? { minSpend } : {}),
       ...(expires ? { expires } : {}),
+      ...(workedOn ? { workedOn } : {}),
       sources: [...new Set(g.map((x) => x.source.id))],
       domains,
       structured,
       strength,
       score,
-      confidence: score >= 8 ? "high" : score >= 5 ? "medium" : "low",
+      // A code only model-relayed text shows (an agent's or a harness's retelling of
+      // a walled page, issue #79) stays low until a fetched page confirms it.
+      confidence: g.every((x) => x.source.meta?.relayed) ? "low" : score >= 8 ? "high" : score >= 5 ? "medium" : "low",
       isExpired,
     });
   }
+  // The tail of a longer candidate is a fragment of it, not a code of its own:
+  // a page that shows only a code's end ("6BF12" for 26BF12, behind a reveal
+  // button or a CSS overlay) left a separate candidate nobody could use.
+  const fragment = (c: { code: string }) =>
+    c.code.length >= 4 && all.some((o) => o.code !== c.code && o.code.endsWith(c.code) && o.code.length - c.code.length <= 4);
+  for (let i = all.length - 1; i >= 0; i--) if (fragment(all[i]!)) all.splice(i, 1);
   all.sort((a, b) => b.score - a.score || b.domains - a.domains || a.code.localeCompare(b.code));
   const strip = ({ isExpired: _, ...c }: CodeCandidate & { isExpired: boolean }): CodeCandidate => c;
   return { candidates: all.filter((c) => !c.isExpired).map(strip), expired: all.filter((c) => c.isExpired).map(strip) };

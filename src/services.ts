@@ -6,6 +6,7 @@ import { enabledExtractors, ocrTools, ocrBudgetLeft } from "./backends/pdf.js";
 import { enabledDocExtractors } from "./backends/doc.js";
 import { describeBrowserRung, resolveBrowserRung } from "./browser.js";
 import type { BrowserMode, ManifestServices } from "./types.js";
+import { ALL_HARNESSES, detectHarness, harnessVersion } from "./harness.js";
 
 // What the optional helpers are doing right now, and how to start them.
 //
@@ -24,7 +25,7 @@ export interface ServiceStatus {
 }
 
 /** The rows `probeServices` can produce, in the order `doctor` prints them. */
-export type ServiceName = "searxng" | "firecrawl" | "browser" | "pdf-inspector" | "pdftotext" | "ocr" | "pdf ladder" | "anydoc" | "doc ladder";
+export type ServiceName = "searxng" | "firecrawl" | "browser" | "pdf-inspector" | "pdftotext" | "ocr" | "pdf ladder" | "anydoc" | "doc ladder" | "harnesses";
 
 const VERSION_PROBE_TIMEOUT_MS = 20_000;
 
@@ -174,6 +175,24 @@ export async function probeServices(
         // run meets will be refused — worth saying plainly rather than printing "".
         detail: docRungs.length ? docRungs.join(" → ") : "disabled — office documents will be refused, not read",
       }),
+    },
+    {
+      // The agent CLIs `--harnesses` can ask (src/harness.ts): which harness this
+      // runs in, and which other ones are installed. Never a model call.
+      name: "harnesses",
+      run: async () => {
+        const current = detectHarness();
+        const versions = await Promise.all(ALL_HARNESSES.map((h) => harnessVersion(h)));
+        const installed = ALL_HARNESSES.filter((_, i) => !!versions[i]);
+        const others = installed.filter((h) => h !== current);
+        return {
+          name: "harnesses",
+          ok: others.length > 0,
+          detail:
+            `current: ${current ?? "none detected"} · installed: ${installed.length ? installed.join(", ") : "none"}` +
+            (others.length ? ` — \`--harnesses auto\` would use ${others.join(", ")}` : " — no other harness for --harnesses"),
+        };
+      },
     },
   ];
 

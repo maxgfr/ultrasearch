@@ -150,6 +150,13 @@ refused with the reason. `fetch --url` remains the single-page form. Sources
 ingested either way are stamped with the `host` backend label for provenance
 (dossiers written before the rename say `claude`; they are read as `host`).
 
+A page walled for the engine but readable by your own fetch tool goes in with
+its text: `"pageText": "…"` on the hit (also `fullText`, `body`, or a `text`
+longer than a snippet). It is used only when every reader was refused, and the
+source is marked `textVia: agent`, `relayed`. Add `--harnesses auto` to let the
+other agent CLIs installed here (Claude Code, Codex, OpenCode) try those pages
+too — see "Walled pages and other harnesses" in SKILL.md.
+
 ## Pinning an engine
 
 `--web-engine auto|searxng|firecrawl|ddg|ddglite|mojeek|marginalia|host` —

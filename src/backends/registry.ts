@@ -26,6 +26,7 @@ import { standardsBackend } from "./standards.js";
 import { websearchBackend } from "./websearch.js";
 import { redditBackend } from "./reddit.js";
 import { pepperBackend } from "./pepper.js";
+import { harnessBackend } from "./harness.js";
 
 // Registry of retrieval backends. Each is independent, returns candidate
 // sources + honest notes, and never throws (the runner wraps failures into
@@ -34,6 +35,7 @@ import { pepperBackend } from "./pepper.js";
 // provenance label for a source ingested through `fetch` / `ingest`.
 const HANDLERS: Partial<Record<BackendKind, Backend>> = {
   host: websearchBackend,
+  harness: harnessBackend,
   searxng: searxngBackend,
   firecrawl: firecrawlBackend,
   duckduckgo: duckduckgoBackend,
@@ -75,6 +77,9 @@ const SINGLE_QUERY = new Set<BackendKind>([
   "fixture",
   "generic",
   "host",
+  // One call per harness carries every variant: a harness is a whole agent
+  // session, never one per query.
+  "harness",
   "reddit",
   "pepper",
 ]);
