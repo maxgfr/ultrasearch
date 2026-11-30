@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.48.1](https://github.com/maxgfr/ultrasearch/compare/v1.48.0...v1.48.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **harness:** hand only walled pages to other harnesses; settable budget ([#82](https://github.com/maxgfr/ultrasearch/issues/82)) ([a6daa35](https://github.com/maxgfr/ultrasearch/commit/a6daa352c016d021d4f7360c7951aa6432549fc6)), closes [#81](https://github.com/maxgfr/ultrasearch/issues/81)
+
 # [1.48.0](https://github.com/maxgfr/ultrasearch/compare/v1.47.2...v1.48.0) (2026-11-30)
 
 
