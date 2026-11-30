@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { merchantOf, namesMerchant } from "./codes.js";
 import { siteBannerText } from "./banner.js";
-import { detectHarness, type HarnessName, readVia, resolveHarnesses } from "./harness.js";
+import { detectHarness, type HarnessName, harnessMaxReads, readVia, resolveHarnesses, worthAHarness } from "./harness.js";
 import { VERSION, RECALL_FLOORS, PAGES_PER_DEPTH, WEB_BREADTH_PER_DEPTH } from "./types.js";
 import type {
   BackendKind,
@@ -402,9 +402,6 @@ export function resolveBackends(options: GatherOptions, mode: ModeProfile): Back
   const harnessLane: BackendKind[] = options.harnessUse?.length ? ["harness"] : [];
   return [...new Set([...lane, ...harnessLane, ...discovery, ...ceiling])];
 }
-
-// Pages the --harnesses wall rung may hand to other agent CLIs in one run.
-export const HARNESS_RESCUE_CAP = 8;
 
 // The recall knobs `--search max` raises, for any the caller did not pin.
 // `pages` and `webBreadth` are capped at 5 by the CLI, so those ARE the limits.
@@ -974,7 +971,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
           junk = undefined;
           via = { textVia: "agent", relayed: true };
           hydrateNotes.push(`Used the page text the agent's own reader supplied for ${it.url}: the built-in read was refused.`);
-        } else if (harnessUse.length && !harnessTried.has(key) && harnessRescues < HARNESS_RESCUE_CAP) {
+        } else if (harnessUse.length && worthAHarness(res.status, !!junk || !!challenge) && !harnessTried.has(key) && harnessRescues < harnessMaxReads()) {
           harnessTried.add(key); // reserved before the await, like the browser rung
           harnessRescues++;
           for (const h of harnessUse) {
