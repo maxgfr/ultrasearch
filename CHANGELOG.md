@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.48.2](https://github.com/maxgfr/ultrasearch/compare/v1.48.1...v1.48.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **engine:** repin webindex v1.38.0 and use its harness module ([#84](https://github.com/maxgfr/ultrasearch/issues/84)) ([1b12adb](https://github.com/maxgfr/ultrasearch/commit/1b12adb229317c2b9136434609b56b191710b8b6)), closes [maxgfr/webindex#62](https://github.com/maxgfr/webindex/issues/62) [#83](https://github.com/maxgfr/ultrasearch/issues/83)
+
 ## [1.48.1](https://github.com/maxgfr/ultrasearch/compare/v1.48.0...v1.48.1) (2026-11-30)
 
 
