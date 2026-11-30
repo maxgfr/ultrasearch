@@ -55,17 +55,17 @@
     "url": "https://github.com/maxgfr/ultrasearch"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.3",
+    "@biomejs/biome": "^2.6.9",
     "@maxgfr/webindex": "https://codeload.github.com/maxgfr/webindex/tar.gz/d700a230a70421383975cb2ebf17211477ca9dd0",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/exec": "^7.1.0",
     "@semantic-release/git": "^11.0.1",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.10",
     "@vitest/coverage-v8": "^4.1.12",
-    "semantic-release": "^25.0.9",
+    "semantic-release": "^26.0.1",
     "tsup": "^9.0.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5",
+    "vite": "^8.3.8",
     "vitest": "^4.1.12",
     "yaml": "^2.9.1"
   },
