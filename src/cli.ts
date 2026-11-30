@@ -294,9 +294,12 @@ Options:
                        none (default) | auto (every installed one but the
                        current harness) | a list: claude,codex,opencode. For
                        gather, ingest and fetch. Read-only, no shell, timed out
-                       (ULTRASEARCH_HARNESS_TIMEOUT, seconds). Text relayed by a
-                       model is marked relayed. ULTRASEARCH_HARNESS names the
-                       current harness when its markers are missing.
+                       (ULTRASEARCH_HARNESS_TIMEOUT, seconds). Only a WALLED
+                       page (401/403/429/503, a challenge) is handed over, up
+                       to ULTRASEARCH_HARNESS_MAX_READS per run (default 8).
+                       Text relayed by a model is marked relayed.
+                       ULTRASEARCH_HARNESS names the current harness when its
+                       markers are missing.
   --concurrency <n>    In-flight page-fetch concurrency      (default: 6)
   --rounds <n>         Retrieval rounds; 2 adds a gap-driven follow-up web
                        search for under-covered terms          (default: 1)

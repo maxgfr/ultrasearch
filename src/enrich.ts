@@ -16,7 +16,7 @@ import { addressedIdCount, deriveCitableUrl, isCitableUrl } from "./citable.js";
 import { arxivIdFromUrl, titleFromText, urlIdentity } from "./util.js";
 import { arxivMeta, readArxivRecords, type ArxivRecord } from "./backends/arxiv.js";
 import { looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars, wallPattern } from "./walls.js";
-import { type HarnessName, readVia } from "./harness.js";
+import { type HarnessName, harnessMaxReads, readVia, worthAHarness } from "./harness.js";
 import { ncbiDocument, readNcbiDocument } from "./providers/ncbi.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
 import { identityKeys, readFromEutils } from "./identity.js";
@@ -219,9 +219,6 @@ function flushIndex(dir: string, state: IngestState): void {
 //
 // Every URL gets an outcome, including the refusals: an ingest that quietly
 // dropped half its input would be worse than one that failed.
-// Pages one ingest batch may hand to other agent CLIs (`--harnesses`).
-export const HARNESS_READ_CAP = 8;
-
 export async function addSources(
   dir: string,
   hits: (string | WebSearchHit)[],
@@ -241,7 +238,7 @@ export async function addSources(
   opts = { ...opts, browser: opts.browser ?? resolveBrowserRung().mode };
   const rescues = { left: BROWSER_RESCUE_CAP };
   // The --harnesses rung's budget, shared the same way: each read is a whole agent session.
-  const harnessBudget = { left: HARNESS_READ_CAP };
+  const harnessBudget = { left: harnessMaxReads() };
   const results: IngestOutcome[] = [];
   let state: IngestState | undefined;
   const stateOf = (): IngestState => (state ??= loadState(dir));
@@ -758,7 +755,7 @@ async function readSource(
       meta.textVia = "agent";
       meta.relayed = true;
       note = `Used the page text the agent's own reader supplied for ${readUrl}: the built-in read was refused.`;
-    } else if (opts.harnessUse?.length && (opts.harnessBudget?.left ?? 0) > 0) {
+    } else if (opts.harnessUse?.length && worthAHarness(fetched.status, !!wall) && (opts.harnessBudget?.left ?? 0) > 0) {
       opts.harnessBudget!.left--;
       const tried: string[] = [];
       for (const h of opts.harnessUse as HarnessName[]) {

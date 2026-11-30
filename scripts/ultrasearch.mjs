@@ -13825,6 +13825,16 @@ var HARNESS_TIMEOUT_ENV = "ULTRASEARCH_HARNESS_TIMEOUT";
 var HARNESS_CURRENT_ENV = "ULTRASEARCH_HARNESS";
 var DEFAULT_TIMEOUT_S = 180;
 var VERSION_TIMEOUT_MS = 1e4;
+var HARNESS_MAX_READS_ENV = "ULTRASEARCH_HARNESS_MAX_READS";
+var DEFAULT_MAX_READS = 8;
+function harnessMaxReads(env2 = process.env) {
+  const raw = env2[HARNESS_MAX_READS_ENV];
+  const n = raw === void 0 || raw.trim() === "" ? Number.NaN : Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_MAX_READS;
+}
+function worthAHarness(status, walled) {
+  return walled || status === 401 || status === 403 || status === 429 || status === 503;
+}
 function harnessTimeoutMs(env2 = process.env) {
   const n = Number(env2[HARNESS_TIMEOUT_ENV]);
   return (Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_S) * 1e3;
@@ -17194,7 +17204,6 @@ function resolveBackends(options, mode2) {
   const harnessLane = options.harnessUse?.length ? ["harness"] : [];
   return [.../* @__PURE__ */ new Set([...lane, ...harnessLane, ...discovery, ...ceiling])];
 }
-var HARNESS_RESCUE_CAP = 8;
 var MAX_PROFILE_KNOBS = { pages: 5, webBreadth: 5, rounds: 2, perSource: 50 };
 function ignoredByMaxProfile(options) {
   if (resolveSearchProfile(options) !== "max") return [];
@@ -17507,7 +17516,7 @@ async function runGather(options) {
           junk = void 0;
           via = { textVia: "agent", relayed: true };
           hydrateNotes.push(`Used the page text the agent's own reader supplied for ${it.url}: the built-in read was refused.`);
-        } else if (harnessUse.length && !harnessTried.has(key) && harnessRescues < HARNESS_RESCUE_CAP) {
+        } else if (harnessUse.length && worthAHarness(res.status, !!junk || !!challenge) && !harnessTried.has(key) && harnessRescues < harnessMaxReads()) {
           harnessTried.add(key);
           harnessRescues++;
           for (const h of harnessUse) {
@@ -17849,11 +17858,10 @@ function repair(dir, state, p, old) {
 function flushIndex(dir, state) {
   writeDossierIndex(dir, state.sources, state.manifest, state.template);
 }
-var HARNESS_READ_CAP = 8;
 async function addSources(dir, hits, opts = {}) {
   opts = { ...opts, browser: opts.browser ?? resolveBrowserRung().mode };
   const rescues = { left: BROWSER_RESCUE_CAP };
-  const harnessBudget = { left: HARNESS_READ_CAP };
+  const harnessBudget = { left: harnessMaxReads() };
   const results = [];
   let state;
   const stateOf = () => state ??= loadState(dir);
@@ -18160,7 +18168,7 @@ async function readSource(state, url, citeUrlIn, supplied, provider, ncbi, quest
       meta.textVia = "agent";
       meta.relayed = true;
       note = `Used the page text the agent's own reader supplied for ${readUrl}: the built-in read was refused.`;
-    } else if (opts.harnessUse?.length && (opts.harnessBudget?.left ?? 0) > 0) {
+    } else if (opts.harnessUse?.length && worthAHarness(fetched.status, !!wall) && (opts.harnessBudget?.left ?? 0) > 0) {
       opts.harnessBudget.left--;
       const tried = [];
       for (const h of opts.harnessUse) {
@@ -23314,9 +23322,12 @@ Options:
                        none (default) | auto (every installed one but the
                        current harness) | a list: claude,codex,opencode. For
                        gather, ingest and fetch. Read-only, no shell, timed out
-                       (ULTRASEARCH_HARNESS_TIMEOUT, seconds). Text relayed by a
-                       model is marked relayed. ULTRASEARCH_HARNESS names the
-                       current harness when its markers are missing.
+                       (ULTRASEARCH_HARNESS_TIMEOUT, seconds). Only a WALLED
+                       page (401/403/429/503, a challenge) is handed over, up
+                       to ULTRASEARCH_HARNESS_MAX_READS per run (default 8).
+                       Text relayed by a model is marked relayed.
+                       ULTRASEARCH_HARNESS names the current harness when its
+                       markers are missing.
   --concurrency <n>    In-flight page-fetch concurrency      (default: 6)
   --rounds <n>         Retrieval rounds; 2 adds a gap-driven follow-up web
                        search for under-covered terms          (default: 1)

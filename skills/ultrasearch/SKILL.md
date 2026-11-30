@@ -400,7 +400,11 @@ agent CLIs installed on the machine — Claude Code, Codex, OpenCode — to run
 the run's queries and to read the pages every reader was refused; `auto` skips
 the harness you are running in, a list (`--harnesses codex,opencode`) names
 them. Each call is one-shot, read-only and shell-less, and times out
-(`ULTRASEARCH_HARNESS_TIMEOUT`, seconds, default 180); `doctor` shows the
+(`ULTRASEARCH_HARNESS_TIMEOUT`, seconds, default 180). Only a walled page
+(HTTP 401/403/429/503, an anti-bot challenge) is handed over — never a dead
+link or a domain that does not resolve — up to `ULTRASEARCH_HARNESS_MAX_READS`
+pages per run (default 8). A page behind a strict Cloudflare challenge may stay
+walled for every reader: then the human handoff below. `doctor` shows the
 current harness and the installed ones (`ULTRASEARCH_HARNESS` names the
 current one when its markers are missing). A page one of them read says `read
 via harness:<name>` in `DOSSIER.md`: from its fetch tool's own output, or

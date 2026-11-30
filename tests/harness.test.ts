@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runWithInput } from "../src/backends/exec.js";
-import { detectHarness, firstJsonObject, readOpencodeEvents, readVia, resolveHarnesses, searchVia } from "../src/harness.js";
+import { detectHarness, firstJsonObject, harnessMaxReads, readOpencodeEvents, readVia, resolveHarnesses, searchVia, worthAHarness } from "../src/harness.js";
 import { runGather } from "../src/gather.js";
 import { addSources } from "../src/enrich.js";
 import { aggregateCodes } from "../src/codes.js";
@@ -300,6 +300,45 @@ describe("ingest --harnesses / supplied text", () => {
     const src = (JSON.parse(readFileSync(join(dir, "sources.json"), "utf8")) as Source[]).find((s) => s.url === "https://walled.test/jw-pei")!;
     expect(src.meta).toMatchObject({ textVia: "harness:codex", relayed: true });
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// Live (issue #81): the budget went to a domain that no longer resolved while
+// three Cloudflare-walled pages were never tried.
+describe("the wall rung spends a harness only on a wall", () => {
+  it("worthAHarness: walls and refusals yes, absent pages no", () => {
+    for (const s of [401, 403, 429, 503]) expect(worthAHarness(s, false)).toBe(true);
+    for (const s of [0, 404, 410, 451, 500]) expect(worthAHarness(s, false)).toBe(false);
+    expect(worthAHarness(200, true)).toBe(true); // a 200 that is a challenge page
+  });
+
+  it("harnessMaxReads: 8 by default, ULTRASEARCH_HARNESS_MAX_READS otherwise, never garbage", () => {
+    expect(harnessMaxReads({})).toBe(8);
+    expect(harnessMaxReads({ ULTRASEARCH_HARNESS_MAX_READS: "20" })).toBe(20);
+    expect(harnessMaxReads({ ULTRASEARCH_HARNESS_MAX_READS: "0" })).toBe(0);
+    expect(harnessMaxReads({ ULTRASEARCH_HARNESS_MAX_READS: "lots" })).toBe(8);
+  });
+
+  it("gather never hands a dead page to a harness, and honours a zero budget", async () => {
+    harnessesAnswer(["codex"], { codex: { search: { hits: [] }, read: { status: "read", title: "T", text: PAGE } } });
+    installFetchMock(
+      routes([
+        ["gone.test", { status: 404, body: "<html><body>Not found</body></html>" }],
+        ["walled.test", { status: 403, body: "<html><body>Just a moment… Checking your browser</body></html>" }],
+      ]),
+    );
+    const readsOf = () => calls.filter((c) => c.cmd === "codex" && c.input.includes("page-reading helper")).map((c) => c.input.match(/https:\/\/\S+/)?.[0]);
+    const dir = mkdtempSync(join(tmpdir(), "us-harness-"));
+    await runGather(gatherOpts({ harnesses: "codex", webResults: [{ url: "https://gone.test/jw-pei" }, { url: "https://walled.test/jw-pei" }], out: dir }));
+    expect(readsOf()).toEqual(["https://walled.test/jw-pei"]);
+    rmSync(dir, { recursive: true, force: true });
+
+    calls.length = 0;
+    vi.stubEnv("ULTRASEARCH_HARNESS_MAX_READS", "0");
+    const dir2 = mkdtempSync(join(tmpdir(), "us-harness-"));
+    await runGather(gatherOpts({ harnesses: "codex", webResults: [{ url: "https://walled.test/jw-pei" }], out: dir2 }));
+    expect(readsOf()).toEqual([]);
+    rmSync(dir2, { recursive: true, force: true });
   });
 });
 

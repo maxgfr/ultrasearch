@@ -34,6 +34,27 @@ export const HARNESS_CURRENT_ENV = "ULTRASEARCH_HARNESS";
 const DEFAULT_TIMEOUT_S = 180;
 const VERSION_TIMEOUT_MS = 10_000;
 
+/** Pages one run (or one ingest batch) may hand to the other harnesses (default 8). */
+export const HARNESS_MAX_READS_ENV = "ULTRASEARCH_HARNESS_MAX_READS";
+const DEFAULT_MAX_READS = 8;
+
+export function harnessMaxReads(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[HARNESS_MAX_READS_ENV];
+  const n = raw === undefined || raw.trim() === "" ? Number.NaN : Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_MAX_READS;
+}
+
+/**
+ * Whether a refused read is worth a harness session: a WALL — HTTP 401, 403,
+ * 429, 503, an anti-bot challenge, a read judged a wall. Never a page that is
+ * not there: a DNS failure (status 0), a 404/410/451. On a live run the budget
+ * went to a domain that no longer resolved while three Cloudflare-walled pages
+ * were never tried (issue #81).
+ */
+export function worthAHarness(status: number, walled: boolean): boolean {
+  return walled || status === 401 || status === 403 || status === 429 || status === 503;
+}
+
 export function harnessTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env[HARNESS_TIMEOUT_ENV]);
   return (Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_S) * 1000;
