@@ -20,8 +20,8 @@ const ENGINE = "/opt/skills/ultrasearch/scripts/ultrasearch.mjs";
  * `verify: 0` produces a REPORT with no citations, so the REAL engine writes
  * an EMPTY worklist (pairs: []).
  */
-function makeRun(opts: { plan?: number; verify?: number } = {}): string {
-  const run = mkdtempSync(join(tmpdir(), "us-orch-"));
+function makeRun(opts: { plan?: number; verify?: number; prefix?: string } = {}): string {
+  const run = mkdtempSync(join(tmpdir(), opts.prefix ?? "us-orch-"));
   if (opts.plan !== undefined) {
     const subs = Array.from({ length: opts.plan }, (_, i) => `how does rate limiting facet ${i + 1} behave under load`);
     runPlan("how does HTTP rate limiting work", "topic", subs, Math.max(1, opts.plan), run, "standard");
@@ -176,11 +176,16 @@ describe("orchestrate — emitted workflow", () => {
     expect(src).toContain(JSON.stringify(ENGINE));
   });
 
-  it("injects the REAL current worklist ids — a doctored worklist shows up on re-emit", () => {
-    const run = makeRun({ plan: 4, verify: 4 });
+  // Issue #85: the emitted workflow holds the run dir's path, and mkdtemp's
+  // random suffix sometimes contains "Q9" — the absence check then failed about
+  // once in eight hundred runs. Run it once with that suffix forced.
+  it.each(["us-orch-", "us-orch-Q9-"])("injects the REAL current worklist ids — a doctored worklist shows up on re-emit (run dir %s…)", (prefix) => {
+    const run = makeRun({ plan: 4, verify: 4, prefix });
     emitOrchestration(run, ENGINE);
-    expect(readWf(run, "gather")).not.toContain("Q9");
-    expect(readWf(run, "verify")).not.toContain("C99:S1");
+    // Read with the run dir's path masked: it is the only text here a test does
+    // not choose, and its random suffix can spell an id.
+    expect(stable(readWf(run, "gather"), run)).not.toContain("Q9");
+    expect(stable(readWf(run, "verify"), run)).not.toContain("C99:S1");
     const planPath = join(run, "PLAN.json");
     const plan = JSON.parse(readFileSync(planPath, "utf8")) as PlanResult;
     plan.subQuestions.push({ ...plan.subQuestions[0]!, id: "Q9", question: "a brand new angle" });
@@ -190,8 +195,8 @@ describe("orchestrate — emitted workflow", () => {
     todo.pairs.push({ ...todo.pairs[0]!, claimId: "C99" });
     writeFileSync(todoPath, JSON.stringify(todo, null, 2));
     emitOrchestration(run, ENGINE);
-    expect(readWf(run, "gather")).toContain("Q9");
-    expect(readWf(run, "verify")).toContain("C99:S1");
+    expect(stable(readWf(run, "gather"), run)).toContain("Q9");
+    expect(stable(readWf(run, "verify"), run)).toContain("C99:S1");
   });
 
   it("is deterministic — two runs over the same state emit byte-identical artifacts", () => {
