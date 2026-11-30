@@ -82,9 +82,12 @@ Two consequences worth knowing:
   so it keeps rescuing consent walls in either profile. So does the browser rung
   (`--browser`), for the same reason. Only SearXNG, a discovery
   engine, drops out.
-- **`light` has no discovery engine**, so `--seed-domains` and `--rounds 2` have
-  nothing to run their queries on. The run says so in its notes rather than
-  pretending. Pass those hosts' pages in `--web-results`, or use `--search full`.
+- **`light` has no discovery engine.** `--seed-domains` still runs its
+  `site:` queries on the keyless engines when `auto` chose `light` (naming the
+  hosts asks for those searches); a `--search light` you typed is kept as
+  typed, and the run's notes say the seed search did not run. `--rounds 2` has
+  nothing to run its gap search on either way. Pass those hosts' pages in
+  `--web-results`, or use `--search full`.
 - **`auto` never regresses a harness without web search.** No `--web-results` ⇒
   `full` ⇒ exactly the behaviour that existed before this lane did.
 

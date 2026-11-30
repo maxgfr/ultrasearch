@@ -12933,6 +12933,816 @@ var websearchBackend = async (ctx) => {
 import { join as join13 } from "path";
 import { tmpdir as tmpdir4 } from "os";
 
+// src/codes.ts
+import { join as join6 } from "path";
+
+// src/util.ts
+function titleFromText(text) {
+  const heading = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/m.exec(text.split(/\n\s*\n/)[0] ?? "");
+  if (heading) return heading[1].trim().slice(0, 200);
+  const paras = text.split(/\n\s*\n/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const lead = paras[0] ?? "";
+  const bibliographic = /^\d+\.\s/.test(lead) && /\bdoi:|\bepub\b|\d{4}\s+\w{3}\b/i.test(lead);
+  const pick2 = (bibliographic ? paras[1] : lead) || lead;
+  return pick2.slice(0, 200) || text.trim().replace(/\s+/g, " ").slice(0, 200);
+}
+function urlIdentity(url) {
+  const canon = canonicalizeUrl(url);
+  let u;
+  try {
+    u = new URL(canon);
+  } catch {
+    return canon;
+  }
+  let path = u.pathname;
+  try {
+    path = encodeURI(decodeURIComponent(path));
+  } catch {
+  }
+  return `${u.protocol}//${u.host}${path}${u.search}`.replace(/\/+$/, "");
+}
+var BACKEND_TRUST = {
+  arxiv: 0.9,
+  crossref: 0.9,
+  openalex: 0.9,
+  semanticscholar: 0.9,
+  europepmc: 0.9,
+  pubmed: 0.9,
+  clinicaltrials: 0.9,
+  dblp: 0.9,
+  zenodo: 0.9,
+  standards: 0.9,
+  wikipedia: 0.85,
+  github: 0.8,
+  // General-web discovery engines (searxng, duckduckgo, ddglite, mojeek,
+  // marginalia, firecrawl) deliberately get NO authority floor: they surface
+  // arbitrary pages, so trust must come from the domain alone. `firecrawl` is
+  // spelled out at 0 (identical to being absent) so the omission reads as a
+  // decision rather than an oversight — its /search proxies the same open web.
+  firecrawl: 0,
+  stackexchange: 0.72,
+  hackernews: 0.5,
+  // Community threads (reddit, the Pepper deal sites): the route says "people said
+  // this", nothing more — spelled out at the neutral value so the omission reads
+  // as a decision.
+  reddit: 0.5,
+  pepper: 0.5,
+  // A file the user named on the command line. No floor, for the same reason the
+  // discovery engines get none: the route says the operator chose it, not that
+  // the document is authoritative. Spelled out at the neutral value so the
+  // omission reads as a decision.
+  file: 0.5
+};
+var NEUTRAL_TRUST = 0.5;
+function trustScore(_url, backend) {
+  return Number(Math.max(NEUTRAL_TRUST, BACKEND_TRUST[backend] ?? 0).toFixed(2));
+}
+function doiKey(doi) {
+  let d = doi.trim();
+  try {
+    d = decodeURIComponent(d);
+  } catch {
+  }
+  return `doi:${normalizeDoi(d).replace(/[.,;)\]]+$/, "")}`;
+}
+function identityKey(item) {
+  const doi = item.meta?.doi;
+  if (doi) return doiKey(String(doi));
+  const arxiv = item.meta?.arxivId;
+  if (arxiv) return "arxiv:" + String(arxiv).toLowerCase().replace(/v\d+$/, "");
+  const urlDoi = doiFromUrl(item.url);
+  if (urlDoi) return doiKey(urlDoi);
+  const urlArxiv = arxivIdFromUrl(item.url);
+  if (urlArxiv) return "arxiv:" + urlArxiv;
+  return urlIdentity(item.url);
+}
+function extractIdentifiers(question) {
+  const out = /* @__PURE__ */ new Set();
+  const add2 = (re, group = 0) => {
+    for (const m of question.matchAll(re)) {
+      const v = (m[group] ?? m[0]).trim();
+      if (v) out.add(v);
+    }
+  };
+  add2(/\bv?\d+(?:\.\d+){1,}\b/g);
+  add2(/\b10\.\d{4,}\/\S+/g);
+  add2(/\b\d{4}\.\d{4,5}(?:v\d+)?\b/g);
+  add2(/\b[a-z]+(?:[A-Z][a-z0-9]+)+\b/g);
+  add2(/\b[A-Za-z]+_[A-Za-z0-9_]+\b/g);
+  add2(/\b\d{3,}\b/g);
+  add2(/"([^"\n]{3,})"/g, 1);
+  return [...out];
+}
+function planVariants(question, depth) {
+  const base2 = question.trim();
+  const variants = base2 ? [base2] : [];
+  const kw = rankedKeywords(question).slice(0, 8).join(" ");
+  if (kw && kw.toLowerCase() !== base2.toLowerCase()) variants.push(kw);
+  const idents = extractIdentifiers(question);
+  if (idents.length) variants.push(idents.join(" "));
+  const ordered = keywords(question);
+  if (ordered.length >= 2) variants.push(`"${ordered.slice(0, 4).join(" ")}"`);
+  if (idents.length && ordered.length) variants.push([ordered[0], ...idents].join(" "));
+  const seen = /* @__PURE__ */ new Set();
+  const uniq = [];
+  for (const v of variants) {
+    const key = v.toLowerCase();
+    if (v && !seen.has(key)) {
+      seen.add(key);
+      uniq.push(v);
+    }
+  }
+  const n = depth === "summary" ? 1 : depth === "standard" ? 2 : 3;
+  return uniq.slice(0, n).length ? uniq.slice(0, n) : [base2];
+}
+function sinceEpochSeconds(since) {
+  if (!since) return null;
+  const ms = Date.parse(since.length === 4 ? `${since}-01-01` : since);
+  return Number.isFinite(ms) ? Math.floor(ms / 1e3) : null;
+}
+function sinceDate(since) {
+  const secs = sinceEpochSeconds(since);
+  return secs === null ? null : new Date(secs * 1e3).toISOString().slice(0, 10);
+}
+var RUN_SLUG = { max: 80, fallback: "run" };
+
+// src/codes.ts
+var KEYWORDS = [
+  // en
+  "promotional code",
+  "promo code",
+  "discount code",
+  "coupon code",
+  "voucher code",
+  "offer code",
+  "referral code",
+  "coupon",
+  "voucher",
+  // fr
+  "code de r\xE9duction",
+  "code de reduction",
+  "code r\xE9duction",
+  "code reduction",
+  "bon de r\xE9duction",
+  "bon de reduction",
+  "code de remise",
+  "code remise",
+  "code avantage",
+  "codes promotionnels",
+  "code promotionnel",
+  "codes promo",
+  "code promo",
+  // de
+  "gutscheincode",
+  "rabattcode",
+  "aktionscode",
+  "promocode",
+  "promo-code",
+  "gutschein",
+  // es / pt
+  "c\xF3digo promocional",
+  "codigo promocional",
+  "c\xF3digo de descuento",
+  "codigo de descuento",
+  "c\xF3digo de desconto",
+  "cup\xF3n",
+  "cupon",
+  "cupom",
+  // it
+  "codice promozionale",
+  "codice sconto",
+  "codice promo",
+  "buono sconto",
+  // nl
+  "kortingscode",
+  "kortingsbon",
+  "couponcode",
+  "actiecode",
+  // pl
+  "kod rabatowy",
+  "kod promocyjny",
+  "kupon rabatowy",
+  "kupon"
+].sort((a, b) => b.length - a.length);
+var LEAD = "(?:use|using|with|enter|apply|applied|redeem|tested|tried|show|reveal|copy|avec|gr\xE2ce au|grace au|via|utilise[rz]?|saisi(?:ssez|r)|entrez|tape[rz]?|test\xE9|teste|appliqu\xE9|applique|trouv\xE9|trouve|essay\xE9|voir|copier|mit|gib|nutze|usa(?:ndo)?|con|inserisci|met|gebruik|z|u\u017Cyj|com)(?:\\s+(?:the|le|la|les|dem|den|die|el|il|lo|de|o))?\\s+(?:codes?|codice|c\xF3digo|codigo|kod(?:em)?)";
+var STOP_TOKENS = /* @__PURE__ */ new Set([
+  "CODE",
+  "CODES",
+  "PROMO",
+  "PROMOS",
+  "PROMOTION",
+  "PROMOTIONS",
+  "PROMOTIONAL",
+  "PROMOTIONNEL",
+  "PROMOTIONNELS",
+  "COUPON",
+  "COUPONS",
+  "VOUCHER",
+  "VOUCHERS",
+  "DISCOUNT",
+  "OFFER",
+  "OFFERS",
+  "DEAL",
+  "DEALS",
+  "FREE",
+  "SALE",
+  "SALES",
+  "OFF",
+  "NEW",
+  "BLACK",
+  "FRIDAY",
+  "CYBER",
+  "MONDAY",
+  "PRIME",
+  "EXCLUSIVE",
+  "VALID",
+  "EXPIRED",
+  "VERIFIED",
+  "HTTP",
+  "HTTPS",
+  "HTML",
+  "JSON",
+  "NULL",
+  "NONE",
+  "TRUE",
+  "FALSE",
+  "WWW",
+  "EUR",
+  "EURO",
+  "EUROS",
+  "USD",
+  "GBP",
+  "PLN",
+  "CHF",
+  "TVA",
+  "VAT",
+  "TTC",
+  "SKU",
+  "EAN",
+  "ISBN",
+  "AVEC",
+  "POUR",
+  "SANS",
+  "DANS",
+  "VALABLE",
+  "VALIDE",
+  "GRATUIT",
+  "GRATUITE",
+  "OFFERT",
+  "OFFERTE",
+  "SOLDES",
+  "REDUCTION",
+  "REMISE",
+  "LIVRAISON",
+  "EXCLU",
+  "EXCLUSIF",
+  "RABATT",
+  "GUTSCHEIN",
+  "GUTSCHEINE",
+  "AKTION",
+  "GRATIS",
+  "CUPON",
+  "CUPONES",
+  "DESCUENTO",
+  "SCONTO",
+  "CODICE",
+  "KORTING",
+  "KOD",
+  "KUPON",
+  "RABATOWY"
+]);
+var MONTHS = {};
+var MONTH_NAMES = [
+  ["january", "jan", "janvier", "janv", "januar", "j\xE4nner", "enero", "ene", "gennaio", "gen", "januari", "stycznia", "stycze\u0144", "janeiro"],
+  ["february", "feb", "f\xE9vrier", "fevrier", "f\xE9vr", "fevr", "februar", "febrero", "febbraio", "februari", "lutego", "luty", "fevereiro"],
+  ["march", "mar", "mars", "m\xE4rz", "maerz", "marz", "marzo", "maart", "marca", "marzec", "mar\xE7o", "marco"],
+  ["april", "apr", "avril", "avr", "abril", "abr", "aprile", "kwietnia", "kwiecie\u0144"],
+  ["may", "mai", "mayo", "maggio", "mag", "mei", "maja", "maj", "maio"],
+  ["june", "jun", "juin", "juni", "junio", "giugno", "giu", "czerwca", "czerwiec", "junho"],
+  ["july", "jul", "juillet", "juil", "juli", "julio", "luglio", "lug", "lipca", "lipiec", "julho"],
+  ["august", "aug", "ao\xFBt", "aout", "agosto", "ago", "augustus", "sierpnia", "sierpie\u0144"],
+  ["september", "sep", "sept", "septembre", "septiembre", "settembre", "set", "wrze\u015Bnia", "wrzesnia", "wrzesie\u0144", "setembro"],
+  ["october", "oct", "octobre", "oktober", "okt", "octubre", "ottobre", "ott", "pa\u017Adziernika", "pazdziernika", "pa\u017Adziernik", "outubro", "out"],
+  ["november", "nov", "novembre", "noviembre", "listopada", "listopad", "novembro"],
+  ["december", "dec", "d\xE9cembre", "decembre", "d\xE9c", "dezember", "dez", "diciembre", "dic", "dicembre", "grudnia", "grudzie\u0144", "dezembro"]
+];
+MONTH_NAMES.forEach((names, i) => {
+  for (const n of names) MONTHS[n] = i + 1;
+});
+for (const n of Object.keys(MONTHS)) if (n.length >= 4) STOP_TOKENS.add(deaccent(n).toUpperCase());
+var MIN_MARKER = "(?:d\xE8s|\xE0 partir de|a partir de|minimum(?:\\s+(?:d'achat|d\u2019achat|de commande|order|spend|purchase))?(?:\\s+(?:de|of))?|min\\.?|on orders? (?:over|of|above)|orders? (?:over|above)|when you spend|spend(?:\\s+(?:over|at least))?|over|ab(?:\\s+einem\\s+(?:Einkauf|Bestellwert)\\s+von)?|Mindestbestellwert(?:\\s+von)?|desde|compra m\xEDnima de|da|con una spesa minima di|vanaf|bij besteding van|od|przy zakupach (?:za|od)|powy\u017Cej)";
+var EXP_MARKER = "(?:expires?|expiring|expiry|exp\\.|valid (?:until|till|through|thru|to)|ends?|until|till|jusqu['\u2019]?(?:au|\xE0)|valable jusqu['\u2019]?(?:au|\xE0)|expire le|fin le|se termine le|g\xFCltig bis(?: zum)?|bis zum|bis|endet am|v\xE1lido hasta(?: el)?|valido hasta(?: el)?|hasta el|hasta|valido fino al|fino al|scade il|geldig (?:t\\/m|tot(?: en met)?)|tot en met|t\\/m|wa\u017Cny do|wazny do|do)";
+var foldText = (s) => deaccent(s.toLowerCase()).replace(/[^a-z0-9]/g, "");
+var BOUNDARY_BEFORE = "(?<![\\p{L}\\p{N}_])";
+var KEYWORD_RE = new RegExp(`${BOUNDARY_BEFORE}(?:${KEYWORDS.map(escapeRegExp).join("|")})(?:s|e|n)?(?![\\p{L}\\p{N}])`, "giu");
+var HAS_KEYWORD = new RegExp(KEYWORD_RE.source, "iu");
+var LEAD_RE = new RegExp(`${BOUNDARY_BEFORE}${LEAD}(?![\\p{L}\\p{N}])|${BOUNDARY_BEFORE}code\\s*[:\uFF1A]`, "giu");
+var STRONG_RE = /^[\s:：=\-–—>»«"“”„'‘’*`([]{0,6}([A-Za-z0-9][A-Za-z0-9_-]{3,19})(?![\p{L}\p{N}_-]|\.\.|…)/u;
+var MASKED_LEAD = /\*{3,}$/;
+var CHAINED_RE = /^\s*(?:\/|,|&|\+|or|ou|et|and|oder|of|o|y)\s*([A-Za-z0-9][A-Za-z0-9_-]{3,19})(?![\p{L}\p{N}_-]|\.\.|…)/iu;
+var GUESS_LIST_RE = /^(?:\s*,\s*[A-Za-z0-9][A-Za-z0-9_-]{2,19}){3,}/u;
+var BRAND_WORD = /^[A-Z][a-z]+\d*$/;
+var QUOTED_RE = /(?:\*\*|__|["“”«»„'‘’`])\s*([A-Za-z0-9][A-Za-z0-9_-]{3,19})\s*(?:\*\*|__|["“”«»'‘’`])/gu;
+var WEAK_WINDOW = 60;
+var REPEAT_WINDOW = 80;
+var TOKEN_SHAPE = /^[A-Z0-9][A-Z0-9_-]{3,19}$/;
+function acceptToken(raw, merchant, structured = false) {
+  const token = raw.trim();
+  if (!structured && /[a-z]/.test(token) && !/\d/.test(token)) return void 0;
+  const up = token.toUpperCase();
+  if (!TOKEN_SHAPE.test(up) || !/[A-Z]/.test(up)) return void 0;
+  if (/\d{6,}/.test(up)) return void 0;
+  if (up.length >= 12 && /^[0-9A-F]+$/.test(up)) return void 0;
+  if (STOP_TOKENS.has(up)) return void 0;
+  if (merchant) {
+    const m = deaccent(merchant).toUpperCase();
+    if (up === m.replace(/[^A-Z0-9]/g, "")) return void 0;
+    if (m.split(/[^A-Z0-9]+/).some((w) => w.length >= 4 && w === up)) return void 0;
+  }
+  return up;
+}
+function cleanCode(raw, merchant) {
+  return raw ? acceptToken(raw, merchant, true) : void 0;
+}
+var MERCHANT_NOISE = /* @__PURE__ */ new Set([
+  ...KEYWORDS.flatMap((k) => k.split(/[\s-]+/)),
+  "code",
+  "codes",
+  "promo",
+  "promos",
+  "coupons",
+  "vouchers",
+  "discount",
+  "discounts",
+  "deal",
+  "deals",
+  "offer",
+  "offers",
+  "sale",
+  "sales",
+  "reduction",
+  "r\xE9duction",
+  "r\xE9ductions",
+  "remise",
+  "bons",
+  "plans",
+  "gutscheine",
+  "rabatt",
+  "descuento",
+  "descuentos",
+  "sconto",
+  "korting",
+  "rabat",
+  "de",
+  "du",
+  "des",
+  "le",
+  "les",
+  "pour",
+  "chez",
+  "sur",
+  "en",
+  "au",
+  "for",
+  "the",
+  "at",
+  "on",
+  "in",
+  "of",
+  "best",
+  "latest",
+  "working",
+  "valid",
+  "bei",
+  "f\xFCr",
+  "fur",
+  "von",
+  "para",
+  "en",
+  "per",
+  "voor",
+  "na",
+  "dla",
+  "w",
+  "and",
+  "et",
+  "und",
+  "y",
+  "uk",
+  "us",
+  "usa",
+  "fr",
+  "france",
+  "de",
+  "deutschland",
+  "es",
+  "espana",
+  "espa\xF1a",
+  "it",
+  "italia",
+  "nl",
+  "pl"
+]);
+function merchantOf(question) {
+  const host = /(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?=[/\s?#]|$)/i.exec(question.trim())?.[1];
+  if (host) {
+    const labels = host.toLowerCase().replace(/^www\d?\./, "").split(".");
+    const n = labels.length;
+    const secondLevel = n >= 3 && /^(co|com|org|net|gov|ac|edu)$/.test(labels[n - 2]) && labels[n - 1].length === 2;
+    const name = secondLevel ? labels[n - 3] : labels[n - 2];
+    if (name) return name;
+  }
+  const words = question.toLowerCase().split(/[^\p{L}\p{N}'’&-]+/u).filter((w) => w && !MERCHANT_NOISE.has(w) && !(w in MONTHS) && !/^\d+$/.test(w));
+  return words.length ? words.join(" ") : void 0;
+}
+var CURRENCY = {
+  "\u20AC": { sym: "\u20AC", prefix: false },
+  eur: { sym: "\u20AC", prefix: false },
+  euro: { sym: "\u20AC", prefix: false },
+  euros: { sym: "\u20AC", prefix: false },
+  "\xA3": { sym: "\xA3", prefix: true },
+  gbp: { sym: "\xA3", prefix: true },
+  $: { sym: "$", prefix: true },
+  usd: { sym: "$", prefix: true },
+  z\u0142: { sym: "z\u0142", prefix: false },
+  zl: { sym: "z\u0142", prefix: false },
+  pln: { sym: "z\u0142", prefix: false },
+  chf: { sym: "CHF", prefix: false }
+};
+var NUM = "(\\d{1,5}(?:[.,]\\d{1,2})?)";
+var AMOUNT = `(?:([\u20AC\xA3$])\\s?${NUM}|${NUM}\\s?(\u20AC|\xA3|\\$|z\u0142|zl|chf|eur|euros?|gbp|usd|pln)(?![\\p{L}]))`;
+var AMOUNT_RE = new RegExp(AMOUNT, "giu");
+var MIN_UNACCENTED = `des\\s*${AMOUNT}(?=\\s*(?:d['\u2019]achats?|de commande|minimum))`;
+var MIN_RE = new RegExp(`${BOUNDARY_BEFORE}(?:${MIN_MARKER}\\s*${AMOUNT}|${MIN_UNACCENTED})`, "giu");
+var PERCENT_RE = /(?<![\d.,])(\d{1,2}(?:[.,]\d)?)\s?%/g;
+var SAVED_MARKER = "(?:saved|saving|savings|average savings?|avg\\.? savings?|\xE9conomis\xE9e?s?|economisee?s?|\xE9conomies moyennes|economies moyennes|gespart|ersparnis|ahorr(?:\xF3|o|aron)|risparmiat[oi])(?![\\p{L}])";
+var SAVED_RE = new RegExp(`${BOUNDARY_BEFORE}${SAVED_MARKER}\\s*(?:of|de|:|up to|jusqu['\u2019]\xE0)?\\s*${AMOUNT}`, "giu");
+var FREE_SHIPPING_RE = /livraison (?:offerte|gratuite)|frais de port (?:offerts|gratuits)|free (?:shipping|delivery|postage)|versandkostenfrei|kostenlose[rn]? versand|gratis versand|env[ií]o gratis|envio gratuito|spedizione gratuita|gratis verzending|darmowa dostawa/i;
+function formatAmount(m) {
+  const sym = (m[1] ?? m[4] ?? "").toLowerCase();
+  const num5 = (m[2] ?? m[3] ?? "").replace(/[.,]00$/, "");
+  const c = CURRENCY[sym] ?? { sym, prefix: false };
+  return c.prefix ? `${c.sym}${num5}` : `${num5} ${c.sym}`;
+}
+function readDiscount(window) {
+  const out = {};
+  const minSpans = [];
+  for (const m of window.matchAll(MIN_RE)) {
+    const amount = new RegExp(AMOUNT, "iu").exec(m[0]);
+    if (!amount) continue;
+    out.minSpend ??= formatAmount(amount);
+    minSpans.push([m.index, m.index + m[0].length]);
+  }
+  for (const m of window.matchAll(SAVED_RE)) minSpans.push([m.index, m.index + m[0].length]);
+  const insideMin = (i) => minSpans.some(([a, b]) => i >= a && i < b);
+  const hits = [];
+  for (const m of window.matchAll(PERCENT_RE)) if (!insideMin(m.index)) hits.push({ at: m.index, value: `${m[1].replace(",", ".")}%` });
+  for (const m of window.matchAll(AMOUNT_RE)) if (!insideMin(m.index)) hits.push({ at: m.index, value: formatAmount(m) });
+  hits.sort((a, b) => a.at - b.at);
+  if (hits[0]) out.discount = hits[0].value;
+  else if (FREE_SHIPPING_RE.test(window)) out.discount = "free shipping";
+  return out;
+}
+var MONTH_WORD = `(${Object.keys(MONTHS).sort((a, b) => b.length - a.length).map(escapeRegExp).join("|")})`;
+var DATE_ISO = /^(\d{4})-(\d{1,2})-(\d{1,2})/;
+var DATE_NUM = /^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}|\d{2}))?(?!\d)/;
+var DATE_DM = new RegExp(`^(\\d{1,2})(?:er|st|nd|rd|th|\\.)?\\s+(?:de\\s+)?${MONTH_WORD}\\.?(?:,?\\s+(?:de\\s+)?(\\d{4}))?(?![\\p{L}])`, "iu");
+var DATE_MD = new RegExp(`^${MONTH_WORD}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?(?![\\p{L}\\d])`, "iu");
+var EXP_RE = new RegExp(`${BOUNDARY_BEFORE}${EXP_MARKER}\\s*(?:le\\s+|the\\s+|am\\s+|el\\s+|il\\s+|on\\s+)?`, "giu");
+function iso(y, m, d) {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return void 0;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCMonth() !== m - 1) return void 0;
+  return dt.toISOString().slice(0, 10);
+}
+function parseDateAt(s, opts) {
+  const nowYear = Number(opts.now.slice(0, 4));
+  const year = (y) => !y ? nowYear : y.length === 2 ? 2e3 + Number(y) : Number(y);
+  const us = (opts.region ?? "").toLowerCase() === "us" || /-us$/i.test(opts.lang ?? "");
+  let m = DATE_ISO.exec(s);
+  if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = DATE_NUM.exec(s);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    return us ? iso(year(m[3]), a, b) : iso(year(m[3]), b, a);
+  }
+  m = DATE_DM.exec(s);
+  if (m) return iso(year(m[3]), MONTHS[m[2].toLowerCase()] ?? 0, Number(m[1]));
+  m = DATE_MD.exec(s);
+  if (m) return iso(year(m[3]), MONTHS[m[1].toLowerCase()] ?? 0, Number(m[2]));
+  return void 0;
+}
+function readExpiry(window, opts) {
+  for (const m of window.matchAll(EXP_RE)) {
+    const date = parseDateAt(window.slice(m.index + m[0].length), opts);
+    if (date) return date;
+  }
+  return void 0;
+}
+var SENTENCE_END2 = /[.!?;](?=\s+[\p{Lu}\d"“«(*]|\s*$)|\n/gu;
+function sentenceStops(text) {
+  return [...text.matchAll(SENTENCE_END2)].map((m) => m.index + 1);
+}
+function sentenceAround(text, at, stops) {
+  let lo = 0;
+  let hi = stops.length;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (stops[mid] <= at) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo > 0 ? stops[lo - 1] : 0;
+  const end = stops[lo] ?? text.length;
+  const nextEnd = stops[lo + 1] ?? text.length;
+  return { here: text.slice(Math.max(start, at - 200), Math.min(end, at + 240)), next: text.slice(end, Math.min(nextEnd, end + 240)) };
+}
+function mergeMention(a, b) {
+  const out = { ...a };
+  if (b.via === "structured") out.via = "structured";
+  if (b.strength === "strong") out.strength = "strong";
+  for (const k of ["discount", "minSpend", "expires", "context"]) if (out[k] === void 0 && b[k] !== void 0) out[k] = b[k];
+  if (b.expired) out.expired = true;
+  return out;
+}
+function extractCodes(text, opts) {
+  if (!text) return [];
+  const leads = [...text.matchAll(LEAD_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length, plural: /s$/i.test(m[0]) }));
+  const anchors = leads.map((l) => ({ end: l.end, applied: !l.plural }));
+  for (const m of text.matchAll(KEYWORD_RE)) {
+    const [start, end] = [m.index, m.index + m[0].length];
+    anchors.push({ end, applied: leads.some((l) => !l.plural && l.end > start && l.end <= end) });
+  }
+  if (!anchors.length) return [];
+  anchors.sort((a, b) => a.end - b.end);
+  const found = [];
+  for (const { end, applied } of anchors) {
+    const strong = STRONG_RE.exec(text.slice(end, end + 40));
+    const lead = strong ? strong[0].slice(0, -strong[1].length) : "";
+    const tokenEnd = strong ? end + strong[0].length : end;
+    const bareWord = !!strong && !applied && !/\S/.test(lead) && (!/\d/.test(strong[1]) || BRAND_WORD.test(strong[1]));
+    const masked = MASKED_LEAD.test(lead.trimEnd()) || /(?<!\*)\*\*$/.test(lead.trimEnd()) && !text.startsWith("**", tokenEnd);
+    if (strong && masked) continue;
+    if (strong && GUESS_LIST_RE.test(text.slice(tokenEnd, tokenEnd + 200))) continue;
+    const code = strong && !bareWord ? acceptToken(strong[1], opts.merchant) : void 0;
+    if (code) {
+      found.push({ code, at: tokenEnd - strong[1].length, strength: "strong" });
+      let at = tokenEnd;
+      for (let i = 0; i < 3; i++) {
+        const next = CHAINED_RE.exec(text.slice(at, at + 40));
+        if (!next || !/\d/.test(next[1])) break;
+        const chained = acceptToken(next[1], opts.merchant);
+        if (!chained) break;
+        at += next[0].length;
+        found.push({ code: chained, at: at - next[1].length, strength: "strong" });
+      }
+      continue;
+    }
+    const window = text.slice(end, end + WEAK_WINDOW);
+    for (const q of window.matchAll(QUOTED_RE)) {
+      const weak = acceptToken(q[1], opts.merchant);
+      if (weak) {
+        found.push({ code: weak, at: end + q.index + q[0].indexOf(q[1]), strength: "weak" });
+        break;
+      }
+    }
+  }
+  const inWindow = (at) => anchors.some((a) => at >= a.end && at - a.end <= REPEAT_WINDOW);
+  const byCode = /* @__PURE__ */ new Map();
+  const outsideOf = /* @__PURE__ */ new Map();
+  let stops;
+  for (const f of found) {
+    let outside = outsideOf.get(f.code);
+    if (outside === void 0) {
+      outside = [...text.matchAll(new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(f.code)}(?![A-Za-z0-9_-])`, "gi"))].filter((m) => !inWindow(m.index)).length;
+      outsideOf.set(f.code, outside);
+    }
+    if (outside >= 3) continue;
+    stops ??= sentenceStops(text);
+    const { here, next } = sentenceAround(text, f.at, stops);
+    const tail = next && !HAS_KEYWORD.test(next) ? next : "";
+    const terms = readDiscount(here);
+    const discount = terms.discount ?? (tail ? readDiscount(tail).discount : void 0);
+    const expires = readExpiry(here, opts) ?? (tail ? readExpiry(tail, opts) : void 0);
+    const mention = {
+      code: f.code,
+      via: "text",
+      strength: f.strength,
+      ...discount ? { discount } : {},
+      ...terms.minSpend ? { minSpend: terms.minSpend } : {},
+      ...expires ? { expires } : {},
+      context: here.replace(/\s+/g, " ").trim().slice(0, 160)
+    };
+    const prev = byCode.get(f.code);
+    byCode.set(
+      f.code,
+      prev ? prev.strength === "weak" && mention.strength === "strong" ? mergeMention(mention, prev) : mergeMention(prev, mention) : mention
+    );
+  }
+  return [...byCode.values()];
+}
+function namesMerchant(text, merchant) {
+  const m = foldText(merchant);
+  return m.length >= 3 && foldText(text).includes(m);
+}
+function annotateCodes(text, meta, opts, about = "") {
+  if (opts.merchant && !namesMerchant(`${about} ${text}`, opts.merchant)) return meta;
+  const extracted = extractCodes(text, opts);
+  if (!extracted.length) return meta;
+  const merged = /* @__PURE__ */ new Map();
+  for (const c of meta?.codes ?? []) merged.set(c.code, c);
+  for (const c of extracted) {
+    const prev = merged.get(c.code);
+    merged.set(c.code, prev ? mergeMention(prev, c) : c);
+  }
+  return { ...meta, codes: [...merged.values()] };
+}
+function idNum(id) {
+  return Number(/^S(\d+)$/.exec(id)?.[1] ?? 0);
+}
+function consensus(values) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+  let best;
+  for (const [v, n] of counts) if (best === void 0 || n > counts.get(best)) best = v;
+  return best;
+}
+function aggregateCodes(sources, manifest) {
+  const today = manifest.builtAt.slice(0, 10);
+  const groups = /* @__PURE__ */ new Map();
+  for (const s of [...sources].sort((a, b) => idNum(a.id) - idNum(b.id))) {
+    for (const mention of s.meta?.codes ?? []) {
+      const g = groups.get(mention.code) ?? [];
+      g.push({ source: s, mention });
+      groups.set(mention.code, g);
+    }
+  }
+  const all = [];
+  for (const [code, g] of groups) {
+    const ms = g.map((x) => x.mention);
+    const structured = ms.some((m) => m.via === "structured");
+    const strength = ms.some((m) => m.strength === "strong") ? "strong" : "weak";
+    const domains = new Set(g.map((x) => x.source.domain)).size;
+    const expires = ms.map((m) => m.expires).filter((d) => !!d).sort().at(-1);
+    const future = !!expires && expires >= today;
+    const isExpired = !!expires && expires < today || ms.some((m) => m.expired) && !future;
+    const discount = consensus(ms.map((m) => m.discount));
+    const minSpend = consensus(ms.map((m) => m.minSpend));
+    const score = 3 * Number(structured) + 2 * Math.min(domains, 4) + Number(strength === "strong") + Number(!!discount) + Number(future) - 5 * Number(isExpired);
+    all.push({
+      code,
+      ...discount ? { discount } : {},
+      ...minSpend ? { minSpend } : {},
+      ...expires ? { expires } : {},
+      sources: [...new Set(g.map((x) => x.source.id))],
+      domains,
+      structured,
+      strength,
+      score,
+      confidence: score >= 8 ? "high" : score >= 5 ? "medium" : "low",
+      isExpired
+    });
+  }
+  all.sort((a, b) => b.score - a.score || b.domains - a.domains || a.code.localeCompare(b.code));
+  const strip = ({ isExpired: _, ...c }) => c;
+  return { candidates: all.filter((c) => !c.isExpired).map(strip), expired: all.filter((c) => c.isExpired).map(strip) };
+}
+function codesOptions(manifest) {
+  return { lang: manifest.lang, region: manifest.region, now: manifest.builtAt, merchant: merchantOf(manifest.question) };
+}
+var TABLE_ROWS = 15;
+function writeCodes(dir, sources, manifest) {
+  const { candidates: candidates2, expired } = aggregateCodes(sources, manifest);
+  const merchant = merchantOf(manifest.question);
+  const file = {
+    ...merchant ? { merchant } : {},
+    ...manifest.region ? { region: manifest.region } : {},
+    builtAt: manifest.builtAt,
+    candidates: candidates2,
+    expired
+  };
+  writeArtifact(join6(dir, "codes.json"), JSON.stringify(file, null, 2));
+  const out = [
+    "## Candidate codes (extracted \u2014 UNVERIFIED)",
+    "",
+    "> Machine-extracted from the sources below and **never tested**. Before a code goes in the report, confirm it in the `[S#]` it cites \u2014 the page must show that exact code for this merchant. **Never invent, guess or complete a code**, and never present one as working unless it was tried. Full list, with expired codes: `codes.json`.",
+    ""
+  ];
+  if (!candidates2.length) {
+    out.push(
+      `_No candidate code was extracted from these sources${expired.length ? ` (${expired.length} expired one(s) are listed in codes.json)` : ""}. Search the merchant's own offers and the deal sites yourself before concluding there is none._`
+    );
+    return out;
+  }
+  out.push("| Code | Discount | Conditions | Expires | Sources | Confidence |");
+  out.push("|---|---|---|---|---|---|");
+  for (const c of candidates2.slice(0, TABLE_ROWS)) {
+    out.push(
+      `| \`${c.code}\` | ${c.discount ?? "\u2014"} | ${c.minSpend ? `min. ${c.minSpend}` : "\u2014"} | ${c.expires ?? "\u2014"} | ${c.sources.map((s) => `[${s}]`).join("")} | ${c.confidence} |`
+    );
+  }
+  const more = candidates2.length - TABLE_ROWS;
+  if (more > 0) out.push("", `_${more} more candidate(s) in codes.json._`);
+  if (expired.length) out.push("", `_${expired.length} expired code(s) left out of this table \u2014 see \`expired\` in codes.json._`);
+  return out;
+}
+function codesSummary(sources, manifest) {
+  const { candidates: candidates2, expired } = aggregateCodes(sources, manifest);
+  const data = {
+    to_try: candidates2.map((c) => ({
+      code: c.code,
+      ...c.discount ? { discount: c.discount } : {},
+      ...c.minSpend ? { min_spend: c.minSpend } : {},
+      ...c.expires ? { expires: c.expires } : {},
+      confidence: c.confidence,
+      sources: c.sources
+    })),
+    expired: expired.map((c) => c.code)
+  };
+  if (!candidates2.length) {
+    return {
+      key: "codes",
+      data,
+      lines: [
+        `  codes:    none extracted${expired.length ? ` (${expired.length} expired: ${data.expired.join(", ")})` : ""} \u2014 search the deal sites yourself and ingest them`
+      ]
+    };
+  }
+  const cells = candidates2.map((c) => [
+    c.code,
+    c.discount ?? "\u2014",
+    c.minSpend ? `min. ${c.minSpend}` : "",
+    c.expires ? `until ${c.expires}` : "",
+    c.confidence,
+    c.sources.map((s) => `[${s}]`).join("")
+  ]);
+  const widths = cells[0].map((_, i) => Math.max(...cells.map((row) => row[i].length)));
+  const lines = [
+    `  codes:    ${candidates2.length} to try \u2014 UNVERIFIED: confirm each in its [S#], never pay to test (full list: codes.json)`,
+    ...cells.map(
+      (row) => `            ${row.map((cell3, i) => i === row.length - 1 ? cell3 : cell3.padEnd(widths[i])).filter((_, i) => widths[i] > 0).join("  ")}`.trimEnd()
+    ),
+    ...expired.length ? [`            expired: ${data.expired.join(", ")}`] : []
+  ];
+  return { key: "codes", data, lines };
+}
+
+// src/banner.ts
+var BAR_WORD = /announcement|marquee|promo[-_]?(?:bar|banner|strip)|ticker|top[-_]?bar|notification[-_]?bar|site[-_]?banner/i;
+var OPEN_TAG = /<([a-zA-Z][a-zA-Z0-9-]*)\b((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
+var RAW_TEXT = /<(script|style|template|noscript|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+var CLASS_OR_ID = /\b(?:class|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+var MAX_ELEMENT = 2e4;
+var MAX_STRIPS = 3;
+var MAX_LINE = 300;
+var MAX_TEXT = 600;
+function isBar(tag2, attrs) {
+  if (BAR_WORD.test(tag2)) return true;
+  for (const m of attrs.matchAll(CLASS_OR_ID)) if (BAR_WORD.test(m[1] ?? m[2] ?? m[3] ?? "")) return true;
+  return false;
+}
+function elementEnd(html, tag2, from) {
+  const re = new RegExp(`<(/?)${tag2}\\b[^>]*>`, "gi");
+  re.lastIndex = from;
+  let depth = 0;
+  for (let m = re.exec(html); m && m.index < from + MAX_ELEMENT; m = re.exec(html)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return m.index + m[0].length;
+  }
+  return Math.min(html.length, from + MAX_ELEMENT);
+}
+function oneCopy(line) {
+  const head = line.slice(0, Math.min(24, line.length));
+  const second = head.length >= 8 ? line.indexOf(head, 1) : -1;
+  if (second <= 0) return line;
+  const unit = line.slice(0, second).trim();
+  return line.split(unit).every((rest) => !rest.trim()) ? unit : line;
+}
+function siteBannerText(page) {
+  if (!page) return "";
+  const html = page.replace(RAW_TEXT, "");
+  const lines = [];
+  let strips = 0;
+  let skipTo = 0;
+  for (const m of html.matchAll(OPEN_TAG)) {
+    if (m.index < skipTo) continue;
+    const [, tag2, attrs] = m;
+    if (!isBar(tag2, attrs ?? "")) continue;
+    const end = elementEnd(html, tag2, m.index);
+    skipTo = end;
+    for (const raw of htmlToText(html.slice(m.index, end), { fullPage: true }).split("\n")) {
+      const line = oneCopy(raw.replace(/\s+/g, " ").trim());
+      if (line.length >= 3 && line.length <= MAX_LINE && !lines.includes(line)) lines.push(line);
+    }
+    if (++strips >= MAX_STRIPS) break;
+  }
+  let text = "";
+  for (const line of lines) {
+    if (text.length + line.length > MAX_TEXT) break;
+    text += (text ? "\n" : "") + line;
+  }
+  return text;
+}
+
 // src/modes/topic.ts
 var topicMode = {
   name: "topic",
@@ -13172,136 +13982,6 @@ function getMode(name) {
 function listModes() {
   return Object.values(MODES);
 }
-
-// src/util.ts
-function titleFromText(text) {
-  const heading = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/m.exec(text.split(/\n\s*\n/)[0] ?? "");
-  if (heading) return heading[1].trim().slice(0, 200);
-  const paras = text.split(/\n\s*\n/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
-  const lead = paras[0] ?? "";
-  const bibliographic = /^\d+\.\s/.test(lead) && /\bdoi:|\bepub\b|\d{4}\s+\w{3}\b/i.test(lead);
-  const pick2 = (bibliographic ? paras[1] : lead) || lead;
-  return pick2.slice(0, 200) || text.trim().replace(/\s+/g, " ").slice(0, 200);
-}
-function urlIdentity(url) {
-  const canon = canonicalizeUrl(url);
-  let u;
-  try {
-    u = new URL(canon);
-  } catch {
-    return canon;
-  }
-  let path = u.pathname;
-  try {
-    path = encodeURI(decodeURIComponent(path));
-  } catch {
-  }
-  return `${u.protocol}//${u.host}${path}${u.search}`.replace(/\/+$/, "");
-}
-var BACKEND_TRUST = {
-  arxiv: 0.9,
-  crossref: 0.9,
-  openalex: 0.9,
-  semanticscholar: 0.9,
-  europepmc: 0.9,
-  pubmed: 0.9,
-  clinicaltrials: 0.9,
-  dblp: 0.9,
-  zenodo: 0.9,
-  standards: 0.9,
-  wikipedia: 0.85,
-  github: 0.8,
-  // General-web discovery engines (searxng, duckduckgo, ddglite, mojeek,
-  // marginalia, firecrawl) deliberately get NO authority floor: they surface
-  // arbitrary pages, so trust must come from the domain alone. `firecrawl` is
-  // spelled out at 0 (identical to being absent) so the omission reads as a
-  // decision rather than an oversight — its /search proxies the same open web.
-  firecrawl: 0,
-  stackexchange: 0.72,
-  hackernews: 0.5,
-  // Community threads (reddit, the Pepper deal sites): the route says "people said
-  // this", nothing more — spelled out at the neutral value so the omission reads
-  // as a decision.
-  reddit: 0.5,
-  pepper: 0.5,
-  // A file the user named on the command line. No floor, for the same reason the
-  // discovery engines get none: the route says the operator chose it, not that
-  // the document is authoritative. Spelled out at the neutral value so the
-  // omission reads as a decision.
-  file: 0.5
-};
-var NEUTRAL_TRUST = 0.5;
-function trustScore(_url, backend) {
-  return Number(Math.max(NEUTRAL_TRUST, BACKEND_TRUST[backend] ?? 0).toFixed(2));
-}
-function doiKey(doi) {
-  let d = doi.trim();
-  try {
-    d = decodeURIComponent(d);
-  } catch {
-  }
-  return `doi:${normalizeDoi(d).replace(/[.,;)\]]+$/, "")}`;
-}
-function identityKey(item) {
-  const doi = item.meta?.doi;
-  if (doi) return doiKey(String(doi));
-  const arxiv = item.meta?.arxivId;
-  if (arxiv) return "arxiv:" + String(arxiv).toLowerCase().replace(/v\d+$/, "");
-  const urlDoi = doiFromUrl(item.url);
-  if (urlDoi) return doiKey(urlDoi);
-  const urlArxiv = arxivIdFromUrl(item.url);
-  if (urlArxiv) return "arxiv:" + urlArxiv;
-  return urlIdentity(item.url);
-}
-function extractIdentifiers(question) {
-  const out = /* @__PURE__ */ new Set();
-  const add2 = (re, group = 0) => {
-    for (const m of question.matchAll(re)) {
-      const v = (m[group] ?? m[0]).trim();
-      if (v) out.add(v);
-    }
-  };
-  add2(/\bv?\d+(?:\.\d+){1,}\b/g);
-  add2(/\b10\.\d{4,}\/\S+/g);
-  add2(/\b\d{4}\.\d{4,5}(?:v\d+)?\b/g);
-  add2(/\b[a-z]+(?:[A-Z][a-z0-9]+)+\b/g);
-  add2(/\b[A-Za-z]+_[A-Za-z0-9_]+\b/g);
-  add2(/\b\d{3,}\b/g);
-  add2(/"([^"\n]{3,})"/g, 1);
-  return [...out];
-}
-function planVariants(question, depth) {
-  const base2 = question.trim();
-  const variants = base2 ? [base2] : [];
-  const kw = rankedKeywords(question).slice(0, 8).join(" ");
-  if (kw && kw.toLowerCase() !== base2.toLowerCase()) variants.push(kw);
-  const idents = extractIdentifiers(question);
-  if (idents.length) variants.push(idents.join(" "));
-  const ordered = keywords(question);
-  if (ordered.length >= 2) variants.push(`"${ordered.slice(0, 4).join(" ")}"`);
-  if (idents.length && ordered.length) variants.push([ordered[0], ...idents].join(" "));
-  const seen = /* @__PURE__ */ new Set();
-  const uniq = [];
-  for (const v of variants) {
-    const key = v.toLowerCase();
-    if (v && !seen.has(key)) {
-      seen.add(key);
-      uniq.push(v);
-    }
-  }
-  const n = depth === "summary" ? 1 : depth === "standard" ? 2 : 3;
-  return uniq.slice(0, n).length ? uniq.slice(0, n) : [base2];
-}
-function sinceEpochSeconds(since) {
-  if (!since) return null;
-  const ms = Date.parse(since.length === 4 ? `${since}-01-01` : since);
-  return Number.isFinite(ms) ? Math.floor(ms / 1e3) : null;
-}
-function sinceDate(since) {
-  const secs = sinceEpochSeconds(since);
-  return secs === null ? null : new Date(secs * 1e3).toISOString().slice(0, 10);
-}
-var RUN_SLUG = { max: 80, fallback: "run" };
 
 // src/backends/searxng.ts
 function searxngTimeRange(since, nowMs = Date.now()) {
@@ -14737,595 +15417,6 @@ ${comments.join("\n")}`;
     read2++;
   }
   return `Reddit comments: read the top comments of ${read2} thread(s).`;
-}
-
-// src/codes.ts
-import { join as join6 } from "path";
-var KEYWORDS = [
-  // en
-  "promotional code",
-  "promo code",
-  "discount code",
-  "coupon code",
-  "voucher code",
-  "offer code",
-  "referral code",
-  "coupon",
-  "voucher",
-  // fr
-  "code de r\xE9duction",
-  "code de reduction",
-  "code r\xE9duction",
-  "code reduction",
-  "bon de r\xE9duction",
-  "bon de reduction",
-  "code de remise",
-  "code remise",
-  "code avantage",
-  "codes promo",
-  "code promo",
-  // de
-  "gutscheincode",
-  "rabattcode",
-  "aktionscode",
-  "promocode",
-  "promo-code",
-  "gutschein",
-  // es / pt
-  "c\xF3digo promocional",
-  "codigo promocional",
-  "c\xF3digo de descuento",
-  "codigo de descuento",
-  "c\xF3digo de desconto",
-  "cup\xF3n",
-  "cupon",
-  "cupom",
-  // it
-  "codice promozionale",
-  "codice sconto",
-  "codice promo",
-  "buono sconto",
-  // nl
-  "kortingscode",
-  "kortingsbon",
-  "couponcode",
-  "actiecode",
-  // pl
-  "kod rabatowy",
-  "kod promocyjny",
-  "kupon rabatowy",
-  "kupon"
-].sort((a, b) => b.length - a.length);
-var LEAD = "(?:use|using|with|enter|apply|redeem|avec|gr\xE2ce au|grace au|via|utilise[rz]?|saisi(?:ssez|r)|entrez|tape[rz]?|mit|gib|nutze|usa(?:ndo)?|con|inserisci|met|gebruik|z|u\u017Cyj|com)(?:\\s+(?:the|le|la|dem|den|el|il|lo|de|o))?\\s+(?:code|codice|c\xF3digo|codigo|kod(?:em)?)";
-var STOP_TOKENS = /* @__PURE__ */ new Set([
-  "CODE",
-  "CODES",
-  "PROMO",
-  "PROMOS",
-  "COUPON",
-  "COUPONS",
-  "VOUCHER",
-  "VOUCHERS",
-  "DISCOUNT",
-  "OFFER",
-  "OFFERS",
-  "DEAL",
-  "DEALS",
-  "FREE",
-  "SALE",
-  "SALES",
-  "OFF",
-  "NEW",
-  "BLACK",
-  "FRIDAY",
-  "CYBER",
-  "MONDAY",
-  "PRIME",
-  "EXCLUSIVE",
-  "VALID",
-  "EXPIRED",
-  "VERIFIED",
-  "HTTP",
-  "HTTPS",
-  "HTML",
-  "JSON",
-  "NULL",
-  "NONE",
-  "TRUE",
-  "FALSE",
-  "WWW",
-  "EUR",
-  "EURO",
-  "EUROS",
-  "USD",
-  "GBP",
-  "PLN",
-  "CHF",
-  "TVA",
-  "VAT",
-  "TTC",
-  "SKU",
-  "EAN",
-  "ISBN",
-  "AVEC",
-  "POUR",
-  "SANS",
-  "DANS",
-  "VALABLE",
-  "VALIDE",
-  "GRATUIT",
-  "GRATUITE",
-  "OFFERT",
-  "OFFERTE",
-  "SOLDES",
-  "REDUCTION",
-  "REMISE",
-  "LIVRAISON",
-  "EXCLU",
-  "EXCLUSIF",
-  "RABATT",
-  "GUTSCHEIN",
-  "GUTSCHEINE",
-  "AKTION",
-  "GRATIS",
-  "CUPON",
-  "CUPONES",
-  "DESCUENTO",
-  "SCONTO",
-  "CODICE",
-  "KORTING",
-  "KOD",
-  "KUPON",
-  "RABATOWY"
-]);
-var MONTHS = {};
-var MONTH_NAMES = [
-  ["january", "jan", "janvier", "janv", "januar", "j\xE4nner", "enero", "ene", "gennaio", "gen", "januari", "stycznia", "stycze\u0144", "janeiro"],
-  ["february", "feb", "f\xE9vrier", "fevrier", "f\xE9vr", "fevr", "februar", "febrero", "febbraio", "februari", "lutego", "luty", "fevereiro"],
-  ["march", "mar", "mars", "m\xE4rz", "maerz", "marz", "marzo", "maart", "marca", "marzec", "mar\xE7o", "marco"],
-  ["april", "apr", "avril", "avr", "abril", "abr", "aprile", "kwietnia", "kwiecie\u0144"],
-  ["may", "mai", "mayo", "maggio", "mag", "mei", "maja", "maj", "maio"],
-  ["june", "jun", "juin", "juni", "junio", "giugno", "giu", "czerwca", "czerwiec", "junho"],
-  ["july", "jul", "juillet", "juil", "juli", "julio", "luglio", "lug", "lipca", "lipiec", "julho"],
-  ["august", "aug", "ao\xFBt", "aout", "agosto", "ago", "augustus", "sierpnia", "sierpie\u0144"],
-  ["september", "sep", "sept", "septembre", "septiembre", "settembre", "set", "wrze\u015Bnia", "wrzesnia", "wrzesie\u0144", "setembro"],
-  ["october", "oct", "octobre", "oktober", "okt", "octubre", "ottobre", "ott", "pa\u017Adziernika", "pazdziernika", "pa\u017Adziernik", "outubro", "out"],
-  ["november", "nov", "novembre", "noviembre", "listopada", "listopad", "novembro"],
-  ["december", "dec", "d\xE9cembre", "decembre", "d\xE9c", "dezember", "dez", "diciembre", "dic", "dicembre", "grudnia", "grudzie\u0144", "dezembro"]
-];
-MONTH_NAMES.forEach((names, i) => {
-  for (const n of names) MONTHS[n] = i + 1;
-});
-for (const n of Object.keys(MONTHS)) if (n.length >= 4) STOP_TOKENS.add(deaccent(n).toUpperCase());
-var MIN_MARKER = "(?:d\xE8s|\xE0 partir de|a partir de|minimum(?:\\s+(?:d'achat|d\u2019achat|de commande|order|spend|purchase))?(?:\\s+(?:de|of))?|min\\.?|on orders? (?:over|of|above)|orders? (?:over|above)|when you spend|spend(?:\\s+(?:over|at least))?|over|ab(?:\\s+einem\\s+(?:Einkauf|Bestellwert)\\s+von)?|Mindestbestellwert(?:\\s+von)?|desde|compra m\xEDnima de|da|con una spesa minima di|vanaf|bij besteding van|od|przy zakupach (?:za|od)|powy\u017Cej)";
-var EXP_MARKER = "(?:expires?|expiring|expiry|exp\\.|valid (?:until|till|through|thru|to)|ends?|until|till|jusqu['\u2019]?(?:au|\xE0)|valable jusqu['\u2019]?(?:au|\xE0)|expire le|fin le|se termine le|g\xFCltig bis(?: zum)?|bis zum|bis|endet am|v\xE1lido hasta(?: el)?|valido hasta(?: el)?|hasta el|hasta|valido fino al|fino al|scade il|geldig (?:t\\/m|tot(?: en met)?)|tot en met|t\\/m|wa\u017Cny do|wazny do|do)";
-var foldText = (s) => deaccent(s.toLowerCase()).replace(/[^a-z0-9]/g, "");
-var BOUNDARY_BEFORE = "(?<![\\p{L}\\p{N}_])";
-var KEYWORD_RE = new RegExp(`${BOUNDARY_BEFORE}(?:${KEYWORDS.map(escapeRegExp).join("|")})(?:s|e|n)?(?![\\p{L}\\p{N}])`, "giu");
-var HAS_KEYWORD = new RegExp(KEYWORD_RE.source, "iu");
-var LEAD_RE = new RegExp(`${BOUNDARY_BEFORE}${LEAD}(?![\\p{L}\\p{N}])|${BOUNDARY_BEFORE}code\\s*[:\uFF1A]`, "giu");
-var STRONG_RE = /^[\s:：=\-–—>»«"“”„'‘’*`([]{0,6}([A-Za-z0-9][A-Za-z0-9_-]{3,19})(?![A-Za-z0-9_-]|\.\.|…)/u;
-var QUOTED_RE = /(?:\*\*|__|["“”«»„'‘’`])\s*([A-Za-z0-9][A-Za-z0-9_-]{3,19})\s*(?:\*\*|__|["“”«»'‘’`])/gu;
-var WEAK_WINDOW = 60;
-var REPEAT_WINDOW = 80;
-var TOKEN_SHAPE = /^[A-Z0-9][A-Z0-9_-]{3,19}$/;
-function acceptToken(raw, merchant, structured = false) {
-  const token = raw.trim();
-  if (!structured && /[a-z]/.test(token) && !/\d/.test(token)) return void 0;
-  const up = token.toUpperCase();
-  if (!TOKEN_SHAPE.test(up) || !/[A-Z]/.test(up)) return void 0;
-  if (/\d{6,}/.test(up)) return void 0;
-  if (up.length >= 12 && /^[0-9A-F]+$/.test(up)) return void 0;
-  if (STOP_TOKENS.has(up)) return void 0;
-  if (merchant) {
-    const m = deaccent(merchant).toUpperCase();
-    if (up === m.replace(/[^A-Z0-9]/g, "")) return void 0;
-    if (m.split(/[^A-Z0-9]+/).some((w) => w.length >= 4 && w === up)) return void 0;
-  }
-  return up;
-}
-function cleanCode(raw, merchant) {
-  return raw ? acceptToken(raw, merchant, true) : void 0;
-}
-var MERCHANT_NOISE = /* @__PURE__ */ new Set([
-  ...KEYWORDS.flatMap((k) => k.split(/[\s-]+/)),
-  "code",
-  "codes",
-  "promo",
-  "promos",
-  "coupons",
-  "vouchers",
-  "discount",
-  "discounts",
-  "deal",
-  "deals",
-  "offer",
-  "offers",
-  "sale",
-  "sales",
-  "reduction",
-  "r\xE9duction",
-  "r\xE9ductions",
-  "remise",
-  "bons",
-  "plans",
-  "gutscheine",
-  "rabatt",
-  "descuento",
-  "descuentos",
-  "sconto",
-  "korting",
-  "rabat",
-  "de",
-  "du",
-  "des",
-  "le",
-  "les",
-  "pour",
-  "chez",
-  "sur",
-  "en",
-  "au",
-  "for",
-  "the",
-  "at",
-  "on",
-  "in",
-  "of",
-  "best",
-  "latest",
-  "working",
-  "valid",
-  "bei",
-  "f\xFCr",
-  "fur",
-  "von",
-  "para",
-  "en",
-  "per",
-  "voor",
-  "na",
-  "dla",
-  "w",
-  "and",
-  "et",
-  "und",
-  "y",
-  "uk",
-  "us",
-  "usa",
-  "fr",
-  "france",
-  "de",
-  "deutschland",
-  "es",
-  "espana",
-  "espa\xF1a",
-  "it",
-  "italia",
-  "nl",
-  "pl"
-]);
-function merchantOf(question) {
-  const host = /(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?=[/\s?#]|$)/i.exec(question.trim())?.[1];
-  if (host) {
-    const labels = host.toLowerCase().replace(/^www\d?\./, "").split(".");
-    const n = labels.length;
-    const secondLevel = n >= 3 && /^(co|com|org|net|gov|ac|edu)$/.test(labels[n - 2]) && labels[n - 1].length === 2;
-    const name = secondLevel ? labels[n - 3] : labels[n - 2];
-    if (name) return name;
-  }
-  const words = question.toLowerCase().split(/[^\p{L}\p{N}'’&-]+/u).filter((w) => w && !MERCHANT_NOISE.has(w) && !(w in MONTHS) && !/^\d+$/.test(w));
-  return words.length ? words.join(" ") : void 0;
-}
-var CURRENCY = {
-  "\u20AC": { sym: "\u20AC", prefix: false },
-  eur: { sym: "\u20AC", prefix: false },
-  euro: { sym: "\u20AC", prefix: false },
-  euros: { sym: "\u20AC", prefix: false },
-  "\xA3": { sym: "\xA3", prefix: true },
-  gbp: { sym: "\xA3", prefix: true },
-  $: { sym: "$", prefix: true },
-  usd: { sym: "$", prefix: true },
-  z\u0142: { sym: "z\u0142", prefix: false },
-  zl: { sym: "z\u0142", prefix: false },
-  pln: { sym: "z\u0142", prefix: false },
-  chf: { sym: "CHF", prefix: false }
-};
-var NUM = "(\\d{1,5}(?:[.,]\\d{1,2})?)";
-var AMOUNT = `(?:([\u20AC\xA3$])\\s?${NUM}|${NUM}\\s?(\u20AC|\xA3|\\$|z\u0142|zl|chf|eur|euros?|gbp|usd|pln)(?![\\p{L}]))`;
-var AMOUNT_RE = new RegExp(AMOUNT, "giu");
-var MIN_UNACCENTED = `des\\s*${AMOUNT}(?=\\s*(?:d['\u2019]achats?|de commande|minimum))`;
-var MIN_RE = new RegExp(`${BOUNDARY_BEFORE}(?:${MIN_MARKER}\\s*${AMOUNT}|${MIN_UNACCENTED})`, "giu");
-var PERCENT_RE = /(?<![\d.,])(\d{1,2}(?:[.,]\d)?)\s?%/g;
-var FREE_SHIPPING_RE = /livraison (?:offerte|gratuite)|frais de port (?:offerts|gratuits)|free (?:shipping|delivery|postage)|versandkostenfrei|kostenlose[rn]? versand|gratis versand|env[ií]o gratis|envio gratuito|spedizione gratuita|gratis verzending|darmowa dostawa/i;
-function formatAmount(m) {
-  const sym = (m[1] ?? m[4] ?? "").toLowerCase();
-  const num5 = (m[2] ?? m[3] ?? "").replace(/[.,]00$/, "");
-  const c = CURRENCY[sym] ?? { sym, prefix: false };
-  return c.prefix ? `${c.sym}${num5}` : `${num5} ${c.sym}`;
-}
-function readDiscount(window) {
-  const out = {};
-  const minSpans = [];
-  for (const m of window.matchAll(MIN_RE)) {
-    const amount = new RegExp(AMOUNT, "iu").exec(m[0]);
-    if (!amount) continue;
-    out.minSpend ??= formatAmount(amount);
-    minSpans.push([m.index, m.index + m[0].length]);
-  }
-  const insideMin = (i) => minSpans.some(([a, b]) => i >= a && i < b);
-  const hits = [];
-  for (const m of window.matchAll(PERCENT_RE)) if (!insideMin(m.index)) hits.push({ at: m.index, value: `${m[1].replace(",", ".")}%` });
-  for (const m of window.matchAll(AMOUNT_RE)) if (!insideMin(m.index)) hits.push({ at: m.index, value: formatAmount(m) });
-  hits.sort((a, b) => a.at - b.at);
-  if (hits[0]) out.discount = hits[0].value;
-  else if (FREE_SHIPPING_RE.test(window)) out.discount = "free shipping";
-  return out;
-}
-var MONTH_WORD = `(${Object.keys(MONTHS).sort((a, b) => b.length - a.length).map(escapeRegExp).join("|")})`;
-var DATE_ISO = /^(\d{4})-(\d{1,2})-(\d{1,2})/;
-var DATE_NUM = /^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}|\d{2}))?(?!\d)/;
-var DATE_DM = new RegExp(`^(\\d{1,2})(?:er|st|nd|rd|th|\\.)?\\s+(?:de\\s+)?${MONTH_WORD}\\.?(?:,?\\s+(?:de\\s+)?(\\d{4}))?(?![\\p{L}])`, "iu");
-var DATE_MD = new RegExp(`^${MONTH_WORD}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?(?![\\p{L}\\d])`, "iu");
-var EXP_RE = new RegExp(`${BOUNDARY_BEFORE}${EXP_MARKER}\\s*(?:le\\s+|the\\s+|am\\s+|el\\s+|il\\s+|on\\s+)?`, "giu");
-function iso(y, m, d) {
-  if (m < 1 || m > 12 || d < 1 || d > 31) return void 0;
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCMonth() !== m - 1) return void 0;
-  return dt.toISOString().slice(0, 10);
-}
-function parseDateAt(s, opts) {
-  const nowYear = Number(opts.now.slice(0, 4));
-  const year = (y) => !y ? nowYear : y.length === 2 ? 2e3 + Number(y) : Number(y);
-  const us = (opts.region ?? "").toLowerCase() === "us" || /-us$/i.test(opts.lang ?? "");
-  let m = DATE_ISO.exec(s);
-  if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
-  m = DATE_NUM.exec(s);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    return us ? iso(year(m[3]), a, b) : iso(year(m[3]), b, a);
-  }
-  m = DATE_DM.exec(s);
-  if (m) return iso(year(m[3]), MONTHS[m[2].toLowerCase()] ?? 0, Number(m[1]));
-  m = DATE_MD.exec(s);
-  if (m) return iso(year(m[3]), MONTHS[m[1].toLowerCase()] ?? 0, Number(m[2]));
-  return void 0;
-}
-function readExpiry(window, opts) {
-  for (const m of window.matchAll(EXP_RE)) {
-    const date = parseDateAt(window.slice(m.index + m[0].length), opts);
-    if (date) return date;
-  }
-  return void 0;
-}
-var SENTENCE_END2 = /[.!?;](?=\s+[\p{Lu}\d"“«(*]|\s*$)|\n/gu;
-function sentenceStops(text) {
-  return [...text.matchAll(SENTENCE_END2)].map((m) => m.index + 1);
-}
-function sentenceAround(text, at, stops) {
-  let lo = 0;
-  let hi = stops.length;
-  while (lo < hi) {
-    const mid = lo + hi >> 1;
-    if (stops[mid] <= at) lo = mid + 1;
-    else hi = mid;
-  }
-  const start = lo > 0 ? stops[lo - 1] : 0;
-  const end = stops[lo] ?? text.length;
-  const nextEnd = stops[lo + 1] ?? text.length;
-  return { here: text.slice(Math.max(start, at - 200), Math.min(end, at + 240)), next: text.slice(end, Math.min(nextEnd, end + 240)) };
-}
-function mergeMention(a, b) {
-  const out = { ...a };
-  if (b.via === "structured") out.via = "structured";
-  if (b.strength === "strong") out.strength = "strong";
-  for (const k of ["discount", "minSpend", "expires", "context"]) if (out[k] === void 0 && b[k] !== void 0) out[k] = b[k];
-  if (b.expired) out.expired = true;
-  return out;
-}
-function extractCodes(text, opts) {
-  if (!text) return [];
-  const leads = [...text.matchAll(LEAD_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
-  const anchors = leads.map((l) => ({ end: l.end, applied: true }));
-  for (const m of text.matchAll(KEYWORD_RE)) {
-    const [start, end] = [m.index, m.index + m[0].length];
-    anchors.push({ end, applied: leads.some((l) => l.end > start && l.end <= end) });
-  }
-  if (!anchors.length) return [];
-  anchors.sort((a, b) => a.end - b.end);
-  const found = [];
-  for (const { end, applied } of anchors) {
-    const strong = STRONG_RE.exec(text.slice(end, end + 40));
-    const bareWord = !!strong && !applied && !/\d/.test(strong[1]) && !/\S/.test(strong[0].slice(0, -strong[1].length));
-    const code = strong && !bareWord ? acceptToken(strong[1], opts.merchant) : void 0;
-    if (code) {
-      found.push({ code, at: end + strong.index + strong[0].length - strong[1].length, strength: "strong" });
-      continue;
-    }
-    const window = text.slice(end, end + WEAK_WINDOW);
-    for (const q of window.matchAll(QUOTED_RE)) {
-      const weak = acceptToken(q[1], opts.merchant);
-      if (weak) {
-        found.push({ code: weak, at: end + q.index + q[0].indexOf(q[1]), strength: "weak" });
-        break;
-      }
-    }
-  }
-  const inWindow = (at) => anchors.some((a) => at >= a.end && at - a.end <= REPEAT_WINDOW);
-  const byCode = /* @__PURE__ */ new Map();
-  const outsideOf = /* @__PURE__ */ new Map();
-  let stops;
-  for (const f of found) {
-    let outside = outsideOf.get(f.code);
-    if (outside === void 0) {
-      outside = [...text.matchAll(new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(f.code)}(?![A-Za-z0-9_-])`, "gi"))].filter((m) => !inWindow(m.index)).length;
-      outsideOf.set(f.code, outside);
-    }
-    if (outside >= 3) continue;
-    stops ??= sentenceStops(text);
-    const { here, next } = sentenceAround(text, f.at, stops);
-    const tail = next && !HAS_KEYWORD.test(next) ? next : "";
-    const terms = readDiscount(here);
-    const discount = terms.discount ?? (tail ? readDiscount(tail).discount : void 0);
-    const expires = readExpiry(here, opts) ?? (tail ? readExpiry(tail, opts) : void 0);
-    const mention = {
-      code: f.code,
-      via: "text",
-      strength: f.strength,
-      ...discount ? { discount } : {},
-      ...terms.minSpend ? { minSpend: terms.minSpend } : {},
-      ...expires ? { expires } : {},
-      context: here.replace(/\s+/g, " ").trim().slice(0, 160)
-    };
-    const prev = byCode.get(f.code);
-    byCode.set(
-      f.code,
-      prev ? prev.strength === "weak" && mention.strength === "strong" ? mergeMention(mention, prev) : mergeMention(prev, mention) : mention
-    );
-  }
-  return [...byCode.values()];
-}
-function annotateCodes(text, meta, opts, about = "") {
-  if (opts.merchant && !foldText(`${about} ${text}`).includes(foldText(opts.merchant))) return meta;
-  const extracted = extractCodes(text, opts);
-  if (!extracted.length) return meta;
-  const merged = /* @__PURE__ */ new Map();
-  for (const c of meta?.codes ?? []) merged.set(c.code, c);
-  for (const c of extracted) {
-    const prev = merged.get(c.code);
-    merged.set(c.code, prev ? mergeMention(prev, c) : c);
-  }
-  return { ...meta, codes: [...merged.values()] };
-}
-function idNum(id) {
-  return Number(/^S(\d+)$/.exec(id)?.[1] ?? 0);
-}
-function consensus(values) {
-  const counts = /* @__PURE__ */ new Map();
-  for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
-  let best;
-  for (const [v, n] of counts) if (best === void 0 || n > counts.get(best)) best = v;
-  return best;
-}
-function aggregateCodes(sources, manifest) {
-  const today = manifest.builtAt.slice(0, 10);
-  const groups = /* @__PURE__ */ new Map();
-  for (const s of [...sources].sort((a, b) => idNum(a.id) - idNum(b.id))) {
-    for (const mention of s.meta?.codes ?? []) {
-      const g = groups.get(mention.code) ?? [];
-      g.push({ source: s, mention });
-      groups.set(mention.code, g);
-    }
-  }
-  const all = [];
-  for (const [code, g] of groups) {
-    const ms = g.map((x) => x.mention);
-    const structured = ms.some((m) => m.via === "structured");
-    const strength = ms.some((m) => m.strength === "strong") ? "strong" : "weak";
-    const domains = new Set(g.map((x) => x.source.domain)).size;
-    const expires = ms.map((m) => m.expires).filter((d) => !!d).sort().at(-1);
-    const future = !!expires && expires >= today;
-    const isExpired = !!expires && expires < today || ms.some((m) => m.expired) && !future;
-    const discount = consensus(ms.map((m) => m.discount));
-    const minSpend = consensus(ms.map((m) => m.minSpend));
-    const score = 3 * Number(structured) + 2 * Math.min(domains, 4) + Number(strength === "strong") + Number(!!discount) + Number(future) - 5 * Number(isExpired);
-    all.push({
-      code,
-      ...discount ? { discount } : {},
-      ...minSpend ? { minSpend } : {},
-      ...expires ? { expires } : {},
-      sources: [...new Set(g.map((x) => x.source.id))],
-      domains,
-      structured,
-      strength,
-      score,
-      confidence: score >= 8 ? "high" : score >= 5 ? "medium" : "low",
-      isExpired
-    });
-  }
-  all.sort((a, b) => b.score - a.score || b.domains - a.domains || a.code.localeCompare(b.code));
-  const strip = ({ isExpired: _, ...c }) => c;
-  return { candidates: all.filter((c) => !c.isExpired).map(strip), expired: all.filter((c) => c.isExpired).map(strip) };
-}
-function codesOptions(manifest) {
-  return { lang: manifest.lang, region: manifest.region, now: manifest.builtAt, merchant: merchantOf(manifest.question) };
-}
-var TABLE_ROWS = 15;
-function writeCodes(dir, sources, manifest) {
-  const { candidates: candidates2, expired } = aggregateCodes(sources, manifest);
-  const merchant = merchantOf(manifest.question);
-  const file = {
-    ...merchant ? { merchant } : {},
-    ...manifest.region ? { region: manifest.region } : {},
-    builtAt: manifest.builtAt,
-    candidates: candidates2,
-    expired
-  };
-  writeArtifact(join6(dir, "codes.json"), JSON.stringify(file, null, 2));
-  const out = [
-    "## Candidate codes (extracted \u2014 UNVERIFIED)",
-    "",
-    "> Machine-extracted from the sources below and **never tested**. Before a code goes in the report, confirm it in the `[S#]` it cites \u2014 the page must show that exact code for this merchant. **Never invent, guess or complete a code**, and never present one as working unless it was tried. Full list, with expired codes: `codes.json`.",
-    ""
-  ];
-  if (!candidates2.length) {
-    out.push(
-      `_No candidate code was extracted from these sources${expired.length ? ` (${expired.length} expired one(s) are listed in codes.json)` : ""}. Search the merchant's own offers and the deal sites yourself before concluding there is none._`
-    );
-    return out;
-  }
-  out.push("| Code | Discount | Conditions | Expires | Sources | Confidence |");
-  out.push("|---|---|---|---|---|---|");
-  for (const c of candidates2.slice(0, TABLE_ROWS)) {
-    out.push(
-      `| \`${c.code}\` | ${c.discount ?? "\u2014"} | ${c.minSpend ? `min. ${c.minSpend}` : "\u2014"} | ${c.expires ?? "\u2014"} | ${c.sources.map((s) => `[${s}]`).join("")} | ${c.confidence} |`
-    );
-  }
-  const more = candidates2.length - TABLE_ROWS;
-  if (more > 0) out.push("", `_${more} more candidate(s) in codes.json._`);
-  if (expired.length) out.push("", `_${expired.length} expired code(s) left out of this table \u2014 see \`expired\` in codes.json._`);
-  return out;
-}
-function codesSummary(sources, manifest) {
-  const { candidates: candidates2, expired } = aggregateCodes(sources, manifest);
-  const data = {
-    to_try: candidates2.map((c) => ({
-      code: c.code,
-      ...c.discount ? { discount: c.discount } : {},
-      ...c.minSpend ? { min_spend: c.minSpend } : {},
-      ...c.expires ? { expires: c.expires } : {},
-      confidence: c.confidence,
-      sources: c.sources
-    })),
-    expired: expired.map((c) => c.code)
-  };
-  if (!candidates2.length) {
-    return {
-      key: "codes",
-      data,
-      lines: [
-        `  codes:    none extracted${expired.length ? ` (${expired.length} expired: ${data.expired.join(", ")})` : ""} \u2014 search the deal sites yourself and ingest them`
-      ]
-    };
-  }
-  const cells = candidates2.map((c) => [
-    c.code,
-    c.discount ?? "\u2014",
-    c.minSpend ? `min. ${c.minSpend}` : "",
-    c.expires ? `until ${c.expires}` : "",
-    c.confidence,
-    c.sources.map((s) => `[${s}]`).join("")
-  ]);
-  const widths = cells[0].map((_, i) => Math.max(...cells.map((row) => row[i].length)));
-  const lines = [
-    `  codes:    ${candidates2.length} to try \u2014 UNVERIFIED: confirm each in its [S#], never pay to test (full list: codes.json)`,
-    ...cells.map(
-      (row) => `            ${row.map((cell3, i) => i === row.length - 1 ? cell3 : cell3.padEnd(widths[i])).filter((_, i) => widths[i] > 0).join("  ")}`.trimEnd()
-    ),
-    ...expired.length ? [`            expired: ${data.expired.join(", ")}`] : []
-  ];
-  return { key: "codes", data, lines };
 }
 
 // src/backends/pepper.ts
@@ -16812,8 +16903,10 @@ async function runGather(options) {
   }
   const seedDomains = hostList(options.seedDomains ?? []).slice(0, 3);
   const excludeDomains = hostList(options.excludeDomains);
-  if (seedDomains.length && webBackends.length > 0 && !explicit) {
-    const cascade = options.webEngine === "auto" ? [...DISCOVERY] : DISCOVERY.filter((d) => webBackends.includes(d));
+  const autoLight = profile === "light" && (options.search ?? "auto") === "auto";
+  const seedRan = seedDomains.length > 0 && !explicit && (webBackends.length > 0 || autoLight);
+  if (seedRan) {
+    const cascade = options.webEngine === "auto" || webBackends.length === 0 ? [...DISCOVERY] : DISCOVERY.filter((d) => webBackends.includes(d));
     const kw = rankedKeywords(options.question).slice(0, 4).join(" ");
     const seedResults = await Promise.all(
       seedDomains.map((d) => {
@@ -16843,7 +16936,13 @@ async function runGather(options) {
       docExtractorUse.set(k, (docExtractorUse.get(k) ?? 0) + 1);
     }
   };
-  const extractOpts = { acceptLanguage, firecrawl: options.firecrawl, browser };
+  const dealsMerchant = options.mode === "deals" ? merchantOf(options.question) : void 0;
+  const extractOpts = { acceptLanguage, firecrawl: options.firecrawl, browser, ...dealsMerchant ? { keepHtml: true } : {} };
+  const isSeed = (url) => {
+    const d = domainOf(url);
+    return seedDomains.some((s) => d === s || d.endsWith("." + s));
+  };
+  const shopBanner = (url, html) => dealsMerchant && html && (namesMerchant(domainOf(url), dealsMerchant) || isSeed(url)) ? siteBannerText(html) : "";
   const hydrate = (url, key) => {
     let p = hydrateCache.get(key);
     if (!p) {
@@ -17023,7 +17122,11 @@ async function runGather(options) {
         }
       }
       if (text && !junk) {
-        it.text = text;
+        const banner = shopBanner(it.url, res.html);
+        it.text = banner && !text.includes(banner.split("\n")[0]) ? `Site banner:
+${banner}
+
+${text}` : text;
         it.fullText = true;
         if (!it.snippet) it.snippet = bestExcerpt(text, options.question);
         if ((!it.title || it.title === it.url) && title) it.title = title;
@@ -17052,21 +17155,20 @@ async function runGather(options) {
     const rawContent = docs.map((d) => bm25Score(bm25, d));
     const matchedByUrl = new Map(docs.map((d) => [d.id, bm25MatchedTerms(bm25, d)]));
     const named = namedTerms(options.question);
+    const namesTheMerchant = new Set(
+      dealsMerchant ? withContent.filter((it) => namesMerchant(`${it.title ?? ""} ${it.url} ${it.text || it.snippet || ""}`, dealsMerchant)).map((it) => it.url) : []
+    );
     const contentMax = Math.max(1e-9, ...rawContent);
     const rrfMax = Math.max(1e-9, ...withContent.map((it) => it.score));
     const years = withContent.map((it) => it.meta?.year).filter((y) => typeof y === "number");
     const minYear = years.length ? Math.min(...years) : 0;
     const maxYear = years.length ? Math.max(...years) : 0;
-    const isSeedDomain = (url) => {
-      const d = domainOf(url);
-      return seedDomains.some((s) => d === s || d.endsWith("." + s));
-    };
     withContent.forEach((it, i) => {
       const content = rawContent[i] / contentMax;
       const rrfN = it.score / rrfMax;
-      const trust = Math.max(trustScore(it.url, it.backend), isSeedDomain(it.url) ? 0.95 : 0);
+      const trust = Math.max(trustScore(it.url, it.backend), isSeed(it.url) ? 0.95 : 0);
       const recency = recencyScore(it.meta, minYear, maxYear);
-      const missesNamed = named.length > 0 && !(matchedByUrl.get(it.url) ?? []).some((t) => named.includes(t));
+      const missesNamed = named.length > 0 && !namesTheMerchant.has(it.url) && !(matchedByUrl.get(it.url) ?? []).some((t) => named.includes(t));
       it.score = Number(((0.45 * rrfN + 0.35 * content + 0.15 * trust + 0.05 * recency) * (missesNamed ? NAMED_MISS_FACTOR : 1)).toFixed(6));
       it.meta = {
         ...it.meta,
@@ -17082,7 +17184,8 @@ async function runGather(options) {
     withContent.sort((a, b) => b.score - a.score || a.url.localeCompare(b.url));
     const isDisambiguation = (it) => /^.{0,80}?\bmay (also )?refer to\b/i.test((it.text || "").trim());
     const floor2 = Math.min(RECALL_FLOORS[options.depth], options.maxSources ?? Number.POSITIVE_INFINITY);
-    const { kept, dropped } = applyRelevanceFloor(withContent, (it) => isDisambiguation(it) ? [] : matchedByUrl.get(it.url) ?? [], bm25.queryTerms, floor2);
+    const matchedOf = (it) => isDisambiguation(it) ? [] : namesTheMerchant.has(it.url) ? [dealsMerchant, ...matchedByUrl.get(it.url) ?? []] : matchedByUrl.get(it.url) ?? [];
+    const { kept, dropped } = applyRelevanceFloor(withContent, matchedOf, bm25.queryTerms, floor2);
     const floorDropped = dropped.length;
     const alphaTerms = bm25.queryTerms.filter((t) => new RegExp("\\p{L}", "u").test(t));
     const pooled = new Set([...matchedByUrl.values()].flat());
@@ -17091,7 +17194,7 @@ async function runGather(options) {
       for (const it of kept) {
         const matched = (matchedByUrl.get(it.url) ?? []).filter((t) => new RegExp("\\p{L}", "u").test(t));
         const content = it.meta?.rank?.content ?? 0;
-        const off = isDisambiguation(it) || matched.length === 0 || alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT;
+        const off = !namesTheMerchant.has(it.url) && (isDisambiguation(it) || matched.length === 0 || alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT);
         if (off) it.offTopic = true;
         else delete it.offTopic;
       }
@@ -17174,7 +17277,9 @@ async function runGather(options) {
     ...r.notFetched > 0 ? [
       `Discovery found ${r.notFetched} more candidate(s) than this run fetched \u2014 \`--max-sources ${options.maxSources}\` is the FETCH budget (+${OVERSHOOT[options.depth] ?? 10} overshoot). They were never retrieved, so they are not in this dossier: raise --max-sources or --depth to reach them.`
     ] : [],
-    ...seedDomains.length ? [`Ran a targeted site: search for seed domain(s): ${seedDomains.join(", ")}.`] : [],
+    ...seedRan ? [
+      `Ran a targeted site: search for seed domain(s): ${seedDomains.join(", ")}` + (webBackends.length === 0 ? ` \u2014 on the keyless engines, which --search light otherwise leaves off: --seed-domains asked for it.` : ".")
+    ] : [],
     ...gapNote ? [gapNote] : [],
     ...explicit ? [
       `--backends pinned retrieval to ${backends.join(", ")}: the resilient web cascade is OFF` + (ignoredFlags.length ? `, and ${ignoredFlags.join(" / ")} ${ignoredFlags.length > 1 ? "were" : "was"} ignored` : "") + `. Drop --backends to get the auto cascade, seed-domain and gap rounds back.`
@@ -17207,8 +17312,8 @@ async function runGather(options) {
     ] : [],
     ...profile === "light" && !explicit ? [
       `--search light: the keyless scraped cascade and SearXNG are OFF (the web-search lane is the discovery). Firecrawl still extracts. Use --search full to fuse the keyless engines in as well.`,
-      ...seedDomains.length ? [
-        `--seed-domains needs a discovery engine to run its site: queries; --search light has none. Use --search full, or pass those pages in --web-results.`
+      ...seedDomains.length && !seedRan ? [
+        `--seed-domains was NOT searched: --search light (as typed) runs no discovery engine for its site: queries. Use --search full, or pass those pages in --web-results.`
       ] : [],
       ...(options.rounds ?? 1) >= 2 ? [`--rounds 2 needs a discovery engine for its gap search; --search light has none. Use --search full.`] : []
     ] : [],
@@ -17830,6 +17935,9 @@ function hasNumeral(normalized, numeral) {
     if (!digit(before) && before !== 46 && !digit(after)) return true;
   }
   return false;
+}
+function trimDecimalZeros(normalized) {
+  return normalized.replace(/(?<![\d.])(\d+)\.(\d*?)0+(?![\d.])/g, (_m, int, frac) => frac ? `${int}.${frac}` : int);
 }
 function lfOnly(text) {
   return text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
@@ -18850,7 +18958,7 @@ function runCheck(dir, opts = {}) {
     let t = normCache.get(id);
     if (t === void 0) {
       const raw = textOf(id);
-      t = raw === null ? null : normalizeNumeralText(sourceTextWithoutPassageLabels(raw));
+      t = raw === null ? null : trimDecimalZeros(normalizeNumeralText(sourceTextWithoutPassageLabels(raw)));
       normCache.set(id, t);
     }
     return t;
@@ -18867,7 +18975,8 @@ function runCheck(dir, opts = {}) {
         const texts = cited.map(normOf).filter((t) => t !== null);
         if (!texts.length) continue;
         for (const n of nums) {
-          if (!texts.some((t) => hasNumeral(t, n))) {
+          const bare = trimDecimalZeros(n);
+          if (!texts.some((t) => hasNumeral(t, bare))) {
             numeralIssues.push({ file: a.file, claim: claim.trim().slice(0, 120), numeral: n, sourceIds: cited });
           }
         }

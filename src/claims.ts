@@ -273,6 +273,16 @@ export function hasNumeral(normalized: string, numeral: string): boolean {
   return false;
 }
 
+/**
+ * A decimal's trailing zeros dropped, in every number of a normalized text:
+ * "9.90" and "9.9" are one price, "15.0" is "15". French prints "9,9 €" where a
+ * report writes "9,90 €", and `check` called that figure unattributed (issue
+ * #77). A number with two or more points ("1.10.0", a version) is left alone.
+ */
+export function trimDecimalZeros(normalized: string): string {
+  return normalized.replace(/(?<![\d.])(\d+)\.(\d*?)0+(?![\d.])/g, (_m, int: string, frac: string) => (frac ? `${int}.${frac}` : int));
+}
+
 // A report saved with CRLF endings is the same report. Every line rule below
 // (headings, fences, the appendix) is `$`-anchored, so a trailing "\r" would
 // switch the masks off — and an unmasked `## Sources` listing reads as citations.
