@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.47.2](https://github.com/maxgfr/ultrasearch/compare/v1.47.1...v1.47.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deals:** read real codes, keep merchant pages, honour seed domains, match decimals ([#78](https://github.com/maxgfr/ultrasearch/issues/78)) ([4e86d67](https://github.com/maxgfr/ultrasearch/commit/4e86d67e2e670bc23f97673574e61e804f7c2f2f)), closes [#77](https://github.com/maxgfr/ultrasearch/issues/77)
+
 ## [1.47.1](https://github.com/maxgfr/ultrasearch/compare/v1.47.0...v1.47.1) (2026-11-27)
 
 
