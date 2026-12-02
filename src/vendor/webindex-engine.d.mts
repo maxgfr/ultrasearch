@@ -5,7 +5,7 @@ import { FileHandle } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { Server } from 'node:http';
 
-declare const ENGINE_VERSION = "1.39.0";
+declare const ENGINE_VERSION = "1.39.1";
 
 interface Brand {
     /** Human-readable engine consumer, used in notes and diagnostics. */
@@ -2076,8 +2076,8 @@ interface ActionResult {
     note?: string;
 }
 
-declare const PDF_INSPECTOR_SPEC = "@firecrawl/pdf-inspector@1";
-declare const ANYDOC_SPEC = "@firecrawl/anydoc@0.1";
+declare const PDF_INSPECTOR_SPEC = "@firecrawl/pdf-inspector@1.27.1";
+declare const ANYDOC_SPEC = "@firecrawl/anydoc@0.1.9";
 interface RunResult {
     ok: boolean;
     stdout: string;
@@ -2885,9 +2885,13 @@ interface ForgeResult {
 }
 interface ForgeOptions {
     /**
-     * Override the API base — a self-hosted GitLab, or GitHub Enterprise. Naming
-     * it is also what sends the forge's token there: the calling code chose this
-     * host, which a repository string alone never proves.
+     * Override the API base — a self-hosted GitLab, or GitHub Enterprise. It
+     * decides where requests go, never where the token goes: a token is sent to
+     * this base only when its host is one the token is for — the forge's own
+     * (api.github.com, gitlab.com) or one the user declared in
+     * `<PREFIX>_FORGE_HOSTS` — and the request goes anonymously anywhere else.
+     * The base can come from input the calling code does not control, and a
+     * token is the user's to place, through configuration.
      */
     apiBase?: string;
     /**

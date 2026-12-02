@@ -725,8 +725,8 @@ var init_exec = __esm({
     "use strict";
     init_brand();
     init_process_tree();
-    PDF_INSPECTOR_SPEC = "@firecrawl/pdf-inspector@1";
-    ANYDOC_SPEC = "@firecrawl/anydoc@0.1";
+    PDF_INSPECTOR_SPEC = "@firecrawl/pdf-inspector@1.27.1";
+    ANYDOC_SPEC = "@firecrawl/anydoc@0.1.9";
     MAX_STDOUT_BYTES = 24 * 1024 * 1024;
     STDERR_END_CHARS = 1024;
   }
