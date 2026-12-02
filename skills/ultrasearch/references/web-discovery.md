@@ -62,9 +62,11 @@ What the lane gets, and what it deliberately does not:
   of the ceiling, 188 after.
 - **`--depth deep`**, unless you pinned a depth yourself.
 
-It wants the whole stack (`ultrasearch firecrawl up
--d --wait`). A preflight warns before the run, and the dossier names whatever
-was missing — a max run that silently degraded to full is the worst outcome
+It wants the whole stack (`ultrasearch searxng up`, `ultrasearch firecrawl up`).
+Bringing it up is the user's call (SKILL.md I7): name both commands and the cost
+(~3 GB of images, ~4 GB of RAM for Firecrawl) and run them only on the user's
+explicit yes — otherwise stay on `full`. A preflight warns before the run, and
+the dossier names whatever was missing — a max run that silently degraded to full is the worst outcome
 here, because it *looks* exhaustive.
 
 > **`max` buys recall, and can cost precision.** Measured on two real runs of the
@@ -112,8 +114,9 @@ which engines were tried/fused, so you can see where results came from.
 
 1. **SearXNG (local).** If reachable (default `http://localhost:8888`, override
    with `--searxng` or `ULTRASEARCH_SEARXNG`), queried over its JSON API
-   (`/search?format=json`). Self-hosted metasearch, no key. Bring one up with
-   `ultrasearch searxng up`, which writes out the engine's embedded compose file
+   (`/search?format=json`). Self-hosted metasearch, no key. The user brings one
+   up with `ultrasearch searxng up` (an agent runs it only on their explicit
+   yes — SKILL.md I7), which writes out the engine's embedded compose file
    and starts just that profile. Public instances usually
    disable JSON output.
 2. **DuckDuckGo HTML.** Scrapes `html.duckduckgo.com/html` and decodes the real
@@ -196,6 +199,9 @@ spread evenly over every fetch. If wall-clock matters more to you than the tail
 of hard pages, leaving the stack down (or `--firecrawl off`) is a defensible
 default — the built-in reader is not a fallback of last resort, it is adequate
 for most pages.
+
+Bringing the stack up is the user's decision (SKILL.md I7): propose the command
+and its cost, then wait for an explicit yes — or let the user run it.
 
 ```
 ultrasearch firecrawl up

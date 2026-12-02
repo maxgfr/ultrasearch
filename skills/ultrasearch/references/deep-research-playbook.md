@@ -169,9 +169,11 @@ parent MUST substitute the **absolute path** to this skill's
 `--run-root` so every `out` dir is absolute too). The parent already knows every
 sub-run dir from `plan --run-root`, so it never has to read a subagent's output
 to find the dossier. Dispatch one subagent per sub-question with a prompt shaped
-like (`<skill-dir>` = this skill's absolute directory, resolved by the parent):
+like (`<skill-dir>` = this skill's absolute directory, resolved by the parent;
+`<I2>` = the full text of SKILL.md invariant I2, pasted verbatim):
 
 > You are gathering web evidence for ONE sub-question of a larger research run.
+> <I2>
 > FIRST run your own web search on 8 genuinely different angles for that
 > sub-question (`node <skill-dir>/scripts/ultrasearch.mjs queries --q "<sub-question>" --mode <m> --depth deep`
 > names them) and pool every hit into `<its out dir>/websearch.json` as
@@ -197,6 +199,7 @@ worklist to `VERIFY.todo.<i>.json` (round-robin over the canonical trust order,
 so the shards are balanced and cover every pair exactly once). Give one shard to
 each skeptic subagent:
 
+> <I2, pasted verbatim from SKILL.md>
 > Adjudicate the claim↔source pairs in `<masterDir>/VERIFY.todo.<i>.json`. For
 > each, open the cited `sources/S#.md` and set `verdict` to supported · partial ·
 > unsupported · refuted (+ a short `note`). Default to the harsher verdict when
