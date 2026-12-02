@@ -582,7 +582,7 @@ function cmdLine(bin, args) {
   return [bin, ...args].map((s) => `"${s.replace(/"/g, '""')}"`).join(" ");
 }
 function runWithInput(cmd, args, input, timeoutMs, opts = {}) {
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     let child;
     try {
       const bin = binaryName(cmd);
@@ -590,7 +590,7 @@ function runWithInput(cmd, args, input, timeoutMs, opts = {}) {
       const common = { stdio: ["pipe", "pipe", "pipe"], ...opts.env ? { env: opts.env } : {} };
       child = viaShell ? spawn2(cmdLine(bin, args), { ...common, shell: true, windowsHide: true }) : spawn2(bin, args, common);
     } catch (e) {
-      resolve9({ ok: false, stdout: "", error: e.message });
+      resolve10({ ok: false, stdout: "", error: e.message });
       return;
     }
     const chunks = [];
@@ -609,7 +609,7 @@ ${stderrTail}` : stderrHead + stderrTail).trim();
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve9(r);
+      resolve10(r);
     };
     const timer = setTimeout(
       () => {
@@ -2196,7 +2196,7 @@ function sh(cmd, args, opts = {}) {
 function shAsync(cmd, args, opts = {}) {
   const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs(), MAX_TIMER_MS);
   if (opts.signal?.aborted) return Promise.resolve({ ok: false, status: 130, stdout: "", stderr: "aborted" });
-  return new Promise((resolve9) => {
+  return new Promise((resolve10) => {
     let settled = false;
     let timer;
     let onAbort;
@@ -2205,7 +2205,7 @@ function shAsync(cmd, args, opts = {}) {
       settled = true;
       clearTimeout(timer);
       if (onAbort) opts.signal?.removeEventListener("abort", onAbort);
-      resolve9(r);
+      resolve10(r);
     };
     let child;
     try {
@@ -2548,8 +2548,8 @@ function whisperSegments(json2) {
   }
 }
 function whisperLanguage(tag) {
-  const base2 = tag?.toLowerCase().split(/[-_]/)[0];
-  return base2 && /^[a-z]{2,3}$/.test(base2) ? base2 : void 0;
+  const base3 = tag?.toLowerCase().split(/[-_]/)[0];
+  return base3 && /^[a-z]{2,3}$/.test(base3) ? base3 : void 0;
 }
 async function whisperTranscribe(info, language, run, signal, knownOnly = false) {
   if (whisperBudgetLeft() <= 0) return { declined: "budget" };
@@ -2757,6 +2757,15 @@ function formatStamp(seconds3) {
   const s = t % 60;
   return h ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
 }
+function stampSeconds(stamp) {
+  const m = STAMP.exec(stamp.trim());
+  if (!m) return void 0;
+  const h = m[1] === void 0 ? 0 : Number(m[1]);
+  const min = Number(m[2]);
+  const s = Number(m[3]);
+  if (s > 59 || m[1] !== void 0 && min > 59) return void 0;
+  return h * 3600 + min * 60 + s;
+}
 function source(t) {
   if (!t.via) return void 0;
   const site = t.meta?.site ?? "youtube";
@@ -2792,10 +2801,11 @@ function transcriptMarkdown(t) {
   }
   return [...head, ...body].join("\n").trimEnd() + "\n";
 }
-var VIA_LABEL, paragraph, baseLang;
+var STAMP, VIA_LABEL, paragraph, baseLang;
 var init_markdown = __esm({
   "src/video/markdown.ts"() {
     "use strict";
+    STAMP = /^(?:(\d+):)?(\d{1,2}):(\d{2})$/;
     VIA_LABEL = {
       "manual-subs": "manual subtitles",
       "auto-subs": "YouTube auto-captions",
@@ -2969,7 +2979,7 @@ function keywords(question) {
   return out;
 }
 function rankedKeywords(question) {
-  const base2 = keywords(question);
+  const base3 = keywords(question);
   const score = (raw) => {
     let s = 0;
     if (/\d/.test(raw)) s += 3;
@@ -2979,7 +2989,7 @@ function rankedKeywords(question) {
     else if (raw.length >= 5) s += 0.5;
     return s;
   };
-  return base2.map((k, i) => ({ k, s: score(k), i })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.k);
+  return base3.map((k, i) => ({ k, s: score(k), i })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.k);
 }
 function baseChar(ch) {
   const known = BASE_OF.get(ch);
@@ -3392,8 +3402,8 @@ var init_text = __esm({
       z: "z\u017A\u017C\u017E"
     };
     BASE_OF = /* @__PURE__ */ new Map();
-    for (const [base2, cls] of Object.entries(ACCENT_CLASSES)) {
-      for (const ch of cls) BASE_OF.set(ch, base2);
+    for (const [base3, cls] of Object.entries(ACCENT_CLASSES)) {
+      for (const ch of cls) BASE_OF.set(ch, base3);
     }
     NON_ASCII = /[\u0080-\uffff]/;
     MAX_PATTERNS = 24;
@@ -4256,10 +4266,13 @@ async function extractFrames(runDir, opts = {}) {
   if (!deps.have("ffmpeg")) return { ok: false, reason: "frames need ffmpeg" };
   const effort = opts.effort ?? "med";
   const { meta, segments } = run;
-  const source2 = videoSource(opts.url ?? meta.webpageUrl, { anySite: !opts.knownHostsOnly });
-  if (!source2) return { ok: false, reason: `the run in ${runDir} names no page this may download the video from` };
+  const local2 = opts.file === void 0 ? void 0 : resolve2(opts.file);
+  if (local2 !== void 0 && !existsSync4(local2)) return { ok: false, reason: `no video file at ${local2}` };
+  const source2 = local2 === void 0 ? videoSource(opts.url ?? meta.webpageUrl, { anySite: !opts.knownHostsOnly }) : void 0;
+  if (local2 === void 0 && !source2) return { ok: false, reason: `the run in ${runDir} names no page this may download the video from` };
   const duration = meta.duration ?? 0;
-  const extract = async (tmp) => {
+  const download = async (tmp) => {
+    if (local2 !== void 0) return { input: local2 };
     const dl = await downloadMedia(["-f", VIDEO_FORMAT, "--no-playlist"], tmp, "video", {
       run: deps.run,
       url: source2.url,
@@ -4267,14 +4280,19 @@ async function extractFrames(runDir, opts = {}) {
       timeoutMs: FRAMES_TIMEOUT_MS,
       signal: opts.signal
     });
-    if (opts.signal?.aborted) return { ok: false, reason: "cancelled" };
-    if ("error" in dl) return { ok: false, reason: `the video download failed: ${dl.error}` };
-    const video = dl.file;
-    const input = join6(tmp, video);
+    if (opts.signal?.aborted) return { error: "cancelled" };
+    if ("error" in dl) return { error: `the video download failed: ${dl.error}` };
+    return { input: join6(tmp, dl.file) };
+  };
+  const extract = async (tmp) => {
+    const got = await download(tmp);
+    if ("error" in got) return { ok: false, reason: got.error };
+    const { input } = got;
     const ffmpeg = (args) => deps.run("ffmpeg", ["-nostdin", "-hide_banner", ...args], { timeoutMs: FRAMES_TIMEOUT_MS, signal: opts.signal });
     const sceneDir = join6(tmp, "scene");
     mkdirSync3(sceneDir);
     const sceneArgs = (sync) => [
+      ...local2 !== void 0 ? ["-skip_frame", "nokey"] : [],
       "-i",
       input,
       "-vf",
@@ -4287,7 +4305,7 @@ async function extractFrames(runDir, opts = {}) {
     let scenes = await ffmpeg(sceneArgs(["-fps_mode", "vfr"]));
     if (!scenes.ok && /Unrecognized option 'fps_mode'/.test(scenes.stderr) && !opts.signal?.aborted) scenes = await ffmpeg(sceneArgs(["-vsync", "vfr"]));
     if (opts.signal?.aborted) return { ok: false, reason: "cancelled" };
-    const lastLine = (stderr) => stderr.trim().split("\n").pop();
+    const lastLine2 = (stderr) => stderr.trim().split("\n").pop();
     const times = parseShowinfo(scenes.stderr);
     const sceneFiles = readdirSync4(sceneDir).sort();
     const candidates2 = sceneFiles.slice(0, times.length).map((f, i) => ({ path: join6(sceneDir, f), time: times[i], kind: "scene" }));
@@ -4303,7 +4321,7 @@ async function extractFrames(runDir, opts = {}) {
       for (let i = 0; i < n; i++) await single(duration * (i + 0.5) / n, "interval");
     }
     if (opts.signal?.aborted) return { ok: false, reason: "cancelled" };
-    if (!candidates2.length) return { ok: false, reason: `ffmpeg took no frame from the video${scenes.ok ? "" : ` (${lastLine(scenes.stderr)})`}` };
+    if (!candidates2.length) return { ok: false, reason: `ffmpeg took no frame from the video${scenes.ok ? "" : ` (${lastLine2(scenes.stderr)})`}` };
     candidates2.sort((a, b) => a.time - b.time);
     const candDir = join6(tmp, "cand");
     mkdirSync3(candDir);
@@ -4327,7 +4345,7 @@ async function extractFrames(runDir, opts = {}) {
     });
     const frames = alignFrames(placed, segments, meta.chapters ?? []);
     const dropped = candidates2.length - kept.length;
-    const sceneNote = scenes.ok ? "" : `; scene detection failed (${lastLine(scenes.stderr)})`;
+    const sceneNote = scenes.ok ? "" : `; scene detection failed (${lastLine2(scenes.stderr)})`;
     const note = `${plural(frames.length, "frame")} (effort ${effort}: at most ${FRAME_EFFORT[effort]}) from ${plural(candidates2.length, "candidate")} \u2014 scene changes above ${SCENE_THRESHOLD}, one per chapter start, ${plural(dropped, "near-duplicate")} dropped${sceneNote}`;
     const framesDir = join6(runDir, "frames");
     const incoming = `${framesDir}.${process.pid}.${randomUUID()}.new`;
@@ -4371,6 +4389,189 @@ var init_frames = __esm({
   }
 });
 
+// src/video/local.ts
+import { createHash } from "crypto";
+import { existsSync as existsSync5, readdirSync as readdirSync5, readFileSync as readFileSync7, statSync as statSync2 } from "fs";
+import { basename, dirname as dirname2, extname, join as join7, resolve as resolve3 } from "path";
+import { pathToFileURL } from "url";
+function isLocalVideo(target) {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return false;
+  try {
+    return statSync2(target).isFile();
+  } catch {
+    return false;
+  }
+}
+function localIdentity(path) {
+  const stem = basename(path, extname(path));
+  const m = /^(.*?)\s*\[([A-Za-z0-9_-]{11})\]$/.exec(stem);
+  if (m) return { key: m[2], title: m[1].trim() || m[2], youtubeId: m[2] };
+  const slug = stem.normalize("NFKD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 80) || "video";
+  const hash = createHash("sha256").update(resolve3(path)).digest("hex").slice(0, 8);
+  return { key: `local-${slug}-${hash}`, title: stem };
+}
+async function ffprobe(path, run, signal) {
+  const r = await run("ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_chapters", "--", path], { timeoutMs: 6e4, signal });
+  if (r.missing) return { error: "a local file needs ffmpeg (ffprobe)" };
+  if (!r.ok) return { error: `ffprobe cannot read ${path}: ${lastLine(r.stderr)}` };
+  try {
+    const j = JSON.parse(r.stdout);
+    const duration = Number(j.format?.duration);
+    const chapters = (j.chapters ?? []).map((c, i) => ({
+      start: Number(c.start_time) || 0,
+      end: Number(c.end_time) || 0,
+      title: c.tags?.title?.trim() || `Chapter ${i + 1}`
+    }));
+    const tags = j.format?.tags ?? {};
+    return { duration: Number.isFinite(duration) ? duration : void 0, chapters, title: tags.title ?? tags.TITLE };
+  } catch {
+    return { error: "ffprobe returned unreadable metadata" };
+  }
+}
+function sidecarSubtitle(path, lang) {
+  const stem = basename(path, extname(path));
+  let names;
+  try {
+    names = readdirSync5(dirname2(path));
+  } catch {
+    return void 0;
+  }
+  const subs = names.filter((n) => n.startsWith(`${stem}.`) && /\.(?:vtt|srt)$/i.test(n)).sort((a, b) => Number(a.toLowerCase().endsWith(".srt")) - Number(b.toLowerCase().endsWith(".srt")) || (a < b ? -1 : a > b ? 1 : 0)).map((n) => ({ file: join7(dirname2(path), n), track: n.slice(stem.length + 1, -4) || void 0 }));
+  if (!lang) return subs[0];
+  return subs.find((s) => s.track !== void 0 && base2(s.track) === base2(lang));
+}
+async function whisperFile(path, duration, lang, run, signal) {
+  const budget = envInt("WHISPER_TIMEOUT_MS", Math.max(DEFAULT_TIMEOUT_MS2, (duration ?? 0) * 1e3), 1e3);
+  const deadline = Date.now() + budget;
+  const left = () => Math.max(1e3, deadline - Date.now());
+  const timedOut = { failed: `whisper: timed out after ${Math.round(budget / 6e4)} min (${envName("WHISPER_TIMEOUT_MS")})` };
+  return withTempDir("local", async (dir) => {
+    const wav = join7(dir, "speech.wav");
+    const ff = await run("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vn", "-ar", "16000", "-ac", "1", wav], {
+      timeoutMs: left(),
+      signal
+    });
+    if (ff.missing) return { failed: "whisper needs ffmpeg" };
+    if (signal?.aborted) return { failed: "whisper: cancelled" };
+    if (ff.status === 124) return timedOut;
+    if (!ff.ok || !existsSync5(wav)) return { failed: `whisper: ffmpeg could not extract the audio (${lastLine(ff.stderr)})` };
+    const args = [
+      "--with",
+      PYAV_PIN,
+      "whisper-ctranslate2",
+      wav,
+      "--model",
+      whisperModel(),
+      "--output_format",
+      "json",
+      "--output_dir",
+      dir,
+      "--batched",
+      "True"
+    ];
+    const language = whisperLanguage(lang);
+    if (language) args.push("--language", language);
+    const w = await run("uvx", args, { timeoutMs: left(), cwd: dir, signal });
+    if (w.missing) return { failed: "whisper needs uvx (https://docs.astral.sh/uv/)" };
+    if (signal?.aborted) return { failed: "whisper: cancelled" };
+    if (w.status === 124) return timedOut;
+    const out = join7(dir, "speech.json");
+    if (!w.ok || !existsSync5(out)) return { failed: `whisper: ${lastLine(w.stderr) || "failed"}` };
+    return { segments: whisperSegments(readFileSync7(out, "utf8")) };
+  });
+}
+async function fetchLocalRun(file, root, opts = {}) {
+  const path = resolve3(file);
+  const { key, title, youtubeId } = localIdentity(path);
+  if (!isLocalVideo(path)) return { ok: false, id: key, reason: `no video file at ${path}` };
+  const { run } = videoDeps(opts.deps);
+  const dir = join7(root, key);
+  const transcriptPath = join7(dir, "TRANSCRIPT.md");
+  if (!opts.refresh) {
+    const kept = readVideoRun(dir);
+    if (kept && existsSync5(transcriptPath) && servesLang(kept.meta, opts.lang))
+      return { ok: true, id: key, dir, transcript: transcriptPath, reused: true, meta: kept.meta, segments: kept.segments.length };
+  }
+  const probed3 = await ffprobe(path, run, opts.signal);
+  if ("error" in probed3) return { ok: false, id: key, reason: probed3.error };
+  const meta = {
+    id: youtubeId ?? key,
+    site: youtubeId ? "youtube" : "local",
+    key,
+    title: probed3.title ?? title,
+    duration: probed3.duration,
+    ...opts.lang ? { language: opts.lang } : {},
+    chapters: probed3.chapters,
+    subtitles: [],
+    autoCaptions: [],
+    webpageUrl: youtubeId ? `https://www.youtube.com/watch?v=${youtubeId}` : pathToFileURL(path).href
+  };
+  const starts = meta.chapters.map((c) => c.start);
+  let segments;
+  let via;
+  let track2;
+  const sub = sidecarSubtitle(path, opts.lang);
+  if (sub) {
+    segments = mergeSegments(parseVtt(readFileSync7(sub.file, "utf8")), starts);
+    via = "manual-subs";
+    track2 = sub.track;
+  } else {
+    const w = await whisperFile(path, meta.duration, opts.lang, run, opts.signal);
+    if ("failed" in w) return { ok: false, id: key, reason: w.failed };
+    segments = mergeSegments(w.segments, starts);
+    via = "whisper";
+  }
+  const verdict = assessTranscript(segments, meta.duration);
+  if (!verdict.ok) return { ok: false, id: key, reason: verdict.reason };
+  const t = { text: segments.map((s) => s.text).join("\n"), segments, chapters: meta.chapters, meta, via, ...track2 ? { track: track2 } : {} };
+  const runMeta = {
+    ...meta,
+    via,
+    ...track2 ? { track: track2 } : {},
+    ...opts.lang ? { lang: opts.lang } : {},
+    file: path,
+    fetchedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const markdown = transcriptMarkdown(t);
+  const done = { ok: true, id: key, dir, transcript: transcriptPath, reused: false, meta: runMeta, segments: segments.length };
+  if (isNoWrite()) return { ...done, markdown };
+  try {
+    ensureDir(dir);
+    writeArtifact(join7(dir, "segments.json"), `${JSON.stringify(segments, null, 1)}
+`);
+    writeArtifact(transcriptPath, markdown);
+    writeArtifact(join7(dir, "meta.json"), `${JSON.stringify(runMeta, null, 2)}
+`);
+  } catch (e) {
+    return { ok: false, id: key, reason: `cannot write the run in ${dir}: ${e.message}` };
+  }
+  return done;
+}
+function localFileOf(runDir) {
+  const file = readVideoRun(runDir)?.meta.file;
+  return typeof file === "string" && isLocalVideo(file) ? file : void 0;
+}
+function extractLocalFrames(runDir, file, opts = {}) {
+  return extractFrames(runDir, { ...opts, file });
+}
+var lastLine, base2;
+var init_local = __esm({
+  "src/video/local.ts"() {
+    "use strict";
+    init_brand();
+    init_no_write();
+    init_frames();
+    init_ladder3();
+    init_markdown();
+    init_run();
+    init_vtt();
+    init_whisper();
+    init_ytdlp();
+    lastLine = (stderr) => stderr.trim().split("\n").pop() ?? "";
+    base2 = (tag) => tag.toLowerCase().split(/[-_]/)[0];
+  }
+});
+
 // src/pool.ts
 async function mapLimit(items, limit, fn) {
   const width = typeof limit !== "number" || Number.isNaN(limit) ? 1 : Math.max(1, Math.floor(limit));
@@ -4403,7 +4604,7 @@ var init_pool = __esm({
 });
 
 // src/video/list.ts
-import { join as join7 } from "path";
+import { join as join8 } from "path";
 function listingUrl(url) {
   const u = new URL(url);
   if (youtubeListKind(url) === "channel" && /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)\/?$/.test(u.pathname)) {
@@ -4483,21 +4684,21 @@ async function fetchVideoCorpus(url, root, opts = {}) {
   const videos = await mapLimit(listed.videos, CORPUS_CONCURRENCY, async (v, i) => {
     const r = await fetchVideoRun(v.url, root, { ...opts });
     opts.onVideo?.(++done, listed.videos.length, r.ok ? r.meta.title : v.title);
-    const base2 = {
+    const base3 = {
       label: `V${i + 1}`,
       id: r.ok ? r.id : v.key ?? v.id,
       title: r.ok ? r.meta.title : v.title,
       ...v.duration !== void 0 ? { duration: v.duration } : {}
     };
-    return r.ok ? { ...base2, ...r.meta.duration !== void 0 ? { duration: r.meta.duration } : {}, via: r.meta.via, dir: r.dir, reused: r.reused } : { ...base2, reason: r.reason };
+    return r.ok ? { ...base3, ...r.meta.duration !== void 0 ? { duration: r.meta.duration } : {}, via: r.meta.via, dir: r.dir, reused: r.reused } : { ...base3, reason: r.reason };
   });
   const corpus = { source: url, ...listed.title ? { title: listed.title } : {}, createdAt: (/* @__PURE__ */ new Date()).toISOString(), videos };
   let path;
   try {
     ensureDir(root);
-    writeArtifact(join7(root, "corpus.json"), `${JSON.stringify(corpus, null, 2)}
+    writeArtifact(join8(root, "corpus.json"), `${JSON.stringify(corpus, null, 2)}
 `);
-    path = writeArtifact(join7(root, "CORPUS.md"), corpusMarkdown(corpus, root));
+    path = writeArtifact(join8(root, "CORPUS.md"), corpusMarkdown(corpus, root));
   } catch (e) {
     return { ok: false, reason: `cannot write the corpus in ${root}: ${e.message}` };
   }
@@ -4532,12 +4733,13 @@ var init_video = __esm({
     init_markdown();
     init_run();
     init_frames();
+    init_local();
     init_list();
   }
 });
 
 // src/cli-kit.ts
-import { basename } from "path";
+import { basename as basename2 } from "path";
 function parseArgs(argv, spec) {
   const commands = new Set(spec.commands);
   const valueFlags = new Set(spec.valueFlags);
@@ -4666,7 +4868,7 @@ function pipedEnum(line, flag) {
 }
 function isInvokedDirectly(argv1 = process.argv[1], cli = brand().cli) {
   if (!argv1) return false;
-  return basename(argv1).replace(/\.(mjs|cjs|js)$/, "") === cli;
+  return basename2(argv1).replace(/\.(mjs|cjs|js)$/, "") === cli;
 }
 var EXIT_OK, EXIT_FAILURE, EXIT_USAGE, EXIT_HUMAN, UsageError;
 var init_cli_kit = __esm({
@@ -4685,7 +4887,7 @@ var init_cli_kit = __esm({
 });
 
 // src/browser/ws.ts
-import { createHash, randomBytes } from "crypto";
+import { createHash as createHash2, randomBytes } from "crypto";
 import { EventEmitter } from "events";
 function encodeFrame(opcode, payload, opts = {}) {
   const mask = opts.mask ?? true;
@@ -4708,7 +4910,7 @@ function unmask(payload, key) {
 }
 async function connectWebSocket(url, opts = {}) {
   const { request } = await import("http");
-  return new Promise((resolve9, reject) => {
+  return new Promise((resolve10, reject) => {
     let u;
     try {
       u = new URL(url);
@@ -4717,7 +4919,7 @@ async function connectWebSocket(url, opts = {}) {
     }
     if (u.protocol !== "ws:") return reject(new Error(`only ws:// URLs are supported, got ${u.protocol}//`));
     const key = randomBytes(16).toString("base64");
-    const expected = createHash("sha1").update(key + GUID).digest("base64");
+    const expected = createHash2("sha1").update(key + GUID).digest("base64");
     let settled = false;
     const settle = (fn) => {
       if (settled) return;
@@ -4743,7 +4945,7 @@ async function connectWebSocket(url, opts = {}) {
         socket.destroy();
         return settle(() => reject(new Error("WebSocket handshake failed: bad Accept")));
       }
-      settle(() => resolve9(new WsClient(socket, opts, head)));
+      settle(() => resolve10(new WsClient(socket, opts, head)));
     });
     req.on("response", (res) => {
       res.resume();
@@ -4879,14 +5081,14 @@ var init_ws = __esm({
           this.closing = true;
           this.writeClose(code, reason);
         }
-        await new Promise((resolve9) => {
+        await new Promise((resolve10) => {
           const timer = setTimeout(() => {
             this.socket.destroy();
             this.finish(code, reason);
           }, this.closeTimeoutMs);
           this.once("close", () => {
             clearTimeout(timer);
-            resolve9();
+            resolve10();
           });
         });
       }
@@ -5036,12 +5238,12 @@ ${method}`;
         if (this.isClosed) return Promise.reject(new Error(`CDP connection closed (${method})`));
         const id = ++this.nextId;
         const timeoutMs = opts.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
-        return new Promise((resolve9, reject) => {
+        return new Promise((resolve10, reject) => {
           const timer = setTimeout(() => {
             this.pending.delete(id);
             reject(new Error(`CDP command timed out: ${method} (${timeoutMs} ms)`));
           }, timeoutMs);
-          this.pending.set(id, { method, resolve: resolve9, reject, timer });
+          this.pending.set(id, { method, resolve: resolve10, reject, timer });
           try {
             this.ws.send(JSON.stringify({ id, method, params, sessionId: opts.sessionId }));
           } catch (e) {
@@ -5067,7 +5269,7 @@ ${method}`;
       /** Resolve with the params of the next matching event; reject on timeout or when the socket closes. */
       once(method, opts = {}) {
         const timeoutMs = opts.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
-        return new Promise((resolve9, reject) => {
+        return new Promise((resolve10, reject) => {
           const cleanup = () => {
             clearTimeout(timer);
             this.off(method, handler, opts.sessionId);
@@ -5076,7 +5278,7 @@ ${method}`;
           const handler = (params) => {
             if (opts.predicate && !opts.predicate(params)) return;
             cleanup();
-            resolve9(params);
+            resolve10(params);
           };
           const onClose = () => {
             cleanup();
@@ -5494,12 +5696,12 @@ var init_ask = __esm({
 });
 
 // src/browser/detect.ts
-import { accessSync, constants, statSync as statSync2 } from "fs";
+import { accessSync, constants, statSync as statSync3 } from "fs";
 import { homedir } from "os";
 import { posix, win32 } from "path";
 function isLaunchable(path) {
   try {
-    if (!statSync2(path).isFile()) return false;
+    if (!statSync3(path).isFile()) return false;
     if (process.platform !== "win32") accessSync(path, constants.X_OK);
     return true;
   } catch {
@@ -5644,11 +5846,11 @@ function dialHost(host) {
 }
 async function http(method, port, host, path, timeoutMs = REQUEST_TIMEOUT_MS) {
   const { request } = await import("http");
-  return new Promise((resolve9, reject) => {
+  return new Promise((resolve10, reject) => {
     const req = request({ host: dialHost(host), port, path, method, timeout: timeoutMs }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
-      res.on("end", () => resolve9({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", () => resolve10({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
       res.on("error", reject);
     });
     req.on("timeout", () => req.destroy(new Error(`DevTools request ${method} ${path} timed out after ${timeoutMs} ms`)));
@@ -5704,11 +5906,11 @@ var init_discovery = __esm({
 });
 
 // src/browser/profile.ts
-import { chmodSync as chmodSync2, copyFileSync as copyFileSync2, existsSync as existsSync5, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readdirSync as readdirSync5, readFileSync as readFileSync7, realpathSync, rmSync as rmSync4, statSync as statSync3, writeFileSync as writeFileSync5 } from "fs";
+import { chmodSync as chmodSync2, copyFileSync as copyFileSync2, existsSync as existsSync6, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readdirSync as readdirSync6, readFileSync as readFileSync8, realpathSync, rmSync as rmSync4, statSync as statSync4, writeFileSync as writeFileSync5 } from "fs";
 import { homedir as homedir2 } from "os";
-import { basename as basename2, join as join8, resolve as resolve3, sep } from "path";
+import { basename as basename3, join as join9, resolve as resolve4, sep } from "path";
 function browserHome() {
-  return env("BROWSER_DIR") ?? brand().browserDir ?? join8(homedir2(), `.${brand().name}`, "browser");
+  return env("BROWSER_DIR") ?? brand().browserDir ?? join9(homedir2(), `.${brand().name}`, "browser");
 }
 function checkName(name) {
   if (!PROFILE_NAME.test(name) || name === "." || name === "..") {
@@ -5717,14 +5919,14 @@ function checkName(name) {
 }
 function profileDir(name = "default") {
   checkName(name);
-  return join8(browserHome(), "profiles", name);
+  return join9(browserHome(), "profiles", name);
 }
 function profileKindFile(name = "default") {
-  return join8(profileDir(name), `.${brand().name}-kind`);
+  return join9(profileDir(name), `.${brand().name}-kind`);
 }
 function readProfileKind(name = "default") {
   try {
-    const kind = readFileSync7(profileKindFile(name), "utf8").trim();
+    const kind = readFileSync8(profileKindFile(name), "utf8").trim();
     return isBrowserKind(kind) ? kind : void 0;
   } catch {
     return void 0;
@@ -5764,26 +5966,26 @@ var init_profile = __esm({
 
 // src/browser/state.ts
 import { randomUUID as randomUUID2 } from "crypto";
-import { appendFileSync, closeSync, existsSync as existsSync6, linkSync, openSync, readFileSync as readFileSync8, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync4, unlinkSync as unlinkSync2, writeSync } from "fs";
-import { join as join9 } from "path";
+import { appendFileSync, closeSync, existsSync as existsSync7, linkSync, openSync, readFileSync as readFileSync9, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, unlinkSync as unlinkSync2, writeSync } from "fs";
+import { join as join10 } from "path";
 function checkTargetId(id) {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(id)) throw new Error(`invalid target id: ${JSON.stringify(id)}`);
   return id;
 }
 function readJson2(path) {
   try {
-    return JSON.parse(readFileSync8(path, "utf8"));
+    return JSON.parse(readFileSync9(path, "utf8"));
   } catch {
     return null;
   }
 }
 function writeJson(dir, name, value) {
   ensurePrivateDir(dir);
-  writeFileAtomic(join9(dir, name), `${JSON.stringify(value)}
+  writeFileAtomic(join10(dir, name), `${JSON.stringify(value)}
 `, FILE_MODE);
 }
 function readSession(o) {
-  const v = readJson2(join9(homeOf(o), "session.json"));
+  const v = readJson2(join10(homeOf(o), "session.json"));
   if (!isObj(v) || v.version !== 1 || typeof v.port !== "number" || typeof v.targetId !== "string") return null;
   return v;
 }
@@ -5793,16 +5995,16 @@ function writeSession(s, o) {
 }
 function clearSession(o) {
   if (isNoWrite()) return;
-  rmSync5(join9(homeOf(o), "session.json"), { force: true });
+  rmSync5(join10(homeOf(o), "session.json"), { force: true });
 }
 function clearRefs(targetId, o) {
   const id = targetId === void 0 ? void 0 : checkTargetId(targetId);
   if (isNoWrite()) return;
-  const dir = join9(homeOf(o), "refs");
-  rmSync5(id === void 0 ? dir : join9(dir, `${id}.json`), { recursive: true, force: true });
+  const dir = join10(homeOf(o), "refs");
+  rmSync5(id === void 0 ? dir : join10(dir, `${id}.json`), { recursive: true, force: true });
 }
 function clearNetwork(targetId, o) {
-  const path = targetId === void 0 ? join9(homeOf(o), "network") : networkFile(targetId, o);
+  const path = targetId === void 0 ? join10(homeOf(o), "network") : networkFile(targetId, o);
   if (isNoWrite()) return;
   rmSync5(path, { recursive: true, force: true });
 }
@@ -5816,7 +6018,7 @@ function pidAlive(pid) {
 }
 function readOrNull(path) {
   try {
-    return readFileSync8(path, "utf8");
+    return readFileSync9(path, "utf8");
   } catch {
     return null;
   }
@@ -5837,7 +6039,7 @@ function staleReason(path, raw, staleMs, now) {
   }
   if (Number.isNaN(at)) {
     try {
-      at = statSync4(path).mtimeMs;
+      at = statSync5(path).mtimeMs;
     } catch {
       return "gone";
     }
@@ -5867,7 +6069,7 @@ function moveAsideStale(path, judged, token) {
 }
 function holds(path, token) {
   try {
-    const held = JSON.parse(readFileSync8(path, "utf8"));
+    const held = JSON.parse(readFileSync9(path, "utf8"));
     return held.pid === process.pid && held.token === token;
   } catch {
     return false;
@@ -5879,7 +6081,7 @@ async function withBrowserLock(fn, opts = {}) {
   const { now, sleep: sleep2 } = opts.deps ?? realDeps;
   const dir = homeOf(opts);
   ensurePrivateDir(dir);
-  const path = join9(dir, "lock");
+  const path = join10(dir, "lock");
   const token = randomUUID2();
   const stamp = () => JSON.stringify({ pid: process.pid, at: now(), token });
   const deadline = now() + waitMs;
@@ -5933,7 +6135,7 @@ var init_state = __esm({
     FILE_MODE = 384;
     homeOf = (o) => o?.home ?? browserHome();
     isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-    networkFile = (targetId, o) => join9(homeOf(o), "network", `${checkTargetId(targetId)}.jsonl`);
+    networkFile = (targetId, o) => join10(homeOf(o), "network", `${checkTargetId(targetId)}.jsonl`);
     realDeps = {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms))
@@ -5977,19 +6179,19 @@ var init_deps = __esm({
 });
 
 // src/browser/extensions.ts
-import { existsSync as existsSync7, statSync as statSync5 } from "fs";
-import { isAbsolute as isAbsolute2, join as join10 } from "path";
+import { existsSync as existsSync8, statSync as statSync6 } from "fs";
+import { isAbsolute as isAbsolute2, join as join11 } from "path";
 function extensionDirs(raw) {
   const name = envName("BROWSER_EXTENSIONS");
   return (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean).map((dir) => {
     if (!isAbsolute2(dir)) throw new UsageError(`${name} takes absolute paths, not ${JSON.stringify(dir)}`);
     let isDir = false;
     try {
-      isDir = statSync5(dir).isDirectory();
+      isDir = statSync6(dir).isDirectory();
     } catch {
     }
     if (!isDir) throw new UsageError(`${name}: no such directory: ${dir}`);
-    if (!existsSync7(join10(dir, "manifest.json"))) {
+    if (!existsSync8(join11(dir, "manifest.json"))) {
       throw new UsageError(`${name}: ${dir} has no manifest.json \u2014 name the unpacked extension's own folder, the one that holds manifest.json`);
     }
     return dir;
@@ -6011,7 +6213,7 @@ var init_extensions = __esm({
 });
 
 // src/browser/launch.ts
-import { join as join11 } from "path";
+import { join as join12 } from "path";
 async function resolveEndpoint(opts = {}) {
   const deps = browserDeps(opts.deps);
   const profile = opts.profile ?? "default";
@@ -6069,9 +6271,9 @@ async function launch(deps, binary, profile, headless, kind, quiet) {
   const bin = found.path;
   const dir = profileDir(profile);
   ensurePrivateDir(browserHome());
-  ensurePrivateDir(join11(browserHome(), "profiles"));
+  ensurePrivateDir(join12(browserHome(), "profiles"));
   ensurePrivateDir(dir);
-  const portFile = join11(dir, "DevToolsActivePort");
+  const portFile = join12(dir, "DevToolsActivePort");
   const running = await readActivePort(deps, portFile);
   if (running && await isSameBrowser(deps, running.port, "127.0.0.1", running.path)) {
     return { host: "127.0.0.1", port: running.port, launchedByUs: true, profile, headless };
@@ -6189,7 +6391,7 @@ var init_launch = __esm({
 });
 
 // src/browser/session.ts
-import { join as join12 } from "path";
+import { join as join13 } from "path";
 function cleanTabs(v) {
   const out = {};
   if (typeof v !== "object" || v === null) return out;
@@ -6587,14 +6789,14 @@ var init_session = __esm({
           },
           /** Whether such an event has come, whatever was waited for. */
           saw: (match) => seen.some(match),
-          until: (match, timeoutMs, what, cancelledWhat) => new Promise((resolve9, reject) => {
+          until: (match, timeoutMs, what, cancelledWhat) => new Promise((resolve10, reject) => {
             const timer = setTimeout(() => {
               wake = void 0;
               reject(new NavigationTimeoutError(`${what} within ${timeoutMs} ms`));
             }, timeoutMs);
             wake = () => {
               const hit = seen.find(match);
-              if (hit) resolve9(hit);
+              if (hit) resolve10(hit);
               else if (cancelled) reject(new Error(`${cancelledWhat} was cancelled: the page asked to confirm leaving it (beforeunload), and that was declined`));
               else if (closed) reject(new Error("the browser connection closed while waiting for the page to load"));
               else return;
@@ -7553,7 +7755,7 @@ var init_tables = __esm({
 function htmlToMarkdown(html, opts = {}) {
   return markdownAgainst(html, documentBaseUrl(withoutNul(html), opts.baseUrl), opts.fullPage);
 }
-function markdownAgainst(html, base2, fullPage) {
+function markdownAgainst(html, base3, fullPage) {
   const src = withoutNul(html);
   const hidden = fullPage ? HIDDEN_ELEMENTS : [...HIDDEN_ELEMENTS, ...CHROME_ELEMENTS];
   let s = dropElements(src, hidden, RAW_TEXT_ELEMENTS);
@@ -7662,7 +7864,7 @@ function markdownAgainst(html, base2, fullPage) {
         w.hardBreak();
         continue;
       case "img":
-        w.image(htmlAttributes(t), base2);
+        w.image(htmlAttributes(t), base3);
         continue;
     }
     const kind = INLINE_KIND[name];
@@ -7675,7 +7877,7 @@ function markdownAgainst(html, base2, fullPage) {
       if (kind === "a") {
         w.close("a");
         const href = htmlAttributes(t).get("href");
-        w.open("a", linkTarget(href, base2), href?.trimStart().startsWith("#"));
+        w.open("a", linkTarget(href, base3), href?.trimStart().startsWith("#"));
       } else w.open(kind);
       continue;
     }
@@ -7743,14 +7945,14 @@ function longestRun(s, ch) {
   }
   return best;
 }
-function linkTarget(raw, base2) {
+function linkTarget(raw, base3) {
   const href = raw === void 0 ? "" : afterControls(decodeEntities(raw).replace(/[\t\n\r]/g, "")).trim();
   if (!href || UNFOLLOWABLE.test(href)) return void 0;
   try {
-    const url = new URL(href, base2);
+    const url = new URL(href, base3);
     return UNFOLLOWABLE.test(url.protocol) ? void 0 : url.href;
   } catch {
-    return base2 === void 0 ? href : void 0;
+    return base3 === void 0 ? href : void 0;
   }
 }
 function afterControls(s) {
@@ -7773,8 +7975,8 @@ function documentBaseUrl(html, pageUrl) {
     const href = htmlAttributes(m[0]).get("href");
     if (href === void 0) continue;
     try {
-      const base2 = new URL(decodeEntities(href).trim(), pageUrl);
-      return base2.protocol === "data:" || base2.protocol === "javascript:" ? pageUrl : base2.href;
+      const base3 = new URL(decodeEntities(href).trim(), pageUrl);
+      return base3.protocol === "data:" || base3.protocol === "javascript:" ? pageUrl : base3.href;
     } catch {
       return pageUrl;
     }
@@ -7867,9 +8069,9 @@ var init_markdown2 = __esm({
         if (i < 0) return;
         while (this.frames.length > i) this.wrap(this.frames.pop());
       }
-      image(attrs, base2) {
+      image(attrs, base3) {
         const candidates2 = [attrs.get("src"), attrs.get("data-src"), attrs.get("data-original"), attrs.get("srcset")?.trim().split(/\s+/)[0]];
-        const src = candidates2.map((c) => linkTarget(c, base2)).find((u) => u !== void 0);
+        const src = candidates2.map((c) => linkTarget(c, base3)).find((u) => u !== void 0);
         const pixel = ["width", "height"].some((d) => /^[01]$/.test(attrs.get(d)?.trim() ?? ""));
         if (!src || pixel || this.inCode()) {
           this.space();
@@ -8244,19 +8446,19 @@ function authHeaders() {
 function resetFirecrawlProbeCache() {
   probeCache.clear();
 }
-function markFirecrawlDown(base2) {
-  for (const explicit of [true, false]) probeCache.markDown(`${base2}|${explicit}`);
+function markFirecrawlDown(base3) {
+  for (const explicit of [true, false]) probeCache.markDown(`${base3}|${explicit}`);
 }
 function looksLikeFirecrawl(contentType, body) {
   if (/firecrawl/i.test(body.slice(0, 4096))) return true;
   return !/^\s*text\/html/i.test(contentType ?? "");
 }
-function probeFirecrawl(base2, explicit = false) {
-  return probeCache.get(`${base2}|${explicit}`, async () => {
+function probeFirecrawl(base3, explicit = false) {
+  return probeCache.get(`${base3}|${explicit}`, async () => {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS2);
     try {
-      const res = await fetch(`${base2}/`, { signal: ctrl.signal });
+      const res = await fetch(`${base3}/`, { signal: ctrl.signal });
       const body = await readCappedBytes(res, PROBE_BODY_BYTES).then(
         (b) => b.toString("utf8"),
         () => ""
@@ -8269,16 +8471,16 @@ function probeFirecrawl(base2, explicit = false) {
     }
   });
 }
-function apiPrefix(base2) {
-  return prefixCache.get(base2) ?? "/v2";
+function apiPrefix(base3) {
+  return prefixCache.get(base3) ?? "/v2";
 }
-async function postJson(base2, path, body, opts) {
+async function postJson(base3, path, body, opts) {
   const req = { timeoutMs: opts.timeoutMs, retries: opts.retries, headers: authHeaders() };
-  const prefix = apiPrefix(base2);
-  const first = await httpJson("POST", `${base2}${prefix}${path}`, body(prefix), req);
+  const prefix = apiPrefix(base3);
+  const first = await httpJson("POST", `${base3}${prefix}${path}`, body(prefix), req);
   if (first.status !== 404 || prefix !== "/v2") return first;
-  prefixCache.set(base2, "/v1");
-  return httpJson("POST", `${base2}/v1${path}`, body("/v1"), req);
+  prefixCache.set(base3, "/v1");
+  return httpJson("POST", `${base3}/v1${path}`, body("/v1"), req);
 }
 function serverReason(data) {
   const raw = typeof data === "string" ? data : typeof data?.error === "string" ? data.error : "";
@@ -8326,13 +8528,13 @@ function mapSearchResponse(json2) {
   return out;
 }
 async function scrapeViaFirecrawl(url, opts = {}) {
-  const base2 = firecrawlBase(opts);
-  if (!base2) return {};
-  if (!await probeFirecrawl(base2, firecrawlIsExplicit(opts))) {
-    return firecrawlIsExplicit(opts) ? { why: `Firecrawl not reachable at ${base2} \u2014 used the built-in extractor.` } : {};
+  const base3 = firecrawlBase(opts);
+  if (!base3) return {};
+  if (!await probeFirecrawl(base3, firecrawlIsExplicit(opts))) {
+    return firecrawlIsExplicit(opts) ? { why: `Firecrawl not reachable at ${base3} \u2014 used the built-in extractor.` } : {};
   }
   const r = await postJson(
-    base2,
+    base3,
     "/scrape",
     () => ({
       url,
@@ -8348,7 +8550,7 @@ async function scrapeViaFirecrawl(url, opts = {}) {
     { timeoutMs: SCRAPE_TIMEOUT_MS, retries: 0 }
   );
   if (!r.ok) {
-    if (!r.status) markFirecrawlDown(base2);
+    if (!r.status) markFirecrawlDown(base3);
     const why = r.status ? `status ${r.status}` : r.error ?? "no response";
     return { why: `Firecrawl could not scrape ${url} (${why}) \u2014 fell back to the built-in extractor.` };
   }
@@ -8357,10 +8559,10 @@ async function scrapeViaFirecrawl(url, opts = {}) {
   return { data };
 }
 async function searchViaFirecrawl(query, limit, opts = {}) {
-  const base2 = firecrawlBase(opts);
-  if (!base2) return { why: `Firecrawl disabled (--firecrawl off / ${envName("FIRECRAWL")}=off). Skipping.` };
-  if (!await probeFirecrawl(base2, firecrawlIsExplicit(opts))) {
-    return { why: `Firecrawl not reachable at ${base2} (bring it up with \`${brand().cli} firecrawl up\`). Skipping.`, status: 0 };
+  const base3 = firecrawlBase(opts);
+  if (!base3) return { why: `Firecrawl disabled (--firecrawl off / ${envName("FIRECRAWL")}=off). Skipping.` };
+  if (!await probeFirecrawl(base3, firecrawlIsExplicit(opts))) {
+    return { why: `Firecrawl not reachable at ${base3} (bring it up with \`${brand().cli} firecrawl up\`). Skipping.`, status: 0 };
   }
   const n = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.trunc(limit))) : 10;
   const locale = {};
@@ -8371,7 +8573,7 @@ async function searchViaFirecrawl(query, limit, opts = {}) {
   }
   const timeoutMs = Math.max(1, Math.round(Math.min(SEARCH_TIMEOUT_MS, opts.budgetMs ?? SEARCH_TIMEOUT_MS)));
   const r = await postJson(
-    base2,
+    base3,
     "/search",
     // `sources` is v2's; v1's strict schema rejects any key it does not know.
     // `timeout` tells Firecrawl to stop just before we do: its own default is
@@ -8389,17 +8591,17 @@ async function searchViaFirecrawl(query, limit, opts = {}) {
   );
   if (!r.ok) {
     const budgetRanOut = r.timedOut === true && timeoutMs < SEARCH_TIMEOUT_MS;
-    if (!r.status && !budgetRanOut) markFirecrawlDown(base2);
+    if (!r.status && !budgetRanOut) markFirecrawlDown(base3);
     const reason = serverReason(r.data);
     const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : !r.status ? `unreachable (${r.error ?? "no response"})` : (
       // It answered: a 4xx is this request refused (a bad field, a key a
       // Cloud base wants), which "unreachable" misreported as an outage.
       `${r.status < 500 ? "rejected the request" : "failed"} (HTTP ${r.status}${reason ? `: ${reason}` : ""})`
     );
-    return { why: `Firecrawl search ${why} at ${base2}.`, status: r.status };
+    return { why: `Firecrawl search ${why} at ${base3}.`, status: r.status };
   }
   if (r.data?.success === false) {
-    return { why: `Firecrawl search failed at ${base2}${serverReason(r.data) ? `: ${serverReason(r.data)}` : ""}.`, status: r.status };
+    return { why: `Firecrawl search failed at ${base3}${serverReason(r.data) ? `: ${serverReason(r.data)}` : ""}.`, status: r.status };
   }
   return { hits: mapSearchResponse(r.data) };
 }
@@ -8596,12 +8798,12 @@ function sleep(ms, signal) {
   return signal ? sleepUnlessAborted(ms, signal) : new Promise((r) => setTimeout(r, ms));
 }
 function sleepUnlessAborted(ms, signal) {
-  return new Promise((resolve9) => {
-    if (signal?.aborted) return resolve9();
+  return new Promise((resolve10) => {
+    if (signal?.aborted) return resolve10();
     const done = () => {
       clearTimeout(t);
       signal?.removeEventListener("abort", done);
-      resolve9();
+      resolve10();
     };
     const t = setTimeout(done, ms);
     signal?.addEventListener("abort", done, { once: true });
@@ -9005,10 +9207,10 @@ function pageTitleIn(clean3) {
 function htmlCanonicalUrl(html) {
   return canonicalHref(dropElements(html, ["script", "style", "template"]));
 }
-function absoluteCanonical(href, base2) {
+function absoluteCanonical(href, base3) {
   if (!href) return void 0;
   try {
-    const u = new URL(href, base2);
+    const u = new URL(href, base3);
     return u.protocol === "http:" || u.protocol === "https:" ? u.href : void 0;
   } catch {
     return void 0;
@@ -9255,9 +9457,9 @@ async function readWithoutBrowser(url, opts, wantsPdf, wantsDoc, seen) {
     }
     firecrawlNote = fc.data ? `Firecrawl got HTTP ${fc.data.statusCode} for ${url} \u2014 fell back to the built-in extractor.` : fc.why;
   }
-  const base2 = wantsPdf ? PDF_FETCH_OPTS : wantsDoc ? DOC_FETCH_OPTS : { accept: "text/html,text/plain,*/*", acceptLanguage: opts.acceptLanguage };
+  const base3 = wantsPdf ? PDF_FETCH_OPTS : wantsDoc ? DOC_FETCH_OPTS : { accept: "text/html,text/plain,*/*", acceptLanguage: opts.acceptLanguage };
   const fetchOpts = {
-    ...base2,
+    ...base3,
     maxDocumentBytes: PDF_FETCH_OPTS.maxBytes,
     headers: opts.headers,
     authorizeUrl: opts.authorizeUrl,
@@ -10383,7 +10585,7 @@ function pump() {
 async function acquire(limit, signal, cancelled) {
   if (queue.length === 0 && active < limit) active++;
   else {
-    await new Promise((resolve9, reject) => {
+    await new Promise((resolve10, reject) => {
       const onAbort = () => {
         queue.splice(queue.indexOf(waiter), 1);
         reject(cancelled());
@@ -10392,7 +10594,7 @@ async function acquire(limit, signal, cancelled) {
         limit,
         go: () => {
           signal?.removeEventListener("abort", onAbort);
-          resolve9();
+          resolve10();
         }
       };
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -10666,7 +10868,7 @@ var init_read = __esm({
 });
 
 // src/version.ts
-var ENGINE_VERSION = "1.38.0";
+var ENGINE_VERSION = "1.39.0";
 
 // src/index.ts
 init_brand();
@@ -10882,21 +11084,21 @@ function nested(items, depth, out) {
   }
 }
 var LINK_URL_MAX = 80;
-function compactUrl(url, base2) {
+function compactUrl(url, base3) {
   let shown = url;
   try {
-    const u = new URL(url, base2);
-    if (u.origin !== "null" && u.origin === new URL(base2).origin) shown = `${u.pathname}${u.search}${u.hash}`;
+    const u = new URL(url, base3);
+    if (u.origin !== "null" && u.origin === new URL(base3).origin) shown = `${u.pathname}${u.search}${u.hash}`;
   } catch {
   }
   const chars = Array.from(shown);
   return chars.length > LINK_URL_MAX ? `${chars.slice(0, LINK_URL_MAX).join("")}\u2026` : shown;
 }
-function flat(items, out, base2) {
+function flat(items, out, base3) {
   for (const it of items) {
     if (it.t !== "node") continue;
-    if (it.act) out.push({ text: it.url ? `${it.head} \u2192 ${compactUrl(it.url, base2)}` : it.head, ref: true });
-    flat(it.children, out, base2);
+    if (it.act) out.push({ text: it.url ? `${it.head} \u2192 ${compactUrl(it.url, base3)}` : it.head, ref: true });
+    flat(it.children, out, base3);
   }
 }
 function renderSnapshot(nodes, opts) {
@@ -10982,9 +11184,9 @@ init_brand();
 init_fetch();
 init_exec();
 init_walls();
-import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync9, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "fs";
+import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync10, rmSync as rmSync6, writeFileSync as writeFileSync6 } from "fs";
 import { tmpdir as tmpdir4 } from "os";
-import { join as join13 } from "path";
+import { join as join14 } from "path";
 var ALL_HARNESSES = ["claude", "codex", "opencode"];
 var runner = runWithInput;
 function setHarnessRunner(run) {
@@ -11065,8 +11267,8 @@ function invocation(h, schema, work) {
       ]
     };
   if (h === "codex") {
-    const schemaFile = join13(work, "schema.json");
-    const outFile = join13(work, "out.json");
+    const schemaFile = join14(work, "schema.json");
+    const outFile = join14(work, "out.json");
     writeFileSync6(schemaFile, JSON.stringify(schema));
     return {
       args: [
@@ -11123,7 +11325,7 @@ function readOpencodeEvents(stdout) {
   return { answer, fetched, ...error ? { error } : {} };
 }
 async function call(h, prompt, schema, timeoutMs) {
-  const work = mkdtempSync3(join13(tmpdir4(), "harness-"));
+  const work = mkdtempSync3(join14(tmpdir4(), "harness-"));
   try {
     const inv = invocation(h, schema, work);
     const args = h === "opencode" ? [...inv.args, prompt] : inv.args;
@@ -11137,7 +11339,7 @@ async function call(h, prompt, schema, timeoutMs) {
     if (h === "codex") {
       let answer = "";
       try {
-        answer = readFileSync9(inv.outFile, "utf8");
+        answer = readFileSync10(inv.outFile, "utf8");
       } catch {
         answer = r.stdout;
       }
@@ -11420,9 +11622,9 @@ init_forge_host();
 init_private_dir();
 init_text();
 init_shared();
-import { createHash as createHash2, randomBytes as randomBytes2 } from "crypto";
-import { existsSync as existsSync8, mkdirSync as mkdirSync5, readdirSync as readdirSync6, renameSync as renameSync4, rmSync as rmSync7, statSync as statSync6 } from "fs";
-import { basename as basename3, join as join14, resolve as resolve4 } from "path";
+import { createHash as createHash3, randomBytes as randomBytes2 } from "crypto";
+import { existsSync as existsSync9, mkdirSync as mkdirSync5, readdirSync as readdirSync7, renameSync as renameSync4, rmSync as rmSync7, statSync as statSync7 } from "fs";
+import { basename as basename4, join as join15, resolve as resolve5 } from "path";
 function repoCacheRoot() {
   return env("REPO_DIR") ?? brand().repoDir ?? userTmpDir("repos");
 }
@@ -11439,9 +11641,9 @@ var historyTimeoutMs = () => envInt("GIT_HISTORY_TIMEOUT_MS", 3e5, 1e3, MAX_TIME
 function resolveRepo(raw, opts = {}) {
   const trimmed = raw.trim();
   if (trimmed && opts.local !== false) {
-    const asPath = resolve4(trimmed);
-    if (existsSync8(asPath) && statSync6(asPath).isDirectory()) {
-      return { raw: trimmed, host: "local", isLocal: true, slug: `local-${slugify(`${basename3(asPath)}-${asPath}`)}` };
+    const asPath = resolve5(trimmed);
+    if (existsSync9(asPath) && statSync7(asPath).isDirectory()) {
+      return { raw: trimmed, host: "local", isLocal: true, slug: `local-${slugify(`${basename4(asPath)}-${asPath}`)}` };
     }
   }
   const p = filePath(trimmed);
@@ -11449,7 +11651,7 @@ function resolveRepo(raw, opts = {}) {
     return {
       raw: trimmed,
       host: "file",
-      ...basename3(p) ? { repo: basename3(p) } : {},
+      ...basename4(p) ? { repo: basename4(p) } : {},
       cloneUrl: trimmed,
       isLocal: false,
       slug: `file-${repoSlug(p)}`
@@ -11518,7 +11720,7 @@ function trimRuns(s, ch, start = true) {
   return s.slice(a, b);
 }
 var fold = (k) => trimRuns(k.replace(/[^a-z0-9._-]+/g, "-"), "-");
-var sha256Hex = (k) => createHash2("sha256").update(k).digest("hex");
+var sha256Hex = (k) => createHash3("sha256").update(k).digest("hex");
 function repoSlug(key) {
   const k = key.toLowerCase();
   const folded = fold(k);
@@ -11548,13 +11750,13 @@ function repoSegments(host, rest, kind) {
   return segments.filter(Boolean).length ? segments.filter(Boolean) : void 0;
 }
 async function ensureClone(ref, opts = {}) {
-  if (ref.isLocal) return resolve4(ref.raw);
+  if (ref.isLocal) return resolve5(ref.raw);
   if (!ref.cloneUrl) throw new Error(`"${ref.raw}" does not name a repository that can be cloned`);
   if (!have("git")) throw new Error(`git is not installed or not on PATH \u2014 cannot clone ${shownUrl(ref.cloneUrl)}`);
   const branch = opts.branch?.trim() || void 0;
   if (branch?.startsWith("-")) throw new Error(`"${branch}" is not a branch name`);
   if (!ref.slug || ref.slug === "." || ref.slug === ".." || /[/\\\0]/.test(ref.slug)) throw new Error(`"${ref.slug}" is not a repository slug`);
-  const dir = join14(openRepoCache(), branch ? `${ref.slug}@${branchSlug(branch)}` : ref.slug);
+  const dir = join15(openRepoCache(), branch ? `${ref.slug}@${branchSlug(branch)}` : ref.slug);
   const pending = inflight2.get(dir);
   if (pending && !opts.refresh) {
     return pending.catch((e) => {
@@ -11571,21 +11773,21 @@ async function ensureClone(ref, opts = {}) {
 }
 var inflight2 = /* @__PURE__ */ new Map();
 function branchSlug(branch) {
-  return `${slugify(branch, { max: 40, fallback: "branch" })}-${createHash2("sha256").update(branch).digest("hex").slice(0, 8)}`;
+  return `${slugify(branch, { max: 40, fallback: "branch" })}-${createHash3("sha256").update(branch).digest("hex").slice(0, 8)}`;
 }
 async function obtainClone(ref, dir, opts) {
   let target = dir;
-  if (!existsSync8(join14(dir, ".git")) && !opts.branch) {
+  if (!existsSync9(join15(dir, ".git")) && !opts.branch) {
     for (const old of legacySlugs(ref)) {
-      const legacy = join14(repoCacheRoot(), old);
-      const origin = existsSync8(join14(legacy, ".git")) ? originUrl(legacy) : void 0;
+      const legacy = join15(repoCacheRoot(), old);
+      const origin = existsSync9(join15(legacy, ".git")) ? originUrl(legacy) : void 0;
       if (origin && resolveRepo(origin).slug === ref.slug) {
         target = legacy;
         break;
       }
     }
   }
-  if (existsSync8(join14(target, ".git"))) return opts.refresh ? refreshClone(ref, target, opts.branch) : target;
+  if (existsSync9(join15(target, ".git"))) return opts.refresh ? refreshClone(ref, target, opts.branch) : target;
   return freshClone(ref, dir, opts.branch);
 }
 function shownUrl(cloneUrl) {
@@ -11620,19 +11822,19 @@ function discard(path) {
 }
 function sweepStaging(staging) {
   try {
-    for (const name of readdirSync6(staging)) {
-      const at = join14(staging, name);
-      if (Date.now() - statSync6(at).mtimeMs > STALE_STAGING_MS) rmSync7(at, { recursive: true, force: true });
+    for (const name of readdirSync7(staging)) {
+      const at = join15(staging, name);
+      if (Date.now() - statSync7(at).mtimeMs > STALE_STAGING_MS) rmSync7(at, { recursive: true, force: true });
     }
   } catch {
   }
 }
 async function freshClone(ref, dir, branch) {
-  const staging = join14(repoCacheRoot(), ".partial");
+  const staging = join15(repoCacheRoot(), ".partial");
   mkdirSync5(staging, { recursive: true });
   sweepStaging(staging);
   const attempt = async (filter) => {
-    const tmp = join14(staging, `${basename3(dir)}-${process.pid}-${randomBytes2(4).toString("hex")}`);
+    const tmp = join15(staging, `${basename4(dir)}-${process.pid}-${randomBytes2(4).toString("hex")}`);
     const args = ["clone", "--depth", "1", ...filter ? ["--filter=blob:none"] : [], ...branch ? ["--branch", branch] : [], "--", ref.cloneUrl, tmp];
     const r = await shAsync("git", args, { timeoutMs: cloneTimeoutMs() });
     if (!r.ok) discard(tmp);
@@ -11652,13 +11854,13 @@ async function freshClone(ref, dir, branch) {
       );
     }
   }
-  if (!existsSync8(done.tmp) || readdirSync6(done.tmp).length === 0) throw new Error(`clone produced an empty tree for ${shownUrl(ref.cloneUrl)}`);
-  if (existsSync8(dir) && !existsSync8(join14(dir, ".git"))) rmSync7(dir, { recursive: true, force: true });
+  if (!existsSync9(done.tmp) || readdirSync7(done.tmp).length === 0) throw new Error(`clone produced an empty tree for ${shownUrl(ref.cloneUrl)}`);
+  if (existsSync9(dir) && !existsSync9(join15(dir, ".git"))) rmSync7(dir, { recursive: true, force: true });
   try {
     renameSync4(done.tmp, dir);
   } catch (e) {
     discard(done.tmp);
-    if (!existsSync8(join14(dir, ".git"))) throw new Error(`could not move the clone of ${shownUrl(ref.cloneUrl)} into ${dir}: ${e.message}`);
+    if (!existsSync9(join15(dir, ".git"))) throw new Error(`could not move the clone of ${shownUrl(ref.cloneUrl)} into ${dir}: ${e.message}`);
   }
   return dir;
 }
@@ -11713,7 +11915,7 @@ init_brand();
 init_exec2();
 init_fetch();
 init_forge_host();
-import { resolve as resolve5 } from "path";
+import { resolve as resolve6 } from "path";
 init_retry();
 init_text();
 init_trim();
@@ -11723,7 +11925,7 @@ function forgeKind(host, opts = {}) {
 }
 function forgeRef(ref, opts = {}) {
   if (!ref.isLocal) return ref;
-  const origin = originUrl(resolve5(ref.raw));
+  const origin = originUrl(resolve6(ref.raw));
   if (!origin) return ref;
   const remote = resolveRepo(origin.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, "$1"), opts);
   return remote.host === "generic" || remote.isLocal ? ref : remote;
@@ -12839,9 +13041,9 @@ function pageMetadata(html, opts = {}) {
   return out;
 }
 var MAX_AUTHORS = 1e4;
-function resolveUrl(url, base2) {
+function resolveUrl(url, base3) {
   try {
-    const abs = new URL(url, base2);
+    const abs = new URL(url, base3);
     return abs.protocol === "http:" || abs.protocol === "https:" ? abs.href : void 0;
   } catch {
     return void 0;
@@ -12954,10 +13156,10 @@ var SUMMARY_MAX = 500;
 function clip2(s) {
   return s && s.length > SUMMARY_MAX ? `${s.slice(0, SUMMARY_MAX).trimEnd()}\u2026` : s;
 }
-function resolveUrl2(href, base2) {
-  if (!base2) return href;
+function resolveUrl2(href, base3) {
+  if (!base3) return href;
   try {
-    return new URL(href, base2).href;
+    return new URL(href, base3).href;
   } catch {
     return href;
   }
@@ -12990,7 +13192,7 @@ function rootElement(xml) {
   }
 }
 var NOT_THE_PAGE = /* @__PURE__ */ new Set(["self", "edit", "replies", "enclosure", "via", "related", "license"]);
-function itemUrl(block, base2, link = "link") {
+function itemUrl(block, base3, link = "link") {
   const links = openTags(block, link).map(htmlAttributes);
   const hrefOf = (attrs) => {
     const href2 = attrs.get("href");
@@ -12999,9 +13201,9 @@ function itemUrl(block, base2, link = "link") {
   const rels = (attrs) => attrs.get("rel")?.toLowerCase().split(/\s+/) ?? [];
   const pick2 = links.find((a) => hrefOf(a) && (rels(a).length === 0 || rels(a).includes("alternate"))) ?? links.find((a) => hrefOf(a) && !rels(a).some((r) => NOT_THE_PAGE.has(r))) ?? links.find((a) => hrefOf(a));
   const href = pick2 && hrefOf(pick2);
-  if (href) return resolveUrl2(href, base2);
+  if (href) return resolveUrl2(href, base3);
   const text = tagText(block, link);
-  if (text) return resolveUrl2(text, base2);
+  if (text) return resolveUrl2(text, base3);
   const guid = elements(block, "guid", 1)[0];
   if (!guid || htmlAttributes(guid.attrs).get("ispermalink")?.toLowerCase() === "false") return void 0;
   const value = collapse2(xmlText(guid.inner));
@@ -13500,12 +13702,12 @@ var probeCache2 = new ProbeMemo();
 function resetSearxngProbeCache() {
   probeCache2.clear();
 }
-function probeSearxng(base2, explicit = false) {
-  return probeCache2.get(`${base2}|${explicit}`, async () => {
+function probeSearxng(base3, explicit = false) {
+  return probeCache2.get(`${base3}|${explicit}`, async () => {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS4);
     try {
-      const res = await fetch(`${base2}/healthz`, { signal: ctrl.signal });
+      const res = await fetch(`${base3}/healthz`, { signal: ctrl.signal });
       const body = await readCappedBytes(res, PROBE_BODY_BYTES2).then(
         (b) => b.toString("utf8"),
         () => ""
@@ -13519,16 +13721,16 @@ function probeSearxng(base2, explicit = false) {
   });
 }
 async function searchViaSearxng(query, opts = {}) {
-  const base2 = searxngBase(opts);
-  if (!base2) return rungResult("searxng", "disabled", [], [`SearXNG disabled (--searxng off / ${envName("SEARXNG")}=off).`]);
+  const base3 = searxngBase(opts);
+  if (!base3) return rungResult("searxng", "disabled", [], [`SearXNG disabled (--searxng off / ${envName("SEARXNG")}=off).`]);
   const deadline = budgetDeadline(opts);
-  if (!await probeSearxng(base2, searxngIsExplicit(opts))) {
+  if (!await probeSearxng(base3, searxngIsExplicit(opts))) {
     return rungResult(
       "searxng",
       "unreachable",
       [],
       [
-        searxngIsExplicit(opts) ? `SearXNG not reachable at ${base2}.` : `SearXNG not running at ${base2} \u2014 start it with \`${brand().cli} searxng up\` for local, keyless discovery.`
+        searxngIsExplicit(opts) ? `SearXNG not reachable at ${base3}.` : `SearXNG not running at ${base3} \u2014 start it with \`${brand().cli} searxng up\` for local, keyless discovery.`
       ]
     );
   }
@@ -13536,7 +13738,7 @@ async function searchViaSearxng(query, opts = {}) {
   const limit = countOption(opts.limit, 10);
   const acceptLanguage = acceptLanguageHeader(opts.lang, opts.region);
   const language = searxngLanguage(opts.lang, opts.region);
-  const root = `${base2}/search?q=${encodeURIComponent(query)}&format=json&safesearch=1` + (language ? `&language=${encodeURIComponent(language)}` : "");
+  const root = `${base3}/search?q=${encodeURIComponent(query)}&format=json&safesearch=1` + (language ? `&language=${encodeURIComponent(language)}` : "");
   const notes = [];
   const seen = /* @__PURE__ */ new Set();
   const hits = [];
@@ -13731,8 +13933,8 @@ function closingNote(rungs, cancelled) {
 // src/stack.ts
 init_brand();
 import { spawnSync as spawnSync3 } from "child_process";
-import { existsSync as existsSync10, lstatSync as lstatSync3, mkdirSync as mkdirSync7, readFileSync as readFileSync11, statSync as statSync8, writeFileSync as writeFileSync7 } from "fs";
-import { dirname as dirname2, join as join16, resolve as resolve6 } from "path";
+import { existsSync as existsSync11, lstatSync as lstatSync3, mkdirSync as mkdirSync7, readFileSync as readFileSync12, statSync as statSync9, writeFileSync as writeFileSync7 } from "fs";
+import { dirname as dirname3, join as join17, resolve as resolve7 } from "path";
 
 // src/cache.ts
 init_fetch();
@@ -13744,9 +13946,9 @@ init_no_write();
 init_private_dir();
 init_brand();
 init_mode();
-import { existsSync as existsSync9, mkdirSync as mkdirSync6, readFileSync as readFileSync10, readdirSync as readdirSync7, rmSync as rmSync8, statSync as statSync7 } from "fs";
-import { createHash as createHash3 } from "crypto";
-import { join as join15 } from "path";
+import { existsSync as existsSync10, mkdirSync as mkdirSync6, readFileSync as readFileSync11, readdirSync as readdirSync8, rmSync as rmSync8, statSync as statSync8 } from "fs";
+import { createHash as createHash4 } from "crypto";
+import { join as join16 } from "path";
 var DEFAULT_TTL_MS = 24 * 60 * 60 * 1e3;
 function cacheDir() {
   return namedCacheDir() ?? userTmpDir("cache");
@@ -13757,7 +13959,7 @@ function cachePath(url, acceptLanguage = "", extractor = "native", variant = "")
   const domain = domainOf(url).replace(/[^a-z0-9.-]/gi, "_") || "url";
   const ns = extractor === "browser" ? "browser\0no-overlays" : extractor;
   const key = `${canon}\0${acceptLanguage}\0${ns}${variant ? `\0${variant}` : ""}`;
-  return join15(cacheDir(), `${domain}-${fnv1a64(key).toString(16)}.json`);
+  return join16(cacheDir(), `${domain}-${fnv1a64(key).toString(16)}.json`);
 }
 var TEXT_VARIANTS = ["", "consent", "full"];
 var MARKDOWN_VARIANTS = ["md", "consent-md", "full-md"];
@@ -13777,8 +13979,8 @@ async function currentExtractor(opts, url) {
   if (docFormatForUrl(url)) return DOC_CACHE_NS;
   if (browserFetchMode(opts.browser) === "always") return "browser";
   if (opts.fullPage) return "native";
-  const base2 = firecrawlBase(opts);
-  return base2 && await probeFirecrawl(base2, firecrawlIsExplicit(opts)) ? "firecrawl" : "native";
+  const base3 = firecrawlBase(opts);
+  return base3 && await probeFirecrawl(base3, firecrawlIsExplicit(opts)) ? "firecrawl" : "native";
 }
 var DOCUMENT_NAMESPACES = [PDF_CACHE_NS, DOC_CACHE_NS, VIDEO_CACHE_NS, "pdf-inspector", "pdftotext", "anydoc", "ocr"];
 var WRITTEN_NAMESPACES = ["native", "firecrawl", "browser", ...DOCUMENT_NAMESPACES];
@@ -13861,9 +14063,9 @@ function cacheReader(url, acceptLanguage = "") {
 }
 function readCacheMeta(url, acceptLanguage, extractor, variant) {
   const { meta, body } = entryPaths(url, acceptLanguage, extractor, variant);
-  if (!existsSync9(meta)) return void 0;
+  if (!existsSync10(meta)) return void 0;
   try {
-    const entry = JSON.parse(readFileSync10(meta, "utf8"));
+    const entry = JSON.parse(readFileSync11(meta, "utf8"));
     return typeof entry.cachedAt === "number" ? { entry, body } : void 0;
   } catch {
     return void 0;
@@ -13871,7 +14073,7 @@ function readCacheMeta(url, acceptLanguage, extractor, variant) {
 }
 function readCacheBody({ entry, body }) {
   try {
-    const text = existsSync9(body) ? readFileSync10(body, "utf8") : entry.text;
+    const text = existsSync10(body) ? readFileSync11(body, "utf8") : entry.text;
     if (!text?.trim()) return void 0;
     const { bodyHash, ...rest } = entry;
     if (bodyHash !== void 0 && bodyHash !== hashBody(text)) return void 0;
@@ -13880,7 +14082,7 @@ function readCacheBody({ entry, body }) {
     return void 0;
   }
 }
-var hashBody = (text) => createHash3("sha256").update(text).digest("hex").slice(0, 16);
+var hashBody = (text) => createHash4("sha256").update(text).digest("hex").slice(0, 16);
 function writeCache(url, res, now, acceptLanguage = "", extractor = "native", variant = "") {
   if (isNoWrite()) return;
   const { meta, body } = entryPaths(url, acceptLanguage, extractor, variant);
@@ -13997,17 +14199,17 @@ function lookupOwn(read3, ns, variant) {
 var WRITER_TMP = /\.\d+\.\d+\.tmp$/;
 function ownFile(name) {
   const tmp = WRITER_TMP.exec(name);
-  const base2 = tmp ? name.slice(0, tmp.index) : name;
-  const ext = base2.endsWith(".json") ? "json" : base2.endsWith(".body") ? "body" : void 0;
+  const base3 = tmp ? name.slice(0, tmp.index) : name;
+  const ext = base3.endsWith(".json") ? "json" : base3.endsWith(".body") ? "body" : void 0;
   if (!ext) return void 0;
-  const stem = base2.slice(0, -5);
+  const stem = base3.slice(0, -5);
   const dash = stem.lastIndexOf("-");
   if (dash < 1 || !/^[0-9a-f]{1,16}$/.test(stem.slice(dash + 1)) || !/^[\w.-]+$/.test(stem.slice(0, dash))) return void 0;
   return { kind: tmp ? "tmp" : ext, stem };
 }
 function readEntryMeta(abs) {
   try {
-    const entry = JSON.parse(readFileSync10(abs, "utf8"));
+    const entry = JSON.parse(readFileSync11(abs, "utf8"));
     return entry && typeof entry.cachedAt === "number" && typeof entry.finalUrl === "string" ? entry : void 0;
   } catch {
     return void 0;
@@ -14016,7 +14218,7 @@ function readEntryMeta(abs) {
 var ORPHAN_GRACE_MS = 10 * 60 * 1e3;
 function sizeOf(abs) {
   try {
-    return statSync7(abs).size;
+    return statSync8(abs).size;
   } catch {
     return 0;
   }
@@ -14026,13 +14228,13 @@ function cacheStats(now = Date.now()) {
   const out = { dir, entries: 0, bytes: 0, fresh: 0, stale: 0, ttlMs: ttlMs() };
   const { refused } = openCacheDir(false);
   if (refused) return { ...out, refused };
-  if (!existsSync9(dir)) return out;
+  if (!existsSync10(dir)) return out;
   let oldest = Number.POSITIVE_INFINITY;
   let newest = 0;
-  for (const name of readdirSync7(dir)) {
+  for (const name of readdirSync8(dir)) {
     const own = ownFile(name);
     if (!own) continue;
-    const abs = join15(dir, name);
+    const abs = join16(dir, name);
     if (own.kind !== "json") {
       out.bytes += sizeOf(abs);
       continue;
@@ -14054,12 +14256,12 @@ function cacheStats(now = Date.now()) {
 }
 function cacheClean(all = false, now = Date.now()) {
   const dir = cacheDir();
-  if (isNoWrite() || !openCacheDir(false).dir || !existsSync9(dir)) return 0;
-  const names = readdirSync7(dir);
+  if (isNoWrite() || !openCacheDir(false).dir || !existsSync10(dir)) return 0;
+  const names = readdirSync8(dir);
   const present = new Set(names);
   const remove = (name) => {
     try {
-      rmSync8(join15(dir, name), { force: true });
+      rmSync8(join16(dir, name), { force: true });
       return true;
     } catch {
       return false;
@@ -14067,7 +14269,7 @@ function cacheClean(all = false, now = Date.now()) {
   };
   const abandoned = (name) => {
     try {
-      return all || now - statSync7(join15(dir, name)).mtimeMs > ORPHAN_GRACE_MS;
+      return all || now - statSync8(join16(dir, name)).mtimeMs > ORPHAN_GRACE_MS;
     } catch {
       return false;
     }
@@ -14077,7 +14279,7 @@ function cacheClean(all = false, now = Date.now()) {
     const own = ownFile(name);
     if (!own) continue;
     if (own.kind === "json") {
-      const entry = readEntryMeta(join15(dir, name));
+      const entry = readEntryMeta(join16(dir, name));
       if (!entry || !all && isCacheFresh(entry, now) || !remove(name)) continue;
       remove(`${own.stem}.body`);
       removed++;
@@ -14349,11 +14551,11 @@ function renderAsset(template) {
   return template.replaceAll("{{CLI}}", brand().cli);
 }
 function composeAssets() {
-  const base2 = join16(cacheDir(), "compose");
+  const base3 = join17(cacheDir(), "compose");
   return [
-    { path: join16(base2, "docker-compose.yml"), content: renderAsset(COMPOSE_YAML) },
-    { path: join16(base2, "docker", "searxng", "settings.yml"), content: renderAsset(SEARXNG_SETTINGS_YAML) },
-    { path: join16(base2, "docker", "firecrawl", "firecrawl.env"), content: renderAsset(FIRECRAWL_ENV) }
+    { path: join17(base3, "docker-compose.yml"), content: renderAsset(COMPOSE_YAML) },
+    { path: join17(base3, "docker", "searxng", "settings.yml"), content: renderAsset(SEARXNG_SETTINGS_YAML) },
+    { path: join17(base3, "docker", "firecrawl", "firecrawl.env"), content: renderAsset(FIRECRAWL_ENV) }
   ];
 }
 function ensureComposeMaterialized() {
@@ -14366,23 +14568,23 @@ function untrustedStack() {
   for (const a of assets) {
     let body;
     try {
-      body = readFileSync11(a.path, "utf8");
+      body = readFileSync12(a.path, "utf8");
     } catch {
     }
     if (body !== a.content) return `${a.path} does not hold the stack this binary ships, and could not be rewritten`;
   }
   const uid = typeof process.getuid === "function" ? process.getuid() : void 0;
   if (uid === void 0) return void 0;
-  const root = resolve6(cacheDir());
+  const root = resolve7(cacheDir());
   const chosen = !!(env("CACHE_DIR") ?? brand().cacheDir);
-  const top = chosen ? root : dirname2(root);
+  const top = chosen ? root : dirname3(root);
   const paths = /* @__PURE__ */ new Set();
   for (const a of assets) {
-    for (let p = resolve6(a.path); p !== top && p !== dirname2(p); p = dirname2(p)) paths.add(p);
+    for (let p = resolve7(a.path); p !== top && p !== dirname3(p); p = dirname3(p)) paths.add(p);
   }
   for (const p of [top, ...paths]) {
     try {
-      const st = p === top && chosen ? statSync8(p) : lstatSync3(p);
+      const st = p === top && chosen ? statSync9(p) : lstatSync3(p);
       if (st.isSymbolicLink()) return `${p} is a symbolic link`;
       if (st.uid !== uid) return `${p} belongs to another user`;
       if (st.mode & 2 && !(st.isDirectory() && st.mode & 512)) return `${p} is writable by anyone`;
@@ -14394,8 +14596,8 @@ function untrustedStack() {
 }
 function writeIfChanged(path, content) {
   try {
-    if (existsSync10(path) && readFileSync11(path, "utf8") === content) return;
-    mkdirSync7(dirname2(path), { recursive: true, mode: 448 });
+    if (existsSync11(path) && readFileSync12(path, "utf8") === content) return;
+    mkdirSync7(dirname3(path), { recursive: true, mode: 448 });
     writeFileSync7(path, content);
   } catch {
   }
@@ -14509,7 +14711,7 @@ function stackControl(service, action, deps = {}) {
   const distrust = untrustedStack();
   if (distrust) {
     return {
-      message: `${tag}: refusing to run docker against the stack in ${dirname2(file)} \u2014 ${distrust}. Set ${envName("CACHE_DIR")} to a directory only you can write.`,
+      message: `${tag}: refusing to run docker against the stack in ${dirname3(file)} \u2014 ${distrust}. Set ${envName("CACHE_DIR")} to a directory only you can write.`,
       code: 1
     };
   }
@@ -14557,8 +14759,8 @@ init_no_write();
 
 // src/run.ts
 init_no_write();
-import { join as join17 } from "path";
-import { readFileSync as readFileSync12 } from "fs";
+import { join as join18 } from "path";
+import { readFileSync as readFileSync13 } from "fs";
 function pad(n) {
   return String(n).padStart(2, "0");
 }
@@ -14570,24 +14772,24 @@ function shq(s) {
 }
 function readJsonSafe(path) {
   try {
-    return JSON.parse(readFileSync12(path, "utf8"));
+    return JSON.parse(readFileSync13(path, "utf8"));
   } catch {
     return void 0;
   }
 }
 function readManifest(dir, file = "manifest.json") {
-  return readJsonSafe(join17(dir, file));
+  return readJsonSafe(join18(dir, file));
 }
 function writeManifest(dir, value, file = "manifest.json") {
-  return writeArtifact(join17(dir, file), `${JSON.stringify(value, null, 2)}
+  return writeArtifact(join18(dir, file), `${JSON.stringify(value, null, 2)}
 `);
 }
 
 // src/changed.ts
 init_fetch();
-import { createHash as createHash4 } from "crypto";
+import { createHash as createHash5 } from "crypto";
 function contentHash(body) {
-  return createHash4("sha256").update(body).digest("hex");
+  return createHash5("sha256").update(body).digest("hex");
 }
 var FINGERPRINT_MAX_BYTES = 64 * 1024 * 1024;
 function read2(url, opts, headers) {
@@ -14715,7 +14917,7 @@ function backOffHost(url, ms, now = Date.now()) {
 var LINK_TAG_RE = /<(a|area)(?=[\s/>])[^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>/gi;
 var INERT_ELEMENTS = ["script", "style", "template"];
 function linksFrom(html, baseUrl) {
-  const base2 = documentBaseUrl(html, baseUrl) ?? baseUrl;
+  const base3 = documentBaseUrl(html, baseUrl) ?? baseUrl;
   const hrefs = [];
   for (const m of dropElements(html, INERT_ELEMENTS, RAW_TEXT_ELEMENTS).matchAll(LINK_TAG_RE)) {
     const href = htmlAttributes(m[0]).get("href");
@@ -14727,7 +14929,7 @@ function linksFrom(html, baseUrl) {
     if (!raw || raw.startsWith("#")) continue;
     if (/^(mailto|tel|javascript|data):/i.test(raw)) continue;
     try {
-      const abs = new URL(raw, base2);
+      const abs = new URL(raw, base3);
       if (abs.protocol !== "http:" && abs.protocol !== "https:") continue;
       abs.hash = "";
       const canon = canonicalizeUrl(abs.href);
@@ -14868,8 +15070,8 @@ async function crawlSite(seed, opts = {}) {
   const authorizeUrl = (url) => authorizeHop(url, false);
   const authorizeSeed = (url) => authorizeHop(url, true);
   let settleSeed;
-  const seedSettled = new Promise((resolve9) => {
-    settleSeed = resolve9;
+  const seedSettled = new Promise((resolve10) => {
+    settleSeed = resolve10;
   });
   const authorizeSitemap = async (url) => {
     if (!sameOrigin(url, seedOrigin)) await seedSettled;
@@ -15092,18 +15294,18 @@ var probed = /* @__PURE__ */ new Map();
 function resetOllamaProbe() {
   probed.clear();
 }
-async function probeOllama(base2 = ollamaBase()) {
-  const key = trimTrailing(base2, "/");
+async function probeOllama(base3 = ollamaBase()) {
+  const key = trimTrailing(base3, "/");
   if (key.toLowerCase() === "off") return false;
   return cachedProbe(probed, key, async () => (await httpJson("GET", `${key}/api/tags`, void 0, { timeoutMs: 2e3, retries: 0 })).ok);
 }
 async function embed(texts, opts = {}) {
   const model = opts.model ?? embedModel();
   if (texts.length === 0) return { vectors: [], model };
-  const base2 = trimTrailing(opts.base ?? ollamaBase(), "/");
-  if (base2.toLowerCase() === "off") return { vectors: [], model, note: "embeddings are disabled (OLLAMA=off)." };
-  if (!await probeOllama(base2)) {
-    return { vectors: [], model, note: `no embedding server at ${base2} \u2014 \`${brand().cli} semantic up\` starts Ollama and pulls ${model}.` };
+  const base3 = trimTrailing(opts.base ?? ollamaBase(), "/");
+  if (base3.toLowerCase() === "off") return { vectors: [], model, note: "embeddings are disabled (OLLAMA=off)." };
+  if (!await probeOllama(base3)) {
+    return { vectors: [], model, note: `no embedding server at ${base3} \u2014 \`${brand().cli} semantic up\` starts Ollama and pulls ${model}.` };
   }
   const batches = [];
   const width = embedBatch();
@@ -15113,11 +15315,11 @@ async function embed(texts, opts = {}) {
   const results = await mapLimit(batches, opts.concurrency ?? embedConcurrency(), async (batch) => {
     if (failed2 || opts.signal?.aborted) return void 0;
     const maxBytes = Math.max(MIN_ANSWER_BYTES, batch.length * ANSWER_BYTES_PER_VECTOR);
-    const r = await httpJson("POST", `${base2}/api/embed`, { model, input: batch }, { timeoutMs: 6e4, signal: opts.signal, maxBytes });
+    const r = await httpJson("POST", `${base3}/api/embed`, { model, input: batch }, { timeoutMs: 6e4, signal: opts.signal, maxBytes });
     const got = r.ok ? r.data?.embeddings : void 0;
     if (!got || got.length !== batch.length) {
       failed2 = true;
-      note ??= embedFailure(base2, model, r);
+      note ??= embedFailure(base3, model, r);
       return void 0;
     }
     return got;
@@ -15126,12 +15328,12 @@ async function embed(texts, opts = {}) {
   if (results.some((r) => r === void 0)) return { vectors: [], model, ...note ? { note } : {} };
   return { vectors: results.flat(), model };
 }
-function embedFailure(base2, model, r) {
+function embedFailure(base3, model, r) {
   const said = typeof r.data?.error === "string" ? r.data.error : void 0;
   const why = r.error ?? (said ? `status ${r.status}: ${said}` : r.ok ? "the response held no vectors for this batch" : `status ${r.status}`);
   const missing = r.status === 404 || /not found/i.test(said ?? "");
   const hint = missing ? ` \u2014 \`ollama pull ${model}\`, or \`${brand().cli} semantic up\`, pulls it.` : ".";
-  return `embedding failed at ${base2} (${why})${hint}`;
+  return `embedding failed at ${base3} (${why})${hint}`;
 }
 var PREFIXES = [
   { model: /nomic-embed/i, query: "search_query: ", doc: "search_document: " },
@@ -15185,22 +15387,22 @@ init_trim();
 function qdrantBase() {
   return env("QDRANT") ?? "http://localhost:6333";
 }
-var clean2 = (base2) => trimTrailing(base2, "/");
+var clean2 = (base3) => trimTrailing(base3, "/");
 var probed2 = /* @__PURE__ */ new Map();
 function resetQdrantProbe() {
   probed2.clear();
 }
-async function probeQdrant(base2 = qdrantBase()) {
-  const key = clean2(base2);
+async function probeQdrant(base3 = qdrantBase()) {
+  const key = clean2(base3);
   if (key.toLowerCase() === "off") return false;
   return cachedProbe(probed2, key, async () => (await httpJson("GET", `${key}/collections`, void 0, { timeoutMs: 2e3, retries: 0 })).ok);
 }
 async function ensureCollection(name, size, opts = {}) {
-  const base2 = clean2(opts.base ?? qdrantBase());
-  if (base2.toLowerCase() === "off") return { ok: false, note: "the vector store is disabled (QDRANT=off)." };
-  if (!await probeQdrant(base2)) return { ok: false, note: unreachable(base2) };
+  const base3 = clean2(opts.base ?? qdrantBase());
+  if (base3.toLowerCase() === "off") return { ok: false, note: "the vector store is disabled (QDRANT=off)." };
+  if (!await probeQdrant(base3)) return { ok: false, note: unreachable(base3) };
   const distance = opts.distance ?? "Cosine";
-  const existing = await httpJson("GET", `${base2}/collections/${encodeURIComponent(name)}`, void 0, { retries: 0 });
+  const existing = await httpJson("GET", `${base3}/collections/${encodeURIComponent(name)}`, void 0, { retries: 0 });
   if (existing.ok) {
     const have2 = existing.data?.result?.config?.params?.vectors;
     if (typeof have2?.size === "number" && have2.size !== size) {
@@ -15214,18 +15416,18 @@ async function ensureCollection(name, size, opts = {}) {
     }
     return { ok: true };
   }
-  const r = await httpJson("PUT", `${base2}/collections/${encodeURIComponent(name)}`, { vectors: { size, distance } });
-  return r.ok ? { ok: true } : { ok: false, note: `could not create collection "${name}" at ${base2}: ${r.error ?? `status ${r.status}`}` };
+  const r = await httpJson("PUT", `${base3}/collections/${encodeURIComponent(name)}`, { vectors: { size, distance } });
+  return r.ok ? { ok: true } : { ok: false, note: `could not create collection "${name}" at ${base3}: ${r.error ?? `status ${r.status}`}` };
 }
 async function upsert(name, points, opts = {}) {
   if (points.length === 0) return { ok: true };
-  const base2 = clean2(opts.base ?? qdrantBase());
-  if (base2.toLowerCase() === "off") return { ok: false, note: "the vector store is disabled (QDRANT=off)." };
-  if (!await probeQdrant(base2)) return { ok: false, note: unreachable(base2) };
+  const base3 = clean2(opts.base ?? qdrantBase());
+  if (base3.toLowerCase() === "off") return { ok: false, note: "the vector store is disabled (QDRANT=off)." };
+  if (!await probeQdrant(base3)) return { ok: false, note: unreachable(base3) };
   const width = Math.max(1, envInt("QDRANT_UPSERT_BATCH", 256));
   for (let i = 0; i < points.length; i += width) {
     const chunk = points.slice(i, i + width);
-    const r = await httpJson("PUT", `${base2}/collections/${encodeURIComponent(name)}/points?wait=true`, { points: chunk }, { timeoutMs: 6e4 });
+    const r = await httpJson("PUT", `${base3}/collections/${encodeURIComponent(name)}/points?wait=true`, { points: chunk }, { timeoutMs: 6e4 });
     if (!r.ok) {
       const which = points.length > width ? ` at points ${i + 1}\u2013${i + chunk.length} of ${points.length}` : "";
       return { ok: false, note: `upsert into "${name}" failed${which}: ${r.error ?? `status ${r.status}`}` };
@@ -15234,23 +15436,23 @@ async function upsert(name, points, opts = {}) {
   return { ok: true };
 }
 async function searchVectors(name, vector, opts = {}) {
-  const base2 = clean2(opts.base ?? qdrantBase());
-  if (base2.toLowerCase() === "off") return { hits: [], note: "the vector store is disabled (QDRANT=off)." };
-  if (!await probeQdrant(base2)) return { hits: [], note: unreachable(base2) };
+  const base3 = clean2(opts.base ?? qdrantBase());
+  if (base3.toLowerCase() === "off") return { hits: [], note: "the vector store is disabled (QDRANT=off)." };
+  if (!await probeQdrant(base3)) return { hits: [], note: unreachable(base3) };
   const body = { vector: [...vector], limit: opts.limit ?? 10, with_payload: true, ...opts.filter ? { filter: opts.filter } : {} };
-  const r = await httpJson("POST", `${base2}/collections/${encodeURIComponent(name)}/points/search`, body);
+  const r = await httpJson("POST", `${base3}/collections/${encodeURIComponent(name)}/points/search`, body);
   if (!r.ok) return { hits: [], note: `search in "${name}" failed: ${r.error ?? `status ${r.status}`}` };
   const raw = r.data?.result ?? [];
   return { hits: raw.map((h) => ({ id: h.id, score: h.score, ...h.payload ? { payload: h.payload } : {} })) };
 }
 async function deleteCollection(name, opts = {}) {
-  const base2 = clean2(opts.base ?? qdrantBase());
-  if (base2.toLowerCase() === "off") return { ok: false, note: "the vector store is disabled (QDRANT=off)." };
-  const r = await httpJson("DELETE", `${base2}/collections/${encodeURIComponent(name)}`, void 0, { retries: 0 });
+  const base3 = clean2(opts.base ?? qdrantBase());
+  if (base3.toLowerCase() === "off") return { ok: false, note: "the vector store is disabled (QDRANT=off)." };
+  const r = await httpJson("DELETE", `${base3}/collections/${encodeURIComponent(name)}`, void 0, { retries: 0 });
   return r.ok ? { ok: true } : { ok: false, note: `could not delete "${name}": ${r.error ?? `status ${r.status}`}` };
 }
-function unreachable(base2) {
-  return `no vector store at ${base2} \u2014 \`${brand().cli} semantic up\` starts Qdrant.`;
+function unreachable(base3) {
+  return `no vector store at ${base3} \u2014 \`${brand().cli} semantic up\` starts Qdrant.`;
 }
 async function hybridSearch(question, docs, opts = {}) {
   if (docs.length === 0) return { hits: [] };
@@ -15571,12 +15773,12 @@ function extractNumerals(text, max = 8) {
 // src/orchestrate.ts
 init_brand();
 init_no_write();
-import { existsSync as existsSync11 } from "fs";
-import { join as join19, resolve as resolve7 } from "path";
+import { existsSync as existsSync12 } from "fs";
+import { join as join20, resolve as resolve8 } from "path";
 
 // src/orchestrate/templates.ts
 init_brand();
-import { join as join18 } from "path";
+import { join as join19 } from "path";
 var WORKFLOW_FORBIDDEN = ["Date.now(", "Math.random(", "new Date("];
 function oneWriterFooter(runAbs, opts = {}) {
   const forbidden = opts.writingCommands?.length ? ` Do not run any engine command that writes (${opts.writingCommands.map((c) => `\`${c}\``).join(", ")}).` : "";
@@ -15587,7 +15789,7 @@ Return ONLY the structured output specified above. Do NOT write, edit, or delete
 
 One sanctioned exception: ${opts.sanctioned}` : ""}
 
-Exception for oversized prose: if a note is too large to return, write ONLY to \`${join18(runAbs, "orchestration", "out")}/<role>-<batch>.md\` \u2014 a file namespaced to you alone \u2014 and return its path.
+Exception for oversized prose: if a note is too large to return, write ONLY to \`${join19(runAbs, "orchestration", "out")}/<role>-<batch>.md\` \u2014 a file namespaced to you alone \u2014 and return its path.
 `;
 }
 var SMALL_WORKLIST = 3;
@@ -15614,7 +15816,7 @@ var OWN_CONSTANTS = /* @__PURE__ */ new Set(["meta", "RUN", "ENGINE", "WORKLIST"
 var oneLine = (s) => s.replace(/[\r\n\u2028\u2029]+/g, " ");
 function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, constants2 = {}) {
   const cli = brand().cli;
-  const scriptPath = join18(runAbs, "orchestration", `${phase.name}.workflow.mjs`);
+  const scriptPath = join19(runAbs, "orchestration", `${phase.name}.workflow.mjs`);
   const meta = { name: `${cli}-${phase.name}`, description: emission.description(phase.items), phases: [{ title: emission.title }] };
   const batches = phaseBatches(phase, emission, smallWorklist);
   const hint = emission.applyHint(runAbs, engineAbs, phase);
@@ -15632,7 +15834,7 @@ function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, c
     `// Workflow tool for a one-call parallel fan-out:`,
     `// Workflow({ scriptPath: ${JSON.stringify(scriptPath)} }).`,
     `// Any other host: dispatch one subagent per batch with`,
-    `// ${oneLine(join18(runAbs, "orchestration", "agents", `${emission.role}.md`))}, or follow RUNBOOK.md alone.`,
+    `// ${oneLine(join19(runAbs, "orchestration", "agents", `${emission.role}.md`))}, or follow RUNBOOK.md alone.`,
     `//`,
     `// Emitted by \`${cli} orchestrate\` from the CURRENT worklist. The worklist is the`,
     `// source of truth: if it changes, re-run \`${cli} orchestrate --phase ${oneLine(phase.name)}\``,
@@ -15711,7 +15913,7 @@ function runbookMd(phases, defs, runAbs, engineAbs, cli, preamble = [], smallWor
         `Sequentially instead: play \`agents/${emission.role}.md\` yourself over ${shq(ph.ids.join(","))}.`,
         ``,
         `Optional \u2014 Claude Code: launch \`${ph.name}.workflow.mjs\` (emitted unless \`--eco\`) with the`,
-        `Workflow tool for one-call parallel fan-out \u2014 \`Workflow({ scriptPath: "${join18(runAbs, "orchestration", `${ph.name}.workflow.mjs`)}" })\`.`,
+        `Workflow tool for one-call parallel fan-out \u2014 \`Workflow({ scriptPath: "${join19(runAbs, "orchestration", `${ph.name}.workflow.mjs`)}" })\`.`,
         ``,
         `Then fold, as the sole writer:`,
         ``,
@@ -15727,9 +15929,9 @@ function runbookMd(phases, defs, runAbs, engineAbs, cli, preamble = [], smallWor
 // src/orchestrate.ts
 var BATCH_SIZE = 8;
 function listPhases(runDir, engineAbs, defs) {
-  const run = resolve7(runDir);
+  const run = resolve8(runDir);
   return defs.map((def) => {
-    const worklist = join19(run, def.worklist);
+    const worklist = join20(run, def.worklist);
     const parsed = readJsonSafe(worklist);
     const ids = def.ids(parsed, run, engineAbs);
     const ready = ids !== void 0;
@@ -15745,8 +15947,8 @@ function listPhases(runDir, engineAbs, defs) {
   });
 }
 function orchestrateRun(runDir, engineAbs, defs, contracts, opts = {}) {
-  const run = resolve7(runDir);
-  if (!existsSync11(run)) {
+  const run = resolve8(runDir);
+  if (!existsSync12(run)) {
     return { exitCode: 2, written: [], notices: [], errors: [`run dir not found: ${run}`], phases: [] };
   }
   const phases = listPhases(run, engineAbs, defs);
@@ -15775,14 +15977,14 @@ function orchestrateRun(runDir, engineAbs, defs, contracts, opts = {}) {
     }
     selected = [ph];
   }
-  const orchDir = join19(run, "orchestration");
-  const agentsDir = join19(orchDir, "agents");
-  ensureDir(join19(orchDir, "out"));
+  const orchDir = join20(run, "orchestration");
+  const agentsDir = join20(orchDir, "agents");
+  ensureDir(join20(orchDir, "out"));
   ensureDir(agentsDir);
   const written = [];
   const notices = [];
   for (const [name, content] of Object.entries(contracts(run, engineAbs, phases))) {
-    written.push(writeArtifact(join19(agentsDir, `${name}.md`), content));
+    written.push(writeArtifact(join20(agentsDir, `${name}.md`), content));
   }
   if (!opts.eco) {
     for (const ph of selected) {
@@ -15796,10 +15998,10 @@ function orchestrateRun(runDir, engineAbs, defs, contracts, opts = {}) {
       if (ph.items <= floor) {
         notices.push(`phase "${ph.name}": only ${ph.items} item(s) \u2014 the sequential --eco path is equivalent and cheaper.`);
       }
-      written.push(writeArtifact(join19(orchDir, `${ph.name}.workflow.mjs`), emitWorkflowScript(ph, def, run, engineAbs, small, opts.constants)));
+      written.push(writeArtifact(join20(orchDir, `${ph.name}.workflow.mjs`), emitWorkflowScript(ph, def, run, engineAbs, small, opts.constants)));
     }
   }
-  written.push(writeArtifact(join19(orchDir, "RUNBOOK.md"), runbookMd(phases, defs, run, engineAbs, brand().cli, opts.runbookPreamble, small)));
+  written.push(writeArtifact(join20(orchDir, "RUNBOOK.md"), runbookMd(phases, defs, run, engineAbs, brand().cli, opts.runbookPreamble, small)));
   return { exitCode: 0, written, notices, errors: [], phases };
 }
 
@@ -15904,26 +16106,26 @@ init_brand();
 
 // src/mcp/resources.ts
 init_brand();
-import { existsSync as existsSync12, readdirSync as readdirSync8, readFileSync as readFileSync13, realpathSync as realpathSync2, statSync as statSync9 } from "fs";
-import { basename as basename4, dirname as dirname3, join as join20, relative, resolve as resolve8, sep as sep2 } from "path";
+import { existsSync as existsSync13, readdirSync as readdirSync9, readFileSync as readFileSync14, realpathSync as realpathSync2, statSync as statSync10 } from "fs";
+import { basename as basename5, dirname as dirname4, join as join21, relative, resolve as resolve9, sep as sep2 } from "path";
 import { fileURLToPath } from "url";
 var skillName = () => brand().name;
 var URI_SCHEME = "skill://";
 function resolveSkillRoot(moduleDir) {
-  const here = moduleDir ?? dirname3(fileURLToPath(import.meta.url));
+  const here = moduleDir ?? dirname4(fileURLToPath(import.meta.url));
   const name = brand().name;
-  const candidates2 = [resolve8(here, ".."), resolve8(here, "..", "skills", name), resolve8(here, "..", "..", "skills", name)];
-  return candidates2.find((dir) => existsSync12(join20(dir, "SKILL.md")));
+  const candidates2 = [resolve9(here, ".."), resolve9(here, "..", "skills", name), resolve9(here, "..", "..", "skills", name)];
+  return candidates2.find((dir) => existsSync13(join21(dir, "SKILL.md")));
 }
 function listResources(moduleDir) {
   const root = resolveSkillRoot(moduleDir);
   if (!root) return [];
   const out = [describe(root, "SKILL.md", `${skillName()}: the skill`)];
-  const refDir = join20(root, "references");
-  if (!existsSync12(refDir)) return out;
-  for (const file of readdirSync8(refDir).sort()) {
+  const refDir = join21(root, "references");
+  if (!existsSync13(refDir)) return out;
+  for (const file of readdirSync9(refDir).sort()) {
     if (!file.endsWith(".md")) continue;
-    out.push(describe(root, join20("references", file), `${skillName()} reference: ${basename4(file, ".md")}`));
+    out.push(describe(root, join21("references", file), `${skillName()} reference: ${basename5(file, ".md")}`));
   }
   return out;
 }
@@ -15935,7 +16137,7 @@ function readResource(uri, moduleDir) {
   if (!root) throw new ResourceError("no skill payload found next to this build \u2014 nothing to read");
   const rel = uri.slice(URI_SCHEME.length);
   if (!rel) throw new ResourceError("empty resource path");
-  const target = resolve8(root, rel);
+  const target = resolve9(root, rel);
   const served = relative(root, target).split(sep2).join("/");
   if (served !== "SKILL.md" && !/^references\/[^/]+\.md$/.test(served)) {
     throw new ResourceError(`not a resource this server serves: ${uri} (resources/list names them)`);
@@ -15950,8 +16152,8 @@ function readResource(uri, moduleDir) {
   if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep2)) {
     throw new ResourceError(`resource path escapes the skill root: ${uri}`);
   }
-  if (!statSync9(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
-  return { uri, mimeType: "text/markdown", text: readFileSync13(targetReal, "utf8") };
+  if (!statSync10(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
+  return { uri, mimeType: "text/markdown", text: readFileSync14(targetReal, "utf8") };
 }
 var ResourceError = class extends Error {
 };
@@ -15962,14 +16164,14 @@ function describe(root, rel, fallbackTitle) {
     title: fallbackTitle,
     mimeType: "text/markdown"
   };
-  const summary = firstProse(join20(root, rel));
+  const summary = firstProse(join21(root, rel));
   if (summary) decl.description = summary;
   return decl;
 }
 function firstProse(file) {
   let text;
   try {
-    text = readFileSync13(file, "utf8");
+    text = readFileSync14(file, "utf8");
   } catch {
     return void 0;
   }
@@ -16195,8 +16397,8 @@ function createServer(adapter, opts = {}) {
   };
 }
 function forRevision(decl, protocol) {
-  const { title, outputSchema, annotations, ...base2 } = decl;
-  const out = { ...base2 };
+  const { title, outputSchema, annotations, ...base3 } = decl;
+  const out = { ...base3 };
   if (protocol >= RICH_TOOLS_SINCE) {
     if (title !== void 0) out.title = title;
     if (outputSchema !== void 0) out.outputSchema = outputSchema;
@@ -16220,11 +16422,11 @@ function toolSlots(max = MAX_IN_FLIGHT) {
   const waiting = [];
   return {
     acquire(signal) {
-      return new Promise((resolve9) => {
+      return new Promise((resolve10) => {
         const take = () => {
           active2++;
           let given = false;
-          resolve9(() => {
+          resolve10(() => {
             if (given) return;
             given = true;
             active2--;
@@ -16232,11 +16434,11 @@ function toolSlots(max = MAX_IN_FLIGHT) {
           });
         };
         if (active2 < max) return take();
-        if (signal?.aborted) return resolve9(void 0);
+        if (signal?.aborted) return resolve10(void 0);
         const leave = () => {
           const at = waiting.indexOf(wake);
           if (at >= 0) waiting.splice(at, 1);
-          resolve9(void 0);
+          resolve10(void 0);
         };
         const wake = () => {
           signal?.removeEventListener("abort", leave);
@@ -16356,7 +16558,7 @@ function reportInternal(send) {
 
 // src/mcp/http.ts
 init_brand();
-import { createHash as createHash5, timingSafeEqual } from "crypto";
+import { createHash as createHash6, timingSafeEqual } from "crypto";
 var MCP_PATH = "/mcp";
 var MAX_BODY_BYTES2 = 4 * 1024 * 1024;
 var REQUEST_TIMEOUT_MS2 = 6e4;
@@ -16383,14 +16585,14 @@ async function startHttpServer(adapter, opts = {}) {
   server.requestTimeout = REQUEST_TIMEOUT_MS2;
   server.headersTimeout = 6e4;
   server.keepAliveTimeout = 12e4;
-  return new Promise((resolve9, reject) => {
+  return new Promise((resolve10, reject) => {
     server.once("error", reject);
     server.listen(opts.port ?? 0, bind, () => {
       server.removeListener("error", reject);
       const addr = server.address();
       const port = typeof addr === "object" && addr ? addr.port : opts.port ?? 0;
       const host = bind.includes(":") ? `[${bind}]` : bind;
-      resolve9({
+      resolve10({
         server,
         port,
         url: `http://${host}:${port}${MCP_PATH}`,
@@ -16530,7 +16732,7 @@ data: ${JSON.stringify(m)}
 function bearerMatches(sent, token) {
   const m = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(sent ?? "");
   if (!m) return false;
-  const digest = (s) => createHash5("sha256").update(s).digest();
+  const digest = (s) => createHash6("sha256").update(s).digest();
   return timingSafeEqual(digest(m[1]), digest(token));
 }
 function header(req, name) {
@@ -16552,7 +16754,7 @@ function sendJson(res, status, body, origin, extra = {}) {
 }
 var DRAIN_LIMIT = MAX_BODY_BYTES2 * 8;
 function readBody(req) {
-  return new Promise((resolve9, reject) => {
+  return new Promise((resolve10, reject) => {
     const chunks = [];
     let size = 0;
     let over = false;
@@ -16576,7 +16778,7 @@ function readBody(req) {
     });
     req.on("end", () => {
       if (over) reject(new Error("too large"));
-      else resolve9(Buffer.concat(chunks).toString("utf8"));
+      else resolve10(Buffer.concat(chunks).toString("utf8"));
     });
     req.on("error", reject);
     req.on("aborted", () => reject(new Error("client aborted the request")));
@@ -16751,6 +16953,7 @@ export {
   extractFrames,
   extractFromHtml,
   extractJsonLd,
+  extractLocalFrames,
   extractMainHtml,
   extractMetaTags,
   extractNumerals,
@@ -16758,6 +16961,7 @@ export {
   extractTables,
   fetchAndExtract,
   fetchFeed,
+  fetchLocalRun,
   fetchRobots,
   fetchSitemap,
   fetchVideoCorpus,
@@ -16804,6 +17008,7 @@ export {
   isCitableUrl,
   isInvokedDirectly,
   isKeylessEngine,
+  isLocalVideo,
   isNoWrite,
   isOriginAllowed,
   isProtocolVersion,
@@ -16820,6 +17025,8 @@ export {
   listTags,
   listVideoRuns,
   listVideos,
+  localFileOf,
+  localIdentity,
   looksLikeChallenge,
   looksLikeFirecrawl,
   looksLikeJunkExtraction,
@@ -16957,6 +17164,7 @@ export {
   sniffDocument,
   splitRegistryPrefix,
   stackControl,
+  stampSeconds,
   startHttpServer,
   stripConsentBoilerplate,
   stripHtmlComments,
