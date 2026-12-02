@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.48.4](https://github.com/maxgfr/ultrasearch/compare/v1.48.3...v1.48.4) (2026-12-02)
+
+### Bug Fixes
+
+* **engine:** update shared engines and maintenance tool ([71a8096](https://github.com/maxgfr/ultrasearch/commit/71a80965bba0c9ed64eb70c676434f39048a22f8))
+
 ## [1.48.3](https://github.com/maxgfr/ultrasearch/compare/v1.48.2...v1.48.3) (2026-12-02)
 
 ### Bug Fixes

@@ -13051,7 +13051,7 @@ configure({
 });
 
 // src/types.ts
-var VERSION = "1.48.3";
+var VERSION = "1.48.4";
 var ALL_BACKENDS = [
   "searxng",
   "firecrawl",
