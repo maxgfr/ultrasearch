@@ -16,7 +16,7 @@ E-utilities is also **paced**: one call every 350 ms at most (NCBI allows
 
 | Backend | Endpoint | Notes / limits |
 |---------|----------|----------------|
-| `searxng` | `GET {base}/search?q=…&format=json` | base = `--searxng` / `ULTRASEARCH_SEARXNG` / `http://localhost:8888`. **Public instances usually disable `format=json`** (returns 403/HTML) — run your own (`ultrasearch searxng up`; no clone needed — the compose file ships inside the engine). Skips silently when unreachable. |
+| `searxng` | `GET {base}/search?q=…&format=json` | base = `--searxng` / `ULTRASEARCH_SEARXNG` / `http://localhost:8888`. **Public instances usually disable `format=json`** (returns 403/HTML) — run your own (`ultrasearch searxng up` — user-run, or on the user's explicit yes, SKILL.md I7; no clone needed — the compose file ships inside the engine). Skips silently when unreachable. |
 | `firecrawl` | `POST {base}/v2/search` (falls back to `/v1` on 404) | Self-hosted Firecrawl, keyless (`USE_DB_AUTHENTICATION=false`); base = `--firecrawl` / `ULTRASEARCH_FIRECRAWL` / `http://localhost:3002`, `off` disables. Its own cascade is Fire-Engine → SearXNG → DuckDuckGo. **Explicit only** — never in the `auto` cascade. Gated by a memoised 2s probe of `GET /`. |
 | `duckduckgo` | `GET https://html.duckduckgo.com/html/?q=…` | HTML scrape; decodes the real URL from the `uddg` redirector param. Fragile if DDG changes markup and can rate-limit — the web search bridge is the real workhorse. |
 | `ddglite` | `GET https://lite.duckduckgo.com/lite/?q=…` | HTML scrape of DDG's flat "lite" results table; simpler/sturdier markup than the main endpoint. First cascade fallback for `duckduckgo`. |
@@ -146,8 +146,8 @@ no request.
 
   PDFs never take this path — they have their own ladder, with rungs this one
   does not have.
-- When a self-hosted **Firecrawl** answers (`ultrasearch searxng up
-  --profile extract up -d`), HTML pages are extracted through it FIRST — a real
+- When a self-hosted **Firecrawl** answers (`ultrasearch firecrawl up`, run by
+  the user or on their explicit yes — SKILL.md I7), HTML pages are extracted through it FIRST — a real
   headless browser returning main-content markdown via `POST {base}/v2/scrape`
   (`formats:["markdown"], onlyMainContent, blockAds, removeBase64Images`, plus a
   24h `maxAge` so Firecrawl can serve its own cached copy). One page per call;
