@@ -247,8 +247,19 @@ the case worth seeing, and `ultrasearch doctor` says why.
   `:3002`, the first page that needs its rescue starts it the same way, cloud
   off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` turns that off, as does
   `ULTRASEARCH_FIRECRAWL_ENGINE=docker` or `--firecrawl off`); search and
-  `doctor` never start it. The skill's agent still never runs `firecrawl
-  up|down` or installs anything on its own initiative.
+  `doctor` never start it. On that same path the engine also keeps it current:
+  a `firecrawl-local` that cargo installed and that is older than the release
+  this engine was validated with is reinstalled in the background
+  (`cargo install firecrawl-local --version <validated> --locked`, at most one
+  attempt a day, logged under the cache dir) while the running server keeps
+  serving, and a server ultrasearch started is then restarted from the newer
+  binary. It never installs past the validated release, never downgrades, and
+  never touches a binary a package manager installed or a server ultrasearch did
+  not start (`ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0` turns both off; auto-start off
+  does too). `ultrasearch doctor` and `firecrawl status` print the versions
+  line — `firecrawl-local 0.1.1 running, 0.1.1 installed, 0.1.1 validated`, or
+  what is being done or what to run when they differ. The skill's agent still
+  never runs `firecrawl up|down` or installs anything on its own initiative.
 
 The stack is **shared with the sibling skills** (ultrasearch, construct,
 ultradoc): one compose project, one set of containers, one set of volumes. They

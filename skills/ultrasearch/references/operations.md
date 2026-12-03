@@ -97,6 +97,7 @@ more than saving ten seconds.
 | `ULTRASEARCH_FIRECRAWL` | `http://localhost:3002` | Self-hosted Firecrawl base URL (same as `--firecrawl`). `off` disables it. Unreachable ⇒ silently skipped after one 2s probe. |
 | `ULTRASEARCH_FIRECRAWL_ENGINE` | `auto` | What `firecrawl up/down/status` drives: `local` (the `firecrawl-local` binary, started with `FIRECRAWL_CLOUD=off`), `docker` (the compose stack), or `auto` — `local` when the binary is on PATH, else `docker`. `docker` also stops Firecrawl Local from starting itself on first use. |
 | `ULTRASEARCH_FIRECRAWL_AUTOSTART` | on | When `firecrawl-local` is on PATH and nothing answers on the default base, the first page that needs its rescue (the built-in reader could not read it) starts it on `:3002` with `FIRECRAWL_CLOUD=off` (the server `firecrawl up` starts). `0`, `off`, `false` or `no` disable it. Never triggered by search or `doctor`, nor by a base named with `--firecrawl` / `ULTRASEARCH_FIRECRAWL`. |
+| `ULTRASEARCH_FIRECRAWL_AUTOUPDATE` | on | Keeps Firecrawl Local current, on the auto-start path only: when a page next needs Firecrawl, a `firecrawl-local` cargo installed that is older than the release the engine was validated with is reinstalled at the validated release in the background with `cargo install` (at most one attempt a day, logged to `firecrawl-local/update.log` under the cache dir), and a server ultrasearch started is then restarted from the newer binary. Never installs past the validated release, never downgrades, never touches a binary a package manager installed or a server ultrasearch did not start. `0`, `off`, `false` or `no` disable it; `ULTRASEARCH_FIRECRAWL_AUTOSTART=0` does too. `doctor` and `firecrawl status` print the running, installed and validated versions. |
 | `ULTRASEARCH_FIRECRAWL_KEY` | unset | Optional `Authorization: Bearer` for the Firecrawl API. Not needed self-hosted — only to point the same client at Firecrawl Cloud. |
 | `ULTRASEARCH_BROWSER_FETCH` | see below | The browser rung: `fallback`, `always` or `off` (same as `--browser`, which wins). Unset ⇒ `fallback` when a Chrome, Brave, Chromium or Edge is installed and a window can be shown (macOS, Windows, Linux with `DISPLAY`/`WAYLAND_DISPLAY`), else `off`. Any other value reads as `off`. |
 | `ULTRASEARCH_BROWSER_BIN` | unset | The browser binary to launch. A path that does not exist turns the rung off (`doctor` says why) rather than silently using another browser. |
@@ -217,8 +218,11 @@ where every page read fine reports it `standing by`. It has no search, so the
 `firecrawl` search backend skips it with a note rather than reach Firecrawl
 Cloud. When the binary is installed it also starts itself: the first page that
 needs its rescue, with nothing answering on the default `:3002`, starts that
-same server, cloud off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it). No
-agent action is involved.
+same server, cloud off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it), and
+keeps a cargo-installed binary at the validated release, restarting a server
+ultrasearch started once a newer binary is in place
+(`ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0` disables it). No agent action is
+involved; `doctor` prints the running, installed and validated versions.
 
 **Bringing them up or down is the user's decision (SKILL.md I7).** Runs work
 fully without them — both are skipped in silence when absent. An agent may run

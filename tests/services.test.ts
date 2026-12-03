@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeServices, formatServices, describeServices, stackControl } from "../src/services.js";
 import { resetSearxngProbeCache } from "../src/backends/searxng.js";
-import { resetFirecrawlProbeCache } from "../src/engine.js";
+import { FIRECRAWL_LOCAL_VERSION, resetFirecrawlProbeCache } from "../src/engine.js";
 import { installFetchMock } from "./fetchmock.js";
 
 // Stack tests point ULTRA_STACK_CACHE_DIR (pid file, compose files) at a fresh
@@ -212,6 +212,69 @@ describe("probeServices — Firecrawl Local auto-start", () => {
     const [byUp] = await probeServices({}, ["firecrawl"], deps);
     expect(byUp).not.toHaveProperty("autoStarted");
     expect(byUp!.detail).not.toMatch(/first use\)/);
+  });
+});
+
+// Installed vs running vs validated: what `doctor` says of Firecrawl Local once
+// there is one to speak of. Read from the PATH, one `--version` and the update
+// files — the PATH and `--version` are injected here, so the developer's own
+// `firecrawl-local` never decides a verdict.
+describe("probeServices — Firecrawl Local versions", () => {
+  const localHealth = (version: string) => () =>
+    installFetchMock((url) =>
+      url.endsWith("/health")
+        ? { body: JSON.stringify({ status: "ok", engine: "firecrawl-local", version }), contentType: "application/json" }
+        : { body: "ok" },
+    );
+  const binary = (version: string) => ({
+    which: (cmd: string) => (cmd === "firecrawl-local" ? "/opt/fake/bin/firecrawl-local" : undefined),
+    run: () => ({ ok: true, stdout: `firecrawl-local ${version}\n`, stderr: "" }),
+    mtimeOf: () => undefined,
+  });
+
+  it("reports the running, installed and validated versions when they agree", async () => {
+    localHealth(FIRECRAWL_LOCAL_VERSION)();
+    const v = FIRECRAWL_LOCAL_VERSION;
+    const [row] = await probeServices({ firecrawl: nextFc() }, ["firecrawl"], binary(v));
+    expect(row!.local).toEqual({
+      summary: `firecrawl-local ${v} running, ${v} installed, ${v} validated`,
+      running: v,
+      installed: v,
+      validated: v,
+      state: "current",
+      restartPending: false,
+      autoUpdate: { enabled: false, why: "ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0" },
+    });
+    // On a line of its own under the row, not folded into the detail.
+    expect(row!.detail).not.toMatch(/validated/);
+    const [head, versions] = formatServices([row!]).split("\n");
+    expect(versions!.trim()).toBe(`versions firecrawl-local ${v} running, ${v} installed, ${v} validated`);
+    // Aligned under the detail column.
+    expect(versions!.indexOf("versions")).toBe(head!.indexOf("answering"));
+  });
+
+  it("reports an older binary even when nothing answers, with the command that updates it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      }),
+    );
+    const [row] = await probeServices({ firecrawl: nextFc() }, ["firecrawl"], binary("0.0.1"));
+    expect(row).toMatchObject({ ok: false, local: { installed: "0.0.1", validated: FIRECRAWL_LOCAL_VERSION, state: "update-available" } });
+    expect(row!.local).not.toHaveProperty("running");
+    expect(row!.local!.command).toBe(`cargo install firecrawl-local --version ${FIRECRAWL_LOCAL_VERSION} --locked`);
+    expect(row!.local!.log).toMatch(/update\.log$/);
+    expect(row!.local!.summary).toMatch(/^firecrawl-local not running, 0\.0\.1 installed, \S+ validated — update: cargo install /);
+    expect(row!.local!.summary).toContain("auto-update off: ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0");
+  });
+
+  it("says nothing of versions when no Firecrawl Local is installed or answering", async () => {
+    installFetchMock(() => ({ status: 200, body: "ok" }));
+    const [row] = await probeServices({ firecrawl: nextFc() }, ["firecrawl"], { which: () => undefined });
+    expect(row).toMatchObject({ ok: true, engine: "self-hosted" });
+    expect(row).not.toHaveProperty("local");
+    expect(formatServices([row!])).not.toContain("versions");
   });
 });
 

@@ -26,6 +26,11 @@ process.env.ULTRASEARCH_FIRECRAWL = "off";
 // `firecrawl up|down|status` picks that same binary in `auto`, so the suite pins
 // the Docker stack; tests/services.test.ts sets `auto` where it means to.
 process.env.ULTRASEARCH_FIRECRAWL_AUTOSTART = "0";
+// Auto-start off already turns the engine's upkeep of Firecrawl Local off (a
+// background `cargo install` of the validated release, and a restart of a
+// server it started). Pinned on its own too, so no test that turns auto-start
+// back on can ever reach cargo or restart a developer's server.
+process.env.ULTRASEARCH_FIRECRAWL_AUTOUPDATE = "0";
 process.env.ULTRASEARCH_FIRECRAWL_ENGINE = "docker";
 
 // SearXNG now defaults to http://localhost:8888 behind the same kind of probe,

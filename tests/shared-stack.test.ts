@@ -15,8 +15,13 @@ describe("shared Docker stack location", () => {
         configure({ name, envPrefix: name.toUpperCase(), cli: name });
         vi.stubEnv(name.toUpperCase() + "_CACHE_DIR", join(root, name));
         const file = ensureComposeMaterialized();
-        expect(readFileSync(file, "utf8")).toContain("./docker/searxng:/etc/searxng:rw");
-        mounts.push(resolve(dirname(file), "docker/searxng"));
+        // The SearXNG settings are bound from a path relative to the compose
+        // file, so the shared compose directory is what decides where they live.
+        // The mount is read-only: the container never writes its settings back.
+        const bind = /^\s*-\s*(\.\/[^:\s]+):\/etc\/searxng(?::(\w+))?\s*$/m.exec(readFileSync(file, "utf8"));
+        expect(bind).not.toBeNull();
+        expect(bind![2]).toBe("ro");
+        mounts.push(resolve(dirname(file), bind![1]!));
         expect(process.env[name.toUpperCase() + "_CACHE_DIR"]).toBe(join(root, name));
       }
       expect(mounts[0]).toBe(mounts[1]);

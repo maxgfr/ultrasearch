@@ -1,7 +1,19 @@
 import { runWithInput, ANYDOC_SPEC, PDF_INSPECTOR_SPEC } from "./backends/exec.js";
 import { firecrawlBase, firecrawlIsExplicit, probeFirecrawl } from "./backends/firecrawl.js";
 import { probeSearxng } from "./backends/searxng.js";
-import { envName, firecrawlAutostartState, firecrawlEngine, firecrawlLocalAutoStarted, firecrawlRole, searxngBase, searxngIsExplicit } from "./engine.js";
+import {
+  envName,
+  firecrawlAutostartState,
+  firecrawlEngine,
+  firecrawlLocalAutoStarted,
+  firecrawlLocalPid,
+  firecrawlLocalUpdateState,
+  firecrawlRole,
+  searxngBase,
+  searxngIsExplicit,
+  type FirecrawlLocalUpdateState,
+  type StackDeps,
+} from "./engine.js";
 import { enabledExtractors, ocrTools, ocrBudgetLeft } from "./backends/pdf.js";
 import { enabledDocExtractors } from "./backends/doc.js";
 import { describeBrowserRung, resolveBrowserRung } from "./browser.js";
@@ -40,6 +52,31 @@ export interface ServiceStatus {
    * Local ultrasearch started on first use (rather than by `firecrawl up`).
    */
   autoStarted?: boolean;
+  /**
+   * Firecrawl row only, and only when there is a Firecrawl Local to speak of
+   * (`firecrawl-local` on PATH, or one answering): the version running, the one
+   * installed and the one this engine was validated with, whether the engine
+   * keeps it current, and — when it is behind — the command and log of the
+   * update. `summary` is the line `doctor` prints. Local reads only: the PATH,
+   * one `firecrawl-local --version`, the update files; never the network.
+   */
+  local?: FirecrawlLocalVersions;
+}
+
+/** What `doctor` says of the Firecrawl Local versions; see `ServiceStatus.local`. */
+export interface FirecrawlLocalVersions {
+  summary: string;
+  running?: string;
+  installed?: string;
+  validated: string;
+  state: FirecrawlLocalUpdateState["state"];
+  restartPending: boolean;
+  autoUpdate: FirecrawlLocalUpdateState["autoUpdate"];
+  manual?: string;
+  /** Only while it is behind: how to install the validated release by hand. */
+  command?: string;
+  /** Only while it is behind: the background update's log. */
+  log?: string;
 }
 
 /** Host lookups `probeServices` makes, injectable so the Firecrawl row is testable without the binary. */
@@ -48,6 +85,39 @@ export interface ProbeDeps {
   has?: (cmd: string) => boolean;
   /** The command line `pid` runs, or undefined when no process has it. */
   commandOf?: (pid: number) => string | undefined;
+  /** The absolute path `cmd` resolves to on PATH, or undefined. For the installed `firecrawl-local`. */
+  which?: (cmd: string) => string | undefined;
+  /** Run a command and capture its output. For `firecrawl-local --version`. */
+  run?: StackDeps["run"];
+  /** A file's mtime in ms, or undefined. What invalidates the memoised installed version. */
+  mtimeOf?: (path: string) => number | undefined;
+}
+
+/**
+ * Installed vs running vs validated, once there is a Firecrawl Local to speak
+ * of — one on PATH, or one answering — else undefined. `running` is the
+ * version the caller read from the /health it already asked: nothing here
+ * touches the network.
+ */
+function firecrawlLocalVersions(running: string | undefined, ours: boolean, deps: ProbeDeps): FirecrawlLocalVersions | undefined {
+  const versionDeps: StackDeps = {};
+  if (deps.which) versionDeps.which = deps.which;
+  if (deps.run) versionDeps.run = deps.run;
+  if (deps.mtimeOf) versionDeps.mtimeOf = deps.mtimeOf;
+  if (deps.commandOf) versionDeps.commandOf = deps.commandOf;
+  const s = firecrawlLocalUpdateState({ running, ours }, versionDeps);
+  if (!s.binary && !s.running) return undefined;
+  return {
+    summary: s.summary,
+    ...(s.running ? { running: s.running } : {}),
+    ...(s.installed ? { installed: s.installed } : {}),
+    validated: s.validated,
+    state: s.state,
+    restartPending: s.restartPending,
+    autoUpdate: s.autoUpdate,
+    ...(s.manual ? { manual: s.manual } : {}),
+    ...(s.state === "current" || s.state === "ahead" ? {} : { command: s.command, log: s.log }),
+  };
 }
 
 /** The rows `probeServices` can produce, in the order `doctor` prints them. */
@@ -130,6 +200,8 @@ export async function probeServices(
               ? " · auto-start on — firecrawl-local starts on first use when nothing answers, cloud off"
               : " · auto-start on, but firecrawl-local is not on PATH";
         if (!up) {
+          // Nothing answers, but a binary on PATH still has a version to report.
+          const local = firecrawlLocalVersions(undefined, false, deps);
           return {
             name: "firecrawl",
             ok: false,
@@ -137,6 +209,7 @@ export async function probeServices(
             // a squatted port is a confusing failure to debug without being told.
             detail: `not running at ${fcBase}${explicit ? "" : " (or the port is held by another app)"} — \`ultrasearch firecrawl up\`${autostartWords}`,
             autostart,
+            ...(local ? { local } : {}),
           };
         }
         // Which server answered matters: Firecrawl Local only rescues pages the
@@ -145,12 +218,14 @@ export async function probeServices(
         // rather than let it reach Firecrawl Cloud).
         const which = await firecrawlEngine(fcBase);
         const engine = which.kind === "firecrawl-local" ? `firecrawl-local${which.version ? ` ${which.version}` : ""}` : "self-hosted";
-        // The Local on the default port that a page started on first use — known
-        // from the pid file the engine shares with `firecrawl up`.
-        const autoStarted =
-          which.kind === "firecrawl-local" &&
-          /^https?:\/\/(localhost|127\.0\.0\.1):3002$/.test(fcBase) &&
-          firecrawlLocalAutoStarted(deps.commandOf ? { commandOf: deps.commandOf } : undefined);
+        // The Local on the default port that ultrasearch started (on first use or
+        // with `firecrawl up`), and whether a page started it on first use — both
+        // known from the pid file the engine shares with `firecrawl up`.
+        const pidDeps = deps.commandOf ? { commandOf: deps.commandOf } : undefined;
+        const onDefaultPort = which.kind === "firecrawl-local" && /^https?:\/\/(localhost|127\.0\.0\.1):3002$/.test(fcBase);
+        const ours = onDefaultPort && firecrawlLocalPid(pidDeps) !== undefined;
+        const autoStarted = onDefaultPort && firecrawlLocalAutoStarted(pidDeps);
+        const local = firecrawlLocalVersions(which.kind === "firecrawl-local" ? which.version : undefined, ours, deps);
         return {
           name: "firecrawl",
           ok: true,
@@ -158,6 +233,7 @@ export async function probeServices(
           engine,
           autostart,
           ...(autoStarted ? { autoStarted } : {}),
+          ...(local ? { local } : {}),
         };
       },
     },
@@ -309,7 +385,11 @@ export function describeServices(s: ManifestServices): string {
 /** Render `probeServices` output as the lines `doctor` prints. */
 export function formatServices(rows: ServiceStatus[]): string {
   const w = Math.max(...rows.map((r) => r.name.length));
-  return rows.map((r) => `  ${r.ok ? "✓" : "✗"} ${r.name.padEnd(w)}  ${r.detail}`).join("\n");
+  // The Firecrawl Local versions go on a line of their own, under the detail.
+  const under = " ".repeat(w + 6);
+  return rows
+    .flatMap((r) => [`  ${r.ok ? "✓" : "✗"} ${r.name.padEnd(w)}  ${r.detail}`, ...(r.local ? [`${under}versions ${r.local.summary}`] : [])])
+    .join("\n");
 }
 
 /**

@@ -3,7 +3,7 @@
 // src/cli.ts
 import { basename as basename4, join as join32, relative as relative4, resolve as resolve7 } from "path";
 import { pathToFileURL as pathToFileURL2, fileURLToPath as fileURLToPath2 } from "url";
-import { realpathSync as realpathSync6, existsSync as existsSync21, statSync as statSync12, readdirSync as readdirSync8, readFileSync as readFileSync22 } from "fs";
+import { realpathSync as realpathSync7, existsSync as existsSync21, statSync as statSync12, readdirSync as readdirSync8, readFileSync as readFileSync22 } from "fs";
 
 // src/vendor/webindex-engine.mjs
 import { tmpdir } from "os";
@@ -47,8 +47,22 @@ import { existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as rea
 import { createHash as createHash3 } from "crypto";
 import { join as join14 } from "path";
 import { spawn as spawn4, spawnSync as spawnSync3 } from "child_process";
-import { closeSync as closeSync2, existsSync as existsSync10, lstatSync as lstatSync3, mkdirSync as mkdirSync6, openSync as openSync2, readFileSync as readFileSync11, rmSync as rmSync7, statSync as statSync8, writeFileSync as writeFileSync6 } from "fs";
-import { dirname as dirname3, join as join15, resolve as resolve5 } from "path";
+import {
+  accessSync as accessSync2,
+  closeSync as closeSync2,
+  constants as constants2,
+  existsSync as existsSync10,
+  lstatSync as lstatSync3,
+  mkdirSync as mkdirSync6,
+  openSync as openSync2,
+  readFileSync as readFileSync11,
+  realpathSync as realpathSync2,
+  rmSync as rmSync7,
+  statSync as statSync8,
+  writeFileSync as writeFileSync6
+} from "fs";
+import { homedir as homedir3 } from "os";
+import { delimiter, dirname as dirname3, join as join15, resolve as resolve5, sep as sep2 } from "path";
 import { createContext, Script } from "vm";
 import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync12, rmSync as rmSync8, writeFileSync as writeFileSync7 } from "fs";
 import { tmpdir as tmpdir4 } from "os";
@@ -59,8 +73,8 @@ import { readFileSync as readFileSync13 } from "fs";
 import { existsSync as existsSync12 } from "fs";
 import { join as join20, resolve as resolve8 } from "path";
 import { join as join19 } from "path";
-import { existsSync as existsSync13, readdirSync as readdirSync9, readFileSync as readFileSync14, realpathSync as realpathSync2, statSync as statSync10 } from "fs";
-import { basename as basename5, dirname as dirname4, join as join21, relative, resolve as resolve9, sep as sep2 } from "path";
+import { existsSync as existsSync13, readdirSync as readdirSync9, readFileSync as readFileSync14, realpathSync as realpathSync3, statSync as statSync10 } from "fs";
+import { basename as basename5, dirname as dirname4, join as join21, relative, resolve as resolve9, sep as sep3 } from "path";
 import { fileURLToPath } from "url";
 import { createInterface } from "readline";
 import { createHash as createHash6, timingSafeEqual } from "crypto";
@@ -8065,6 +8079,21 @@ var init_cache = __esm({
     ORPHAN_GRACE_MS = 10 * 60 * 1e3;
   }
 });
+var FIRECRAWL_IMAGE_TAG;
+var FIRECRAWL_IMAGE_DIGEST;
+var FIRECRAWL_PLAYWRIGHT_DIGEST;
+var FIRECRAWL_POSTGRES_DIGEST;
+var FIRECRAWL_LOCAL_VERSION;
+var init_firecrawl_pins = __esm({
+  "src/firecrawl-pins.ts"() {
+    "use strict";
+    FIRECRAWL_IMAGE_TAG = "2.11.892";
+    FIRECRAWL_IMAGE_DIGEST = "sha256:ef3c128b37e933637882335249c28f201c19568eb13bc03a30f5d2673b5e22bd";
+    FIRECRAWL_PLAYWRIGHT_DIGEST = "sha256:227ce3d8059173925a5a0697c63a1e947662cca934a609151651f578774edd5d";
+    FIRECRAWL_POSTGRES_DIGEST = "sha256:ee267d9b736b15939c8306029d138ec98b38896bcdfb62f7aaa54f5118b61426";
+    FIRECRAWL_LOCAL_VERSION = "0.1.1";
+  }
+});
 function renderAsset(template) {
   return template.replaceAll("{{CLI}}", brand().cli);
 }
@@ -8083,13 +8112,20 @@ function ensureComposeMaterialized() {
 }
 function untrustedStack() {
   const assets = composeAssets();
+  const searxngDir = resolve5(dirname3(assets[1].path));
+  const hint = (p, why) => p === searxngDir || resolve5(p).startsWith(`${searxngDir}${sep2}`) ? `${why} (a SearXNG container started by an earlier version took ${searxngDir} over \u2014 its entrypoint chowned its config mount; remove that directory, with sudo if need be, and retry)` : why;
   for (const a of assets) {
     let body;
+    let unreadable = false;
     try {
       body = readFileSync11(a.path, "utf8");
-    } catch {
+    } catch (e) {
+      unreadable = e.code === "EACCES";
     }
-    if (body !== a.content) return `${a.path} does not hold the stack this binary ships, and could not be rewritten`;
+    if (body !== a.content) {
+      const why = `${a.path} does not hold the stack this binary ships, and could not be rewritten`;
+      return unreadable ? hint(a.path, why) : why;
+    }
   }
   const uid = typeof process.getuid === "function" ? process.getuid() : void 0;
   if (uid === void 0) return void 0;
@@ -8104,7 +8140,7 @@ function untrustedStack() {
     try {
       const st = p === top && chosen ? statSync8(p) : lstatSync3(p);
       if (st.isSymbolicLink()) return `${p} is a symbolic link`;
-      if (st.uid !== uid) return `${p} belongs to another user`;
+      if (st.uid !== uid) return hint(p, `${p} belongs to another user`);
       if (st.mode & 2 && !(st.isDirectory() && st.mode & 512)) return `${p} is writable by anyone`;
     } catch (e) {
       return `${p} cannot be inspected (${e.message})`;
@@ -8225,7 +8261,14 @@ ${up.stderr}` : ""}`, code: 1 };
 }
 function localFiles() {
   const dir = join15(cacheDir(), "firecrawl-local");
-  return { dir, pid: join15(dir, "serve.pid"), log: join15(dir, "serve.log") };
+  return {
+    dir,
+    pid: join15(dir, "serve.pid"),
+    log: join15(dir, "serve.log"),
+    updateLock: join15(dir, "update.lock"),
+    updateState: join15(dir, "update.json"),
+    updateLog: join15(dir, "update.log")
+  };
 }
 function firecrawlStackEngine(deps = {}) {
   const raw = (env("FIRECRAWL_ENGINE") ?? "auto").trim().toLowerCase();
@@ -8289,8 +8332,13 @@ function localControl(action, tag2, deps) {
   };
   if (action === "status") {
     const h2 = probe(`${LOCAL_BASE}/health`, 0);
-    if (!h2) return { message: `${tag2}: firecrawl-local is not running${deps.has(LOCAL_BIN) ? "" : " (and not on PATH)"}.`, code: 0 };
-    return heldBy(h2) ?? { message: `${tag2}: ${localLine(versionOf(h2))}.`, code: 0 };
+    const versions = (running) => {
+      const state = firecrawlLocalUpdateState({ running, ours: running !== void 0 && ours !== void 0 }, deps);
+      return state.binary ? `
+  versions: ${state.summary}` : "";
+    };
+    if (!h2) return { message: `${tag2}: firecrawl-local is not running${deps.has(LOCAL_BIN) ? "" : " (and not on PATH)"}.${versions(void 0)}`, code: 0 };
+    return heldBy(h2) ?? { message: `${tag2}: ${localLine(versionOf(h2))}.${versions(versionOf(h2))}`, code: 0 };
   }
   if (action === "down") {
     if (ours !== void 0) {
@@ -8365,11 +8413,14 @@ function autostartFirecrawlLocal(deps = {}) {
   const setting = firecrawlAutostartSetting();
   if (!setting.enabled) return Promise.resolve({ answered: false, why: `auto-start is off (${setting.why})` });
   if (autostartAttempt && Date.now() - autostartAttempt.at < AUTOSTART_RETRY_MS) return autostartAttempt.result;
-  const result = startLocalOnce(deps).catch((e) => ({ answered: false, why: e.message }));
+  const result = (async () => {
+    if (firecrawlAutoupdateSetting().enabled) updateLocalInBackground(deps);
+    return startLocalOnce(deps, { auto: true });
+  })().catch((e) => ({ answered: false, why: e.message }));
   autostartAttempt = { at: Date.now(), result };
   return result;
 }
-async function startLocalOnce(deps) {
+async function startLocalOnce(deps, opts) {
   const has = deps.has ?? defaultHas;
   const health = deps.health ?? defaultHealth;
   const alive2 = deps.alive ?? defaultAlive;
@@ -8413,8 +8464,7 @@ async function startLocalOnce(deps) {
   if (claim === "ours") {
     try {
       writeFileSync6(files.pid, `${pid}
-auto
-`, { mode: 384 });
+${opts.auto ? "auto\n" : ""}`, { mode: 384 });
     } catch {
     }
   }
@@ -8454,6 +8504,249 @@ function fileAgeMs(path) {
     return Date.now() - statSync8(path).mtimeMs;
   } catch {
     return Number.POSITIVE_INFINITY;
+  }
+}
+function compareVersions(a, b) {
+  const x = VERSION_RE.exec(a);
+  const y = VERSION_RE.exec(b);
+  if (!x || !y) return void 0;
+  for (let i = 1; i <= 3; i++) {
+    const d = Number(x[i]) - Number(y[i]);
+    if (d !== 0) return Math.sign(d);
+  }
+  const preX = x[4] !== void 0;
+  const preY = y[4] !== void 0;
+  return preX === preY ? 0 : preX ? -1 : 1;
+}
+function firecrawlAutoupdateSetting() {
+  const raw = env("FIRECRAWL_AUTOUPDATE");
+  if (raw !== void 0 && !envFlag("FIRECRAWL_AUTOUPDATE")) return { enabled: false, why: `${envName("FIRECRAWL_AUTOUPDATE")}=${raw}` };
+  return firecrawlAutostartSetting();
+}
+function firecrawlLocalInstalled(deps = {}) {
+  const path = (deps.which ?? defaultWhich)(LOCAL_BIN);
+  if (!path) return void 0;
+  const mtime = (deps.mtimeOf ?? defaultMtime)(path);
+  const hit = installedMemo.get(path);
+  if (hit && mtime !== void 0 && hit.mtime === mtime) return { path, ...hit.version ? { version: hit.version } : {} };
+  const r = (deps.run ?? defaultRun)(path, ["--version"], { timeoutMs: VERSION_TIMEOUT_MS, capture: true });
+  const version = r.ok ? VERSION_RE.exec(r.stdout)?.[0] : void 0;
+  if (mtime !== void 0) installedMemo.set(path, { mtime, ...version ? { version } : {} });
+  return { path, ...version ? { version } : {} };
+}
+function installCommand() {
+  return `cargo install ${LOCAL_BIN} --version ${FIRECRAWL_LOCAL_VERSION} --locked`;
+}
+function cargoBinDir() {
+  const root = process.env.CARGO_INSTALL_ROOT?.trim() || process.env.CARGO_HOME?.trim() || join15(homedir3(), ".cargo");
+  return resolve5(root, "bin");
+}
+function updateFacts(deps) {
+  const validated = FIRECRAWL_LOCAL_VERSION;
+  const found = firecrawlLocalInstalled(deps);
+  if (!found) return { validated };
+  const facts = { validated, binary: found.path, ...found.version ? { installed: found.version } : {} };
+  if (!found.version) return facts;
+  const cmp = compareVersions(found.version, validated);
+  if (cmp === void 0) return facts;
+  facts.cmp = cmp;
+  if (cmp >= 0) return facts;
+  const bin = cargoBinDir();
+  let real2;
+  try {
+    real2 = realpathSync2(found.path);
+  } catch {
+  }
+  if (resolve5(dirname3(found.path)) !== bin && (real2 === void 0 || dirname3(real2) !== bin)) {
+    facts.manual = `${found.path} was not installed by cargo (not in ${bin})`;
+    return facts;
+  }
+  const cargo = (deps.which ?? defaultWhich)("cargo");
+  if (!cargo) facts.manual = "cargo is not on PATH";
+  else facts.cargo = cargo;
+  return facts;
+}
+function readUpdateAttempt(path) {
+  try {
+    const o = JSON.parse(readFileSync11(path, "utf8"));
+    if (typeof o.version !== "string" || typeof o.at !== "number") return void 0;
+    return { version: o.version, at: o.at, ...typeof o.ok === "boolean" ? { ok: o.ok } : {} };
+  } catch {
+    return void 0;
+  }
+}
+function writeUpdateAttempt(path, attempt) {
+  try {
+    writeFileSync6(path, `${JSON.stringify(attempt)}
+`, { mode: 384 });
+  } catch {
+  }
+}
+function updateRunning(path) {
+  return fileAgeMs(path) < UPDATE_STALE_MS;
+}
+function claimUpdate(path) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      closeSync2(openSync2(path, "wx", 384));
+      return true;
+    } catch (e) {
+      if (e.code !== "EEXIST") return false;
+    }
+    if (updateRunning(path)) return false;
+    rmSync7(path, { force: true });
+  }
+  return false;
+}
+function updateLocalInBackground(deps) {
+  const facts = updateFacts(deps);
+  if (facts.cmp === void 0 || facts.cmp >= 0) return { started: false, why: "not behind the validated version" };
+  if (!facts.cargo) return { started: false, why: facts.manual ?? "cargo is not on PATH" };
+  const files = localFiles();
+  const recent = (a) => a?.version === facts.validated && Date.now() - a.at < UPDATE_RETRY_MS;
+  if (recent(readUpdateAttempt(files.updateState))) return { started: false, why: `${facts.validated} was tried in the last 24 h` };
+  try {
+    mkdirSync6(files.dir, { recursive: true, mode: 448 });
+  } catch {
+  }
+  if (!claimUpdate(files.updateLock)) return { started: false, why: "another install holds the claim" };
+  if (recent(readUpdateAttempt(files.updateState))) {
+    rmSync7(files.updateLock, { force: true });
+    return { started: false, why: `${facts.validated} was tried in the last 24 h` };
+  }
+  const at = Date.now();
+  writeUpdateAttempt(files.updateState, { version: facts.validated, at });
+  const started = (deps.spawnDetached ?? defaultSpawnDetached)(
+    process.execPath,
+    ["-e", UPDATE_SCRIPT, facts.cargo, facts.validated, files.updateState, files.updateLock, String(UPDATE_TIMEOUT_MS)],
+    { env: process.env, logPath: files.updateLog }
+  );
+  if (!started.pid) {
+    writeUpdateAttempt(files.updateState, { version: facts.validated, at, ok: false });
+    rmSync7(files.updateLock, { force: true });
+    return { started: false, why: `could not start cargo${started.error ? ` \u2014 ${started.error}` : ""}` };
+  }
+  return { started: true, why: `${installCommand()} (pid ${started.pid}), log ${files.updateLog}` };
+}
+function keepFirecrawlLocalCurrent(deps = {}) {
+  const setting = firecrawlAutoupdateSetting();
+  if (!setting.enabled) return Promise.resolve({ why: `auto-update is off (${setting.why})` });
+  if (upkeepAttempt && Date.now() - upkeepAttempt.at < UPKEEP_RETRY_MS) return upkeepAttempt.result;
+  const result = (async () => {
+    const update = updateLocalInBackground(deps);
+    const restart = await restartIfStale(deps);
+    return { ...update.started ? { updating: true } : {}, ...restart, why: [update.why, restart.why].filter(Boolean).join("; ") };
+  })().catch((e) => ({ why: e.message }));
+  upkeepAttempt = { at: Date.now(), result };
+  return result;
+}
+async function restartIfStale(deps) {
+  const commandOf = deps.commandOf ?? defaultCommandOf;
+  const live = liveLocal({ commandOf });
+  if (!live) return {};
+  const h = await (deps.health ?? defaultHealth)(`${LOCAL_BASE}/health`);
+  const engine = h ? engineFromHealth(h.body) : void 0;
+  if (engine?.kind !== "firecrawl-local" || !engine.version) return {};
+  const installed2 = firecrawlLocalInstalled(deps)?.version;
+  const cmp = installed2 ? compareVersions(engine.version, installed2) : void 0;
+  if (cmp === void 0 || cmp >= 0) return {};
+  const alive2 = deps.alive ?? defaultAlive;
+  const pollMs = deps.pollMs ?? AUTOSTART_POLL_MS;
+  const running = () => alive2(live.pid) && commandOf(live.pid)?.includes(LOCAL_BIN) === true;
+  (deps.kill ?? defaultKill)(live.pid);
+  for (const end = Date.now() + LOCAL_STOP_WAIT_MS; running() && Date.now() < end; ) await new Promise((r) => setTimeout(r, pollMs));
+  if (running()) return { why: `${LOCAL_BIN} ${engine.version} (pid ${live.pid}) did not stop within ${LOCAL_STOP_WAIT_MS / 1e3} s \u2014 left running` };
+  const files = localFiles();
+  if (readPidFile(files.pid)?.pid === live.pid) rmSync7(files.pid, { force: true });
+  const started = await startLocalOnce(deps, { auto: live.auto });
+  return {
+    restarted: true,
+    answered: started.answered,
+    ...started.pid ? { pid: started.pid } : {},
+    why: `restarted ${LOCAL_BIN} ${engine.version} \u2192 ${installed2}${started.why ? ` \u2014 ${started.why}` : ""}`
+  };
+}
+function firecrawlLocalUpdateState(opts = {}, deps = {}) {
+  const facts = updateFacts(deps);
+  const files = localFiles();
+  const setting = firecrawlAutoupdateSetting();
+  const autoUpdate = setting.enabled ? { enabled: true } : { enabled: false, why: setting.why };
+  const ours = opts.ours ?? (opts.running !== void 0 && liveLocal({ commandOf: deps.commandOf ?? defaultCommandOf }) !== void 0);
+  const attempt = readUpdateAttempt(files.updateState);
+  const lastAttempt = attempt?.version === facts.validated ? attempt : void 0;
+  const cli = brand().cli;
+  const command2 = installCommand();
+  let state;
+  if (!facts.binary) state = "not-installed";
+  else if (facts.cmp === void 0) state = "unknown";
+  else if (facts.cmp > 0) state = "ahead";
+  else if (facts.cmp === 0) state = "current";
+  else if (existsSync10(files.updateLock) && updateRunning(files.updateLock)) state = "updating";
+  else if (lastAttempt?.ok === false && Date.now() - lastAttempt.at < UPDATE_RETRY_MS) state = "update-failed";
+  else state = "update-available";
+  const restartCmp = opts.running && facts.installed ? compareVersions(opts.running, facts.installed) : void 0;
+  const restartPending = restartCmp !== void 0 && restartCmp < 0;
+  const head = [
+    opts.running ? `${opts.running} running` : "not running",
+    facts.installed ? `${facts.installed} installed` : facts.binary ? "installed (version unknown)" : "not installed",
+    `${facts.validated} validated`
+  ].join(", ");
+  const byHand = `update: ${command2}`;
+  const tail = [];
+  if (state === "not-installed") tail.push(`install: ${command2}`);
+  else if (state === "ahead") tail.push("newer than validated, left as is");
+  else if (state === "updating") tail.push(`updating in background (log ${files.updateLog})`);
+  else if (state === "update-failed") tail.push(`the update failed (log ${files.updateLog}), tried again a day after; ${byHand}`);
+  else if (state === "update-available") {
+    if (!autoUpdate.enabled) tail.push(`${byHand} (auto-update off: ${autoUpdate.why})`);
+    else if (facts.manual) tail.push(`${byHand} (${facts.manual})`);
+    else if (lastAttempt && Date.now() - lastAttempt.at < UPDATE_RETRY_MS)
+      tail.push(`${byHand} (last tried ${new Date(lastAttempt.at).toISOString()}, not again before a day has passed \u2014 log ${files.updateLog})`);
+    else tail.push(`updates in background on next use (log ${files.updateLog})`);
+  }
+  if (restartPending) {
+    tail.push(
+      !ours ? `restart pending \u2014 not started by ${cli}: restart it where it was started` : autoUpdate.enabled ? "restart pending \u2014 on next use" : `restart pending \u2014 \`${cli} firecrawl down && ${cli} firecrawl up\``
+    );
+  }
+  return {
+    validated: facts.validated,
+    ...facts.binary ? { binary: facts.binary } : {},
+    ...facts.installed ? { installed: facts.installed } : {},
+    ...opts.running ? { running: opts.running } : {},
+    ours,
+    autoUpdate,
+    state,
+    restartPending,
+    ...facts.manual ? { manual: facts.manual } : {},
+    command: command2,
+    log: files.updateLog,
+    ...lastAttempt ? { lastAttempt } : {},
+    summary: `${LOCAL_BIN} ${head}${tail.length ? ` \u2014 ${tail.join("; ")}` : ""}`
+  };
+}
+function defaultWhich(cmd) {
+  const win = process.platform === "win32";
+  const exts = win ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").filter(Boolean) : [""];
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const p = join15(dir, cmd + ext);
+      try {
+        if (!statSync8(p).isFile()) continue;
+        if (!win) accessSync2(p, constants2.X_OK);
+        return p;
+      } catch {
+      }
+    }
+  }
+  return void 0;
+}
+function defaultMtime(path) {
+  try {
+    return statSync8(path).mtimeMs;
+  } catch {
+    return void 0;
   }
 }
 async function defaultHealth(url) {
@@ -8552,6 +8845,15 @@ var AUTOSTART_WAIT_MS;
 var AUTOSTART_POLL_MS;
 var CLAIM_STALE_MS;
 var autostartAttempt;
+var UPKEEP_RETRY_MS;
+var UPDATE_RETRY_MS;
+var UPDATE_STALE_MS;
+var UPDATE_TIMEOUT_MS;
+var VERSION_TIMEOUT_MS;
+var VERSION_RE;
+var installedMemo;
+var UPDATE_SCRIPT;
+var upkeepAttempt;
 var PROBE_SCRIPT;
 var init_stack = __esm({
   "src/stack.ts"() {
@@ -8559,6 +8861,7 @@ var init_stack = __esm({
     init_brand();
     init_cache();
     init_firecrawl();
+    init_firecrawl_pins();
     COMPOSE_YAML = `# Optional, fully-local, no-API-key stack for a semantic mode, web
 # search and content extraction. Start it with \`{{CLI}} semantic up\` (or
 # \`docker compose --profile all up -d\`). The published bundle stays
@@ -8634,8 +8937,17 @@ services:
       - "127.0.0.1:8888:8080"
     environment:
       - SEARXNG_BASE_URL=http://localhost:8888/
+      # The image's entrypoint runs as root and, by default, chowns its config
+      # mount to its own user (uid 977) \u2014 on Linux that is the host directory,
+      # which then belongs to someone else, cannot even be read back, and the
+      # stack refuses to be driven from it. Told not to, it only warns.
+      - FORCE_OWNERSHIP=false
     volumes:
-      - ./docker/searxng:/etc/searxng:rw
+      # Read-only: the settings are this binary's, verified before every docker
+      # call, and nothing in the container may change them \u2014 not the chown
+      # above, nor the settings.yml.new it drops beside a file older than its
+      # own template.
+      - ./docker/searxng:/etc/searxng:ro
     restart: unless-stopped
     profiles: ["search", "all"]
     healthcheck:
@@ -8657,7 +8969,7 @@ services:
   #
   #   docker compose --profile search --profile extract up -d --wait
   firecrawl:
-    image: ghcr.io/firecrawl/firecrawl:2.10.5@sha256:8ce1af201332e1de046d70d5d516fbfe7f0f6229820d271d880873eeca531ea6
+    image: ghcr.io/firecrawl/firecrawl:${FIRECRAWL_IMAGE_TAG}@${FIRECRAWL_IMAGE_DIGEST}
     container_name: skills-firecrawl
     ports:
       - "127.0.0.1:3002:3002"
@@ -8698,14 +9010,15 @@ services:
       start_period: 60s
     # Trimmed for a 16 GB laptop; upstream asks for 4 CPU / 8 GB. Measured at
     # 2.3 GB steady under 5 concurrent scrapes, so 3 GB was too tight a cap \u2014
-    # MAX_RAM=0.8 in the env file makes Firecrawl self-throttle at ~3.2 GB.
+    # MAX_RAM=0.8 in the env file makes Firecrawl self-throttle at ~3.2 GB
+    # (through 2.10; 2.11 no longer reads it, and this cap is what bounds it).
     cpus: 2.0
     mem_limit: 4g
     memswap_limit: 4g
 
   # Headless-browser sidecar \u2014 this is what makes JS-rendered pages extractable.
   firecrawl-playwright:
-    image: ghcr.io/firecrawl/playwright-service:latest@sha256:8c50add7293201e575110e6c7489fa383a9dfc46f168936526a458e06ffc5c28
+    image: ghcr.io/firecrawl/playwright-service:latest@${FIRECRAWL_PLAYWRIGHT_DIGEST}
     container_name: skills-firecrawl-playwright
     environment:
       - PORT=3000
@@ -8739,7 +9052,7 @@ services:
       start_period: 20s
 
   firecrawl-postgres:
-    image: ghcr.io/firecrawl/nuq-postgres:latest@sha256:aed86f62858f29bd971abddcdeb301c12888098d2cf5d33c1ba42b053bc460f6
+    image: ghcr.io/firecrawl/nuq-postgres:latest@${FIRECRAWL_POSTGRES_DIGEST}
     container_name: skills-firecrawl-postgres
     environment:
       - POSTGRES_USER=postgres
@@ -8782,8 +9095,9 @@ search:
 # Wiring (hostnames, ports, SEARXNG_ENDPOINT) lives in docker-compose.yml and
 # overrides anything set here.
 
-# THIS is what makes the API keyless. Turning it on would require a Supabase
-# project; there is no reason to for a localhost stack.
+# THIS is what makes the API keyless through 2.10. Turning it on would require a
+# Supabase project; there is no reason to for a localhost stack. 2.11 dropped
+# the setting: its open-source build has no authentication to turn on.
 USE_DB_AUTHENTICATION=false
 
 # Firecrawl's Rust PDF extractor, which is OFF by default upstream. Without it
@@ -8803,7 +9117,9 @@ POSTGRES_PORT=5432
 BULL_AUTH_KEY=CHANGEME
 
 # Concurrency, trimmed for a laptop. Upstream defaults are 8/5/5/10 and assume
-# a 4-CPU / 8-GB box; these keep the stack near ~4 GB total.
+# a 4-CPU / 8-GB box; these keep the stack near ~4 GB total. Read through 2.10
+# only, like MAX_CPU / MAX_RAM below: 2.11 runs NUQ_WORKER_COUNT scrape workers
+# (5 by default) and is bounded by the container's cpus / mem_limit.
 NUM_WORKERS_PER_QUEUE=2
 MAX_CONCURRENT_JOBS=3
 BROWSER_POOL_SIZE=2
@@ -8875,6 +9191,26 @@ LOGGING_LEVEL=info
     AUTOSTART_WAIT_MS = 3e3;
     AUTOSTART_POLL_MS = 100;
     CLAIM_STALE_MS = 1e4;
+    UPKEEP_RETRY_MS = 3e4;
+    UPDATE_RETRY_MS = 24 * 60 * 60 * 1e3;
+    UPDATE_STALE_MS = 30 * 60 * 1e3;
+    UPDATE_TIMEOUT_MS = 25 * 60 * 1e3;
+    VERSION_TIMEOUT_MS = 1e4;
+    VERSION_RE = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
+    installedMemo = /* @__PURE__ */ new Map();
+    UPDATE_SCRIPT = `
+const { spawnSync } = require("node:child_process");
+const { rmSync, writeFileSync } = require("node:fs");
+const [cargo, version, statePath, lockPath, timeoutMs] = process.argv.slice(1);
+const at = Date.now();
+const args = ["install", "firecrawl-local", "--version", version, "--locked"];
+console.log("[" + new Date(at).toISOString() + "] " + cargo + " " + args.join(" "));
+const r = spawnSync(cargo, args, { stdio: "inherit", timeout: Number(timeoutMs) });
+const ok = !r.error && r.status === 0;
+console.log("[" + new Date().toISOString() + "] " + (ok ? "installed firecrawl-local " + version : "failed: " + (r.error ? r.error.message : "exit " + r.status)));
+try { writeFileSync(statePath, JSON.stringify({ version, at, ok }) + "\\n", { mode: 0o600 }); } catch {}
+rmSync(lockPath, { force: true });
+`;
     PROBE_SCRIPT = `
 const url = process.argv[1];
 const end = Date.now() + Number(process.argv[2]);
@@ -8914,6 +9250,7 @@ function authHeaders() {
 function markFirecrawlDown(base3) {
   for (const explicit of [true, false]) probeCache.markDown(`${base3}|${explicit}`);
   engineCache.delete(base3);
+  refusedScrapeKeys.delete(base3);
 }
 function engineFromHealth(body) {
   let json2 = body;
@@ -8974,10 +9311,22 @@ function probeFirecrawl(base3, explicit = false) {
     }
   });
 }
-async function firecrawlReady(base3, opts = {}, start = () => autostartFirecrawlLocal()) {
+async function firecrawlReady(base3, opts = {}, start = () => autostartFirecrawlLocal(), upkeep = () => keepFirecrawlLocalCurrent()) {
   const explicit = firecrawlIsExplicit(opts);
-  if (await probeFirecrawl(base3, explicit)) return true;
-  if (explicit || opts.autostart === false || base3 !== FIRECRAWL_DEFAULT_BASE) return false;
+  const mayStart = !explicit && opts.autostart !== false && base3 === FIRECRAWL_DEFAULT_BASE;
+  if (await probeFirecrawl(base3, explicit)) {
+    if (!mayStart) return true;
+    const kept = await upkeep();
+    if (kept.restarted) {
+      engineCache.delete(base3);
+      if (!kept.answered) {
+        markFirecrawlDown(base3);
+        return false;
+      }
+    }
+    return true;
+  }
+  if (!mayStart) return false;
   const started = await start();
   if (!started.answered) return false;
   probeCache.forgetDown(`${base3}|${explicit}`);
@@ -9004,8 +9353,24 @@ async function postJson(base3, path, body, opts) {
 }
 function serverReason(data) {
   const raw = typeof data === "string" ? data : typeof data?.error === "string" ? data.error : "";
-  const line = cleanInline(raw).slice(0, 200);
+  const keys = unrecognizedKeys(data);
+  const line = cleanInline(`${raw}${keys.length ? ` (${keys.join(", ")})` : ""}`).slice(0, 200);
   return line || void 0;
+}
+function unrecognizedKeys(data) {
+  const details = data?.details;
+  if (!Array.isArray(details)) return [];
+  const out = [];
+  for (const issue of details) {
+    if (!issue || typeof issue !== "object" || issue.code !== "unrecognized_keys") continue;
+    const path = issue.path;
+    if (Array.isArray(path) && path.length > 0) continue;
+    const keys = issue.keys;
+    if (Array.isArray(keys)) {
+      for (const k of keys) if (typeof k === "string" && !out.includes(k)) out.push(k);
+    }
+  }
+  return out;
 }
 function mapScrapeResponse(json2) {
   if (!json2 || typeof json2 !== "object" || Array.isArray(json2)) return null;
@@ -9053,10 +9418,9 @@ async function scrapeViaFirecrawl(url, opts = {}) {
   if (!await firecrawlReady(base3, opts)) {
     return firecrawlIsExplicit(opts) ? { why: `Firecrawl not reachable at ${base3} \u2014 used the built-in extractor.` } : {};
   }
-  const r = await postJson(
-    base3,
-    "/scrape",
-    () => ({
+  const send = () => {
+    const refused = refusedScrapeKeys.get(base3);
+    const body = {
       url,
       formats: ["markdown"],
       onlyMainContent: true,
@@ -9064,15 +9428,35 @@ async function scrapeViaFirecrawl(url, opts = {}) {
       removeBase64Images: true,
       maxAge: SCRAPE_MAX_AGE_MS,
       timeout: SCRAPE_TIMEOUT_MS - SERVER_MARGIN_MS.scrape
-    }),
-    // No retry: the built-in extractor is the fallback, and a second attempt
-    // at a browser render that just failed doubles the wait for nothing.
-    { timeoutMs: SCRAPE_TIMEOUT_MS, retries: 0 }
-  );
+    };
+    for (const k of refused ?? []) delete body[k];
+    return postJson(
+      base3,
+      "/scrape",
+      () => body,
+      // No retry: the built-in extractor is the fallback, and a second attempt
+      // at a browser render that just failed doubles the wait for nothing.
+      { timeoutMs: SCRAPE_TIMEOUT_MS, retries: 0 }
+    );
+  };
+  let r = await send();
+  if (r.status === 400) {
+    const keys = unrecognizedKeys(r.data);
+    if (keys.length && keys.every((k) => OPTIONAL_SCRAPE_KEYS.has(k))) {
+      const refused = refusedScrapeKeys.get(base3) ?? /* @__PURE__ */ new Set();
+      const fresh = keys.filter((k) => !refused.has(k));
+      if (fresh.length) {
+        for (const k of fresh) refused.add(k);
+        refusedScrapeKeys.set(base3, refused);
+        r = await send();
+      }
+    }
+  }
   if (!r.ok) {
     if (!r.status) markFirecrawlDown(base3);
-    const why = r.status ? `status ${r.status}` : r.error ?? "no response";
-    return { why: `Firecrawl could not scrape ${url} (${why}) \u2014 fell back to the built-in extractor.` };
+    const reason = r.status ? serverReason(r.data) : void 0;
+    const why = r.status ? `status ${r.status}${reason ? `: ${reason}` : ""}` : r.error ?? "no response";
+    return { why: `Firecrawl could not scrape ${url} (${why}) \u2014 fell back to the built-in extractor.`, status: r.status };
   }
   const data = mapScrapeResponse(r.data);
   if (!data) return { why: `Firecrawl returned no markdown for ${url} \u2014 fell back to the built-in extractor.` };
@@ -9144,6 +9528,8 @@ var CRAWL_STATUS_MAX_BYTES;
 var CRAWL_START_TIMEOUT_MS;
 var CRAWL_CANCEL_TIMEOUT_MS;
 var prefixCache;
+var OPTIONAL_SCRAPE_KEYS;
+var refusedScrapeKeys;
 var init_firecrawl = __esm({
   "src/firecrawl.ts"() {
     "use strict";
@@ -9196,6 +9582,8 @@ var init_firecrawl = __esm({
     CRAWL_START_TIMEOUT_MS = 15e3;
     CRAWL_CANCEL_TIMEOUT_MS = 5e3;
     prefixCache = /* @__PURE__ */ new Map();
+    OPTIONAL_SCRAPE_KEYS = /* @__PURE__ */ new Set(["maxAge"]);
+    refusedScrapeKeys = /* @__PURE__ */ new Map();
   }
 });
 function closeBracket(s, open2) {
@@ -11920,7 +12308,7 @@ function setHarnessRunner(run) {
 }
 var DEFAULT_TIMEOUT_S = 180;
 var DEFAULT_MAX_READS = 8;
-var VERSION_TIMEOUT_MS = 1e4;
+var VERSION_TIMEOUT_MS2 = 1e4;
 function readNumber(env2, suffix) {
   const raw = env2[envName(suffix)];
   return raw === void 0 || raw.trim() === "" ? Number.NaN : Number(raw);
@@ -11945,7 +12333,7 @@ function detectHarness(env2 = process.env) {
   return void 0;
 }
 async function harnessVersion(h) {
-  const r = await runner(h, ["--version"], Buffer.alloc(0), VERSION_TIMEOUT_MS);
+  const r = await runner(h, ["--version"], Buffer.alloc(0), VERSION_TIMEOUT_MS2);
   if (!r.ok) return void 0;
   return r.stdout.trim().split("\n")[0]?.trim() || "installed";
 }
@@ -12772,6 +13160,7 @@ function probeSearxng(base3, explicit = false) {
   });
 }
 init_stack();
+init_firecrawl_pins();
 init_pool();
 init_run_lock();
 init_cache();
@@ -12996,13 +13385,13 @@ function assertWorkflowSafe(script, phaseName) {
 }
 var OWN_CONSTANTS = /* @__PURE__ */ new Set(["meta", "RUN", "ENGINE", "WORKLIST", "AGENTS", "BATCHES", "SCHEMA", "contract", "results"]);
 var oneLine = (s) => s.replace(/[\r\n\u2028\u2029]+/g, " ");
-function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, constants2 = {}) {
+function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, constants3 = {}) {
   const cli = brand().cli;
   const scriptPath = join19(runAbs, "orchestration", `${phase.name}.workflow.mjs`);
   const meta = { name: `${cli}-${phase.name}`, description: emission.description(phase.items), phases: [{ title: emission.title }] };
   const batches = phaseBatches(phase, emission, smallWorklist);
   const hint = emission.applyHint(runAbs, engineAbs, phase);
-  for (const name of Object.keys(constants2)) {
+  for (const name of Object.keys(constants3)) {
     if (!/^[A-Za-z_$][\w$]*$/.test(name) || OWN_CONSTANTS.has(name)) {
       throw new Error(
         `workflow script for phase "${phase.name}": "${name}" is not a usable constant name \u2014 an identifier, other than ${[...OWN_CONSTANTS].join(", ")}.`
@@ -13034,7 +13423,7 @@ function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, c
     // read from disk by the subagent. A judge panel is the case that needs it:
     // each judge is handed the decision and its cited evidence verbatim,
     // precisely so it never has to open the run folder it is judging.
-    ...Object.entries(constants2).map(([name, value]) => `const ${name} = ${JSON.stringify(value)}`),
+    ...Object.entries(constants3).map(([name, value]) => `const ${name} = ${JSON.stringify(value)}`),
     ``,
     `function contract(role, extra) {`,
     `  return 'Read and follow the dispatch contract at ' + AGENTS + '/' + role + '.md VERBATIM.\\n'`,
@@ -13306,18 +13695,18 @@ function readResource(uri, moduleDir) {
   const rel = uri.slice(URI_SCHEME.length);
   if (!rel) throw new ResourceError("empty resource path");
   const target = resolve9(root, rel);
-  const served = relative(root, target).split(sep2).join("/");
+  const served = relative(root, target).split(sep3).join("/");
   if (served !== "SKILL.md" && !/^references\/[^/]+\.md$/.test(served)) {
     throw new ResourceError(`not a resource this server serves: ${uri} (resources/list names them)`);
   }
-  const rootReal = realpathSync2(root);
+  const rootReal = realpathSync3(root);
   let targetReal;
   try {
-    targetReal = realpathSync2(target);
+    targetReal = realpathSync3(target);
   } catch {
     throw new ResourceError(`no such resource: ${uri}`);
   }
-  if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep2)) {
+  if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep3)) {
     throw new ResourceError(`resource path escapes the skill root: ${uri}`);
   }
   if (!statSync10(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
@@ -13327,8 +13716,8 @@ var ResourceError = class extends Error {
 };
 function describe(root, rel, fallbackTitle) {
   const decl = {
-    uri: `${URI_SCHEME}${rel.split(sep2).join("/")}`,
-    name: rel.split(sep2).join("/"),
+    uri: `${URI_SCHEME}${rel.split(sep3).join("/")}`,
+    name: rel.split(sep3).join("/"),
     title: fallbackTitle,
     mimeType: "text/markdown"
   };
@@ -13942,12 +14331,12 @@ function readBody(req) {
 }
 
 // src/stack.ts
-import { homedir as homedir3 } from "os";
+import { homedir as homedir4 } from "os";
 import { join as join5 } from "path";
 function withStackCache(action) {
   const key = brand().envPrefix + "_CACHE_DIR";
   const saved = process.env[key];
-  process.env[key] = process.env.ULTRA_STACK_CACHE_DIR || join5(homedir3(), ".cache", "skills");
+  process.env[key] = process.env.ULTRA_STACK_CACHE_DIR || join5(homedir4(), ".cache", "skills");
   try {
     return action();
   } finally {
@@ -17820,6 +18209,26 @@ function readFromEutils(via) {
 }
 
 // src/services.ts
+function firecrawlLocalVersions(running, ours, deps) {
+  const versionDeps = {};
+  if (deps.which) versionDeps.which = deps.which;
+  if (deps.run) versionDeps.run = deps.run;
+  if (deps.mtimeOf) versionDeps.mtimeOf = deps.mtimeOf;
+  if (deps.commandOf) versionDeps.commandOf = deps.commandOf;
+  const s = firecrawlLocalUpdateState({ running, ours }, versionDeps);
+  if (!s.binary && !s.running) return void 0;
+  return {
+    summary: s.summary,
+    ...s.running ? { running: s.running } : {},
+    ...s.installed ? { installed: s.installed } : {},
+    validated: s.validated,
+    state: s.state,
+    restartPending: s.restartPending,
+    autoUpdate: s.autoUpdate,
+    ...s.manual ? { manual: s.manual } : {},
+    ...s.state === "current" || s.state === "ahead" ? {} : { command: s.command, log: s.log }
+  };
+}
 var VERSION_PROBE_TIMEOUT_MS = 2e4;
 async function toolVersion(cmd, args) {
   const r = await runWithInput(cmd, args, Buffer.alloc(0), VERSION_PROBE_TIMEOUT_MS);
@@ -17861,25 +18270,32 @@ async function probeServices(opts = {}, only, deps = {}) {
         const autostart = explicit ? { enabled: false, why: `a base was named (--firecrawl / ${envName("FIRECRAWL")})`, binary: state.binary } : state;
         const autostartWords = explicit ? "" : !autostart.enabled ? ` \xB7 auto-start off \u2014 ${autostart.why}` : autostart.binary ? " \xB7 auto-start on \u2014 firecrawl-local starts on first use when nothing answers, cloud off" : " \xB7 auto-start on, but firecrawl-local is not on PATH";
         if (!up) {
+          const local3 = firecrawlLocalVersions(void 0, false, deps);
           return {
             name: "firecrawl",
             ok: false,
             // Distinguish "nothing there" from "something there, but not Firecrawl" —
             // a squatted port is a confusing failure to debug without being told.
             detail: `not running at ${fcBase}${explicit ? "" : " (or the port is held by another app)"} \u2014 \`ultrasearch firecrawl up\`${autostartWords}`,
-            autostart
+            autostart,
+            ...local3 ? { local: local3 } : {}
           };
         }
         const which = await firecrawlEngine(fcBase);
         const engine = which.kind === "firecrawl-local" ? `firecrawl-local${which.version ? ` ${which.version}` : ""}` : "self-hosted";
-        const autoStarted = which.kind === "firecrawl-local" && /^https?:\/\/(localhost|127\.0\.0\.1):3002$/.test(fcBase) && firecrawlLocalAutoStarted(deps.commandOf ? { commandOf: deps.commandOf } : void 0);
+        const pidDeps = deps.commandOf ? { commandOf: deps.commandOf } : void 0;
+        const onDefaultPort = which.kind === "firecrawl-local" && /^https?:\/\/(localhost|127\.0\.0\.1):3002$/.test(fcBase);
+        const ours = onDefaultPort && firecrawlLocalPid(pidDeps) !== void 0;
+        const autoStarted = onDefaultPort && firecrawlLocalAutoStarted(pidDeps);
+        const local2 = firecrawlLocalVersions(which.kind === "firecrawl-local" ? which.version : void 0, ours, deps);
         return {
           name: "firecrawl",
           ok: true,
           detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", rescue only, no /search" : ""}${autoStarted ? ", started by ultrasearch on first use" : ""})${autostartWords}`,
           engine,
           autostart,
-          ...autoStarted ? { autoStarted } : {}
+          ...autoStarted ? { autoStarted } : {},
+          ...local2 ? { local: local2 } : {}
         };
       }
     },
@@ -17995,7 +18411,8 @@ function describeServices(s) {
 }
 function formatServices(rows) {
   const w = Math.max(...rows.map((r) => r.name.length));
-  return rows.map((r) => `  ${r.ok ? "\u2713" : "\u2717"} ${r.name.padEnd(w)}  ${r.detail}`).join("\n");
+  const under = " ".repeat(w + 6);
+  return rows.flatMap((r) => [`  ${r.ok ? "\u2713" : "\u2717"} ${r.name.padEnd(w)}  ${r.detail}`, ...r.local ? [`${under}versions ${r.local.summary}`] : []]).join("\n");
 }
 function describeWebSearchLane(manifest) {
   if (!manifest) {
@@ -21737,11 +22154,11 @@ function refusedForChallenge(url, note) {
 }
 
 // src/mcp/handlers.ts
-import { existsSync as existsSync20, readFileSync as readFileSync21, realpathSync as realpathSync5, statSync as statSync11 } from "fs";
-import { isAbsolute as isAbsolute5, join as join31, relative as relative3, resolve as resolve6, sep as sep3 } from "path";
+import { existsSync as existsSync20, readFileSync as readFileSync21, realpathSync as realpathSync6, statSync as statSync11 } from "fs";
+import { isAbsolute as isAbsolute5, join as join31, relative as relative3, resolve as resolve6, sep as sep4 } from "path";
 
 // src/dossier-lock.ts
-import { closeSync as closeSync3, existsSync as existsSync17, openSync as openSync3, readFileSync as readFileSync19, realpathSync as realpathSync3, statSync as statSync9, unlinkSync as unlinkSync4, writeSync as writeSync2 } from "fs";
+import { closeSync as closeSync3, existsSync as existsSync17, openSync as openSync3, readFileSync as readFileSync19, realpathSync as realpathSync4, statSync as statSync9, unlinkSync as unlinkSync4, writeSync as writeSync2 } from "fs";
 import { hostname } from "os";
 import { join as join28 } from "path";
 var LOCK_FILE = ".ultrasearch.lock";
@@ -21834,7 +22251,7 @@ var taken = 0;
 var describe2 = (h) => h ? `pid ${h.pid}${h.host === hostname() ? "" : ` on ${h.host}`}, \`${h.command}\`, since ${h.since}` : "an unidentified process";
 async function withDossierLock(dir, command2, fn, opts = {}) {
   if (isNoWrite() || !existsSync17(dir)) return fn();
-  const path = join28(realpathSync3(dir), LOCK_FILE);
+  const path = join28(realpathSync4(dir), LOCK_FILE);
   const waitMs = opts.waitMs ?? envInt("LOCK_WAIT_MS", 6e5, 0, 864e5);
   const pollMs = opts.pollMs ?? 150;
   const deadline = Date.now() + waitMs;
@@ -22054,8 +22471,8 @@ function parseBibtex(text) {
       const v = bibValue(text, i + f[0].length);
       fields[f[1].toLowerCase()] = v.value;
       i = v.end;
-      const sep4 = /^\s*,?/.exec(text.slice(i));
-      i += sep4 ? sep4[0].length : 0;
+      const sep5 = /^\s*,?/.exec(text.slice(i));
+      i += sep5 ? sep5[0].length : 0;
       if (text[i] === "}") break;
     }
     re.lastIndex = i;
@@ -23343,7 +23760,7 @@ function applyDefaultRun(schema, defaultRun2) {
 }
 
 // src/mcp/confine.ts
-import { existsSync as existsSync19, realpathSync as realpathSync4 } from "fs";
+import { existsSync as existsSync19, realpathSync as realpathSync5 } from "fs";
 import { tmpdir as tmpdir7 } from "os";
 import { dirname as dirname2, isAbsolute as isAbsolute4, join as join30, relative as relative2, resolve as resolve3 } from "path";
 var RUN_TOOLS = /* @__PURE__ */ new Set([
@@ -23372,7 +23789,7 @@ function real(path) {
   }
   let base3 = head;
   try {
-    base3 = realpathSync4(head);
+    base3 = realpathSync5(head);
   } catch {
   }
   return join30(base3, ...tail);
@@ -23899,12 +24316,12 @@ function handleRead(args, run) {
   const target = isAbsolute5(raw) ? raw : join31(run, raw);
   let real2;
   try {
-    real2 = realpathSync5(target);
+    real2 = realpathSync6(target);
   } catch {
     throw new ToolError(`no such file: ${raw}`);
   }
-  const root = realpathSync5(run);
-  if (real2 !== root && !real2.startsWith(root + sep3)) {
+  const root = realpathSync6(run);
+  if (real2 !== root && !real2.startsWith(root + sep4)) {
     throw new ToolError(`path is outside the dossier: ${raw}. Use your own file tool for anything else.`);
   }
   const st = statSync11(real2);
@@ -24187,7 +24604,8 @@ Commands:
   modes    List the report modes and their backend profiles.
   doctor   Report the state of the engine and its optional helpers: SearXNG,
            Firecrawl (and which one answers: firecrawl-local or self-hosted,
-           and whether firecrawl-local starts itself on first use),
+           whether firecrawl-local starts itself on first use, and its
+           running, installed and validated versions),
            the browser rung, the PDF extractor ladder. The helpers are
            skipped in SILENCE when absent, so this is how you find out a
            container is up but unused, or a stronger PDF reader is missing.
@@ -24201,6 +24619,10 @@ Commands:
            the built-in reader could not read (refused, walled, a JS shell),
            and starts itself, cloud off, the first time one needs it on the
            default base (env ULTRASEARCH_FIRECRAWL_AUTOSTART=0 disables it).
+           On that path a cargo-installed firecrawl-local older than the
+           validated release is updated in the background, and a server
+           ultrasearch started is restarted from it
+           (env ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0 disables it).
   browser  open <url>: open a page in the dedicated browser (~/.ultrasearch/browser)
            for YOU to deal with \u2014 the CAPTCHA or anti-bot check a read reported.
            The engine never solves one; once you have, the next read gets the page.
@@ -25382,7 +25804,7 @@ ${formatServices(rows)}
         process.stderr.write("ultrasearch orchestrate: --run <dir> is required (the run dir holding the worklists PLAN.json / VERIFY.todo.json).\n");
         process.exit(2);
       }
-      const engineAbs = realpathSync6(fileURLToPath2(import.meta.url));
+      const engineAbs = realpathSync7(fileURLToPath2(import.meta.url));
       if (p.bools.has("list")) {
         if (!existsSync21(resolve7(dir))) {
           process.stderr.write(`ultrasearch orchestrate: run dir not found: ${resolve7(dir)}
@@ -25573,7 +25995,7 @@ function invokedAsThisModule() {
   if (argv1 === void 0) return false;
   const modulePath = fileURLToPath2(import.meta.url);
   try {
-    if (realpathSync6(argv1) === realpathSync6(modulePath)) return true;
+    if (realpathSync7(argv1) === realpathSync7(modulePath)) return true;
   } catch {
   }
   return import.meta.url === pathToFileURL2(argv1).href;

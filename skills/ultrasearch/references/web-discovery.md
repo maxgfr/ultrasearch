@@ -195,6 +195,9 @@ choice, and `doctor` names the one that answered. When `firecrawl-local` is
 installed, nobody needs to run `up` for it: the first page that needs its rescue
 (below), with nothing answering on the default `:3002`, starts it the same way, cloud off
 (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it; search and `doctor` never start it).
+On that path the engine also keeps a cargo-installed `firecrawl-local` at the
+release it was validated with (`ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0` disables
+it); `doctor` prints the running, installed and validated versions.
 
 **What it actually buys, measured** — 14 varied documentation pages, self-hosted,
 against the built-in reader: median **235 ms → 693 ms** per page (**≈3× slower**)

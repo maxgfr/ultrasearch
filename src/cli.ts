@@ -153,7 +153,8 @@ Commands:
   modes    List the report modes and their backend profiles.
   doctor   Report the state of the engine and its optional helpers: SearXNG,
            Firecrawl (and which one answers: firecrawl-local or self-hosted,
-           and whether firecrawl-local starts itself on first use),
+           whether firecrawl-local starts itself on first use, and its
+           running, installed and validated versions),
            the browser rung, the PDF extractor ladder. The helpers are
            skipped in SILENCE when absent, so this is how you find out a
            container is up but unused, or a stronger PDF reader is missing.
@@ -167,6 +168,10 @@ Commands:
            the built-in reader could not read (refused, walled, a JS shell),
            and starts itself, cloud off, the first time one needs it on the
            default base (env ULTRASEARCH_FIRECRAWL_AUTOSTART=0 disables it).
+           On that path a cargo-installed firecrawl-local older than the
+           validated release is updated in the background, and a server
+           ultrasearch started is restarted from it
+           (env ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0 disables it).
   browser  open <url>: open a page in the dedicated browser (~/.ultrasearch/browser)
            for YOU to deal with — the CAPTCHA or anti-bot check a read reported.
            The engine never solves one; once you have, the next read gets the page.

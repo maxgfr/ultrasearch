@@ -94,7 +94,9 @@ instead of restating them.
   One start involves no action of yours: when `firecrawl-local` is installed,
   the engine starts it itself on `:3002`, cloud off, the first time a page the
   built-in reader could not read needs its rescue and nothing answers there
-  (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it). That changes nothing for you — still never run `firecrawl
+  (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it), and keeps a cargo-installed
+  binary at the release it was validated with, in the background
+  (`ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0` disables that). That changes nothing for you — still never run `firecrawl
   up|down`, nor install anything, on your own initiative.
   Read-only checks are fine: `doctor`, `searxng status`, `firecrawl status`.
   When a container would help, tell the user the command and what it starts —
@@ -702,7 +704,8 @@ in `references/operations.md`.
   and silently skipped when it does not (`--firecrawl <url>`, or `off` to
   disable); an installed `firecrawl-local` starts itself there the first time a
   page needs its rescue, cloud off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` to
-  disable). The run's helpers line reports it `standing by` when no page needed it.
+  disable), and is kept at the validated release
+  (`ULTRASEARCH_FIRECRAWL_AUTOUPDATE=0` to disable). The run's helpers line reports it `standing by` when no page needed it.
 - **Cost**: `--depth` sets every retrieval cap at once (`references/modes.md`).
   The on-disk fetch cache is **on by default** — `--no-cache` forces an all-live
   run. `--concurrency <n>` (default 6) bounds in-flight fetches; leave it alone
