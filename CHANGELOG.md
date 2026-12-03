@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+# [1.50.0](https://github.com/maxgfr/ultrasearch/compare/v1.49.0...v1.50.0) (2026-12-03)
+
+### Features
+
+* **engine:** pin webindex 1.41.0 — Firecrawl Local starts on first use ([6762f52](https://github.com/maxgfr/ultrasearch/commit/6762f52497f4e095640ec908e475531c689ad816))
+
 # [1.49.0](https://github.com/maxgfr/ultrasearch/compare/v1.48.4...v1.49.0) (2026-12-03)
 
 ### Features
