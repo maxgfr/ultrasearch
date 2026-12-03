@@ -5,7 +5,7 @@ import { FileHandle } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { Server } from 'node:http';
 
-declare const ENGINE_VERSION = "1.39.1";
+declare const ENGINE_VERSION = "1.40.1";
 
 interface Brand {
     /** Human-readable engine consumer, used in notes and diagnostics. */
@@ -2258,6 +2258,95 @@ declare function resetFirecrawlProbeCache(): void;
  */
 declare function markFirecrawlDown(base: string): void;
 /**
+ * Which server answers at a Firecrawl base.
+ *
+ * Firecrawl Local (`firecrawl-local serve`, one Rust binary) speaks the same v2
+ * API as the self-hosted Docker stack for scrape, map and crawl, and differs
+ * where it matters to us: every other `/v2/*` route — `/v2/search` first —
+ * is passed on to Firecrawl Cloud unless it was started with
+ * `FIRECRAWL_CLOUD=off`, and its crawl is fast enough to be worth handing a
+ * whole site walk to.
+ */
+type FirecrawlEngine = {
+    kind: "firecrawl-local";
+    version?: string;
+} | {
+    kind: "self-hosted";
+};
+/**
+ * PURE: read a `GET /health` answer. Firecrawl Local says
+ * `{"status":"ok","engine":"firecrawl-local","version":"0.1.1"}`; anything
+ * else — the self-hosted stack's own answer, a 404, a proxy page — is not it.
+ * Exported for unit tests and for the stack, which asks the same question of
+ * whatever holds the port before starting a server on it.
+ */
+declare function engineFromHealth(body: unknown): FirecrawlEngine;
+/**
+ * Which Firecrawl answers at `base`: `GET {base}/health`, one attempt, the
+ * probe's 2 s ceiling, memoised per base and forgotten by
+ * `resetFirecrawlProbeCache` and `markFirecrawlDown`. Never throws.
+ *
+ * Asked only of a base the availability probe already found up, so "it did
+ * not answer /health" reads as the self-hosted stack — the engine whose
+ * behaviour is the default everywhere else.
+ */
+declare function firecrawlEngine(base: string): Promise<FirecrawlEngine>;
+/** One finished page of a Firecrawl Local crawl, as `runFirecrawlCrawl` hands it over. */
+interface FirecrawlCrawlDoc {
+    /** The page, or null when Local returned no markdown for it. */
+    page: FirecrawlScrape | null;
+    /** The URL Local was asked for, whatever came back. */
+    asked?: string;
+    /** Absolute links Local found on the page (`formats: ["links"]`). */
+    links: string[];
+}
+/** How a Firecrawl Local crawl job ended. */
+interface FirecrawlCrawlRun {
+    /**
+     * Whether a job was created. False: nothing was crawled — `status` is the
+     * HTTP status of the refusal (0 when nothing answered) and `why` the reason.
+     */
+    started: boolean;
+    /** HTTP status of the POST that was refused. Only when `started` is false. */
+    status?: number;
+    /**
+     * The job's own end (`completed`, `failed`, `cancelled`), or ours: `aborted`
+     * by the caller's signal, `stalled` past the time budget, `lost` when the
+     * server stopped answering. The last three cancel the job before returning.
+     */
+    end?: "completed" | "failed" | "cancelled" | "aborted" | "stalled" | "lost";
+    /** Pages handed to `onDoc`. */
+    docs: number;
+    /** The job's `errors`: one per page that failed, or the job's own failure. */
+    errors: {
+        url?: string;
+        error: string;
+    }[];
+    why?: string;
+}
+/**
+ * Run one crawl job on Firecrawl Local: `POST {base}/v2/crawl` with `body`, then
+ * `GET {base}/v2/crawl/{id}` every 250 ms, handing each new page to `onDoc` in
+ * the order Local finished them. The job's `data` only grows, so a page is new
+ * when its index is past the last one handed over.
+ *
+ * Bounded twice: `stallMs` without a new page, and `timeoutMs` in all. Either,
+ * the caller's `signal`, or a server that stops answering cancels the job with
+ * `DELETE {base}/v2/crawl/{id}` — Local keeps crawling a job nobody polls
+ * until it ends, and a caller that gave up must not leave a site being walked
+ * for it. Never throws.
+ *
+ * Talks to `/v2` only: Local has no `/v1`, and a crawl is never sent to a base
+ * `firecrawlEngine` has not recognised as Local.
+ */
+declare function runFirecrawlCrawl(base: string, body: Record<string, unknown>, opts: {
+    onDoc: (doc: FirecrawlCrawlDoc) => void | Promise<void>;
+    signal?: AbortSignal;
+    stallMs: number;
+    timeoutMs: number;
+    pollMs?: number;
+}): Promise<FirecrawlCrawlRun>;
+/**
  * Decide whether the thing that answered `GET {base}/` is actually Firecrawl.
  *
  * "Something is listening" is NOT the same question, and conflating them is a
@@ -2352,7 +2441,7 @@ interface FirecrawlSearchOptions extends FirecrawlOptions {
 declare function searchViaFirecrawl(query: string, limit: number, opts?: FirecrawlSearchOptions): Promise<{
     hits?: FirecrawlHit[];
     why?: string;
-    /** When it produced no hit list: the HTTP status that ended it, 0 when nothing answered. Absent when disabled. */
+    /** When it produced no hit list: the HTTP status that ended it, 0 when nothing answered. Absent when disabled, and when the instance is Firecrawl Local (not asked: it has no local search). */
     status?: number;
 }>;
 
@@ -3832,6 +3921,33 @@ interface StackDeps {
         capture?: boolean;
     }) => StackRun;
     has?: (cmd: string) => boolean;
+    /**
+     * Firecrawl Local only. Start `cmd args` detached, in its own process group,
+     * with stdout and stderr appended to `logPath`: its pid, or why it did not start.
+     */
+    spawnDetached?: (cmd: string, args: string[], opts: {
+        env: NodeJS.ProcessEnv;
+        logPath: string;
+    }) => {
+        pid?: number;
+        error?: string;
+    };
+    /**
+     * Firecrawl Local only. `GET url` until something answers or `waitMs` has
+     * passed (0: one attempt): what answered, or undefined when nothing did.
+     * Synchronous, because stackControl is.
+     */
+    probe?: (url: string, waitMs: number) => LocalProbe | undefined;
+    /** Firecrawl Local only. Ask `pid` to stop (SIGTERM); false when there is no such process. */
+    kill?: (pid: number) => boolean;
+    /** Firecrawl Local only. The command line `pid` runs, or undefined when no process has it. */
+    commandOf?: (pid: number) => string | undefined;
+}
+/** What answered one HTTP probe of the Firecrawl port. */
+interface LocalProbe {
+    status: number;
+    contentType?: string | null;
+    body: string;
 }
 interface StackResult {
     /** Ready to print. Multi-line for `up`, which reports what to do next. */
@@ -3859,6 +3975,21 @@ declare const SERVICE_PROFILES: Record<string, string[]>;
  * stack provides is optional and degrades to a note.
  */
 declare function stackControl(service: string | string[], action: string, deps?: StackDeps): StackResult;
+/**
+ * Which Firecrawl `firecrawl up|down|status` drives: `<PREFIX>_FIRECRAWL_ENGINE`
+ * = `local` (Firecrawl Local), `docker` (the self-hosted stack), or `auto` —
+ * the default — which is local while a Firecrawl Local this engine started
+ * still runs, or when `firecrawl-local` is on PATH, and docker otherwise.
+ */
+declare function firecrawlStackEngine(deps?: StackDeps): "local" | "docker" | {
+    error: string;
+};
+/**
+ * The pid of the Firecrawl Local this engine started, while it still runs —
+ * or undefined: no pid file, or its process is gone or is something else now.
+ * What `doctor` reads to say the instance it sees runs with the cloud off.
+ */
+declare function firecrawlLocalPid(deps?: StackDeps): number | undefined;
 
 /**
  * Map `items` through `fn` with at most `limit` in flight, preserving order.
@@ -4219,7 +4350,7 @@ declare function awaitHostSlot(url: string, delayMs?: number, now?: number, sign
  * which is the difference between backing off and backing off once.
  */
 declare function backOffHost(url: string, ms: number, now?: number): void;
-interface CrawlOptions {
+interface CrawlOptions extends FirecrawlOptions {
     /**
      * Ceiling on pages RETURNED. Required in spirit; defaulted low on purpose.
      *
@@ -4232,7 +4363,8 @@ interface CrawlOptions {
     /**
      * Ceiling on page REQUESTS, failed ones included (default 3 × maxPages).
      * robots.txt and sitemap reads are not counted here: they are bounded on
-     * their own, one per origin and a few documents.
+     * their own, one per origin and a few documents. Firecrawl Local cannot be
+     * held to it, so a finite one set here keeps the walk built in.
      */
     maxRequests?: number;
     /**
@@ -4267,8 +4399,9 @@ interface CrawlOptions {
     delayMs?: number;
     /**
      * Called as each page lands, so a caller can stream rather than wait for the
-     * whole walk. Fires in frontier order — the same order as `pages` — however
-     * the fetches interleaved.
+     * whole walk. Fires in the same order as `pages`: frontier order on the
+     * built-in walk, however the fetches interleaved; the order pages finished
+     * when Firecrawl Local walked the site (see crawlSite).
      */
     onPage?(page: CrawledPage): void;
     /**
@@ -4331,6 +4464,29 @@ declare function crawlConcurrency(): number;
  * ones a reader would have reached first — rather than one deep spur. Each
  * depth is fetched as one wave with `crawlConcurrency()` pages in flight, and
  * `pages` keeps frontier order regardless of which answer came back first.
+ *
+ * When the Firecrawl instance is Firecrawl Local (`firecrawlEngine`), the walk
+ * is handed to its `/v2/crawl` instead, with the same bounds and the same
+ * politeness: our robots.txt is read first and decides the seed, a Crawl-delay
+ * over the ceiling still stops it, and Local is told to wait the delay this walk
+ * would (`delayMs`, else the Crawl-delay, else `hostDelayMs()`) — which makes it
+ * fetch one page at a time. Every page it returns is judged again against our
+ * robots.txt and the crawl's origin. Pages come back as Local's main-content
+ * Markdown, with `extractor: "firecrawl-local"`. What differs, and is kept:
+ *   - Local has no request ceiling: a failed page costs it nothing, so the
+ *     3 × maxPages bound is not enforced (a finite `maxRequests` set by the
+ *     caller keeps the walk built in);
+ *   - `pages` and `onPage` follow the order pages finished, not frontier order,
+ *     and `depth` is the shortest link path among the pages returned (1 for a
+ *     page reached only from the sitemap);
+ *   - Local skips PDFs and office documents, which the built-in walk reads;
+ *   - a seed below the root with no `prefix` is walked without its sitemap,
+ *     which Local cannot narrow to the seed's section.
+ * It is not used with `crossOrigin` (Local reads robots.txt for the seed's
+ * origin only) nor with `authorizeUrl` (Local follows links and redirects no
+ * hook of ours reaches — the reason a guarded fetch never uses Firecrawl). A
+ * job Local refuses, or that ends with no page, falls back to the built-in walk
+ * with a note.
  */
 declare function crawlSite(seed: string, opts?: CrawlOptions): Promise<CrawlResult>;
 
@@ -5363,4 +5519,4 @@ declare function readResource(uri: string, moduleDir?: string): ResourceContents
 declare class ResourceError extends Error {
 }
 
-export { ALL_HARNESSES, ANNOTATIONS_SINCE, ANYDOC_SPEC, ASSUMED_HTTP_PROTOCOL, type Artifact, BATCHES_REMOVED_IN, BATCH_SIZE, type Bm25Doc, type Bm25Index, type Brand, type AXNode as BrowserAXNode, type ActionResult as BrowserActionResult, type BrowserBinary, type Challenge as BrowserChallenge, type ChallengeSignature as BrowserChallengeSignature, type CloseReadsOptions as BrowserCloseReadsOptions, type DetectOptions as BrowserDetectOptions, type HumanHandoff as BrowserHumanHandoff, type HumanOutcome as BrowserHumanOutcome, type BrowserKind, type NetworkEntry as BrowserNetworkEntry, type OpenOptions as BrowserOpenOptions, type ReadPageOptions as BrowserReadOptions, type RenderOptions as BrowserRenderOptions, type RenderResult as BrowserRenderResult, BrowserSession, type SnapshotOptions as BrowserSnapshotOptions, type SnapshotResult as BrowserSnapshotResult, COMPOSE_YAML, CP1252_C1, type CacheEntry, type CacheMode, type CacheStats, type CapAdvice, type ChangeVerdict, type ClaimUnit, type ClaimUnitOptions, type CliSpec, type CommandArgs, type CorpusResult, type CorpusVideo, type CrawlOptions, type CrawlResult, type CrawledPage, DEAD_LINK_STATUS, DEFAULT_MAX_RESPONSE_BYTES, DOC_EXTENSIONS, DOC_EXTRACTORS, type DocExtraction, type DocExtractorId, type DocFormat, type DocLadderOptions, ENGINE_VERSION, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, EVIDENCE_TOKEN, EXIT_FAILURE, EXIT_HUMAN, EXIT_OK, EXIT_USAGE, type EmbedResult, type EngineHit, type EngineResult, type ExcerptWindow, type ExpandedKeyword, type ExtractResult, type ExtractorId, FILE_LINE_TOKEN, FIRECRAWL_DEFAULT_BASE, FIRECRAWL_ENV, FRAME_EFFORT, type Feed, type FeedItem, type Fingerprint, type FirecrawlHit, type FirecrawlOptions, type FirecrawlScrape, type FirecrawlSearchOptions, type ForgeItem, type ForgeKind, type ForgeOptions, type ForgeResult, type FrameEffort, type FrameKind, type FramesResult, type Fusable, HUMAN_ASK_TIMEOUT_MS, type HandleOptions, type HarnessHit, type HarnessName, type HarnessRead, type HarnessRescue, type HarnessRunner, type HarnessSearch, type HttpOptions, type HttpResult, type HumanAnswer, type HumanAskMode, type HumanAskOptions, type HumanAskPage, type HumanAskRunner, type HumanAskText, type HumanLang, type HybridDoc, type HybridHit, InvalidParamsError, type JsonRpcMessage, type JsonSchema, type JsonSchemaProp, KEYLESS_ENGINES, type KeylessEngine, type KeywordMatcher, type KeywordVariant, LATEST_PROTOCOL, LOCAL_FILE_DOMAIN, type ListedVideo, MIN_USEFUL_CHARS, type MarkdownOptions, type McpAdapter, type McpServer, type OrchestrateOptions, type OrchestrateResult, PDF_EXTRACTORS, PDF_INSPECTOR_SPEC, PDF_URL_RE, PROGRESS_MESSAGE_SINCE, PROTOCOL_VERSIONS, type PackageFacts, type PackageLookup, type PackageResolution, type PageMetadata, type ParsedArgs, type PdfExtraction, type PdfExtractorId, type PdfLadderOptions, type PdfVerdict, type PhaseDefinition, type PhaseEmission, type PhaseInfo, type PromptDecl, PromptError, type PromptResult, type ProtocolVersion, RICH_TOOLS_SINCE, type Ranked, type RegistryKind, type RepoFacts, type RepoFactsResult, type RepoRef, type ResolvedHarnesses, type ResolvedProvider, type ResourceContents, type ResourceDecl, ResourceError, type Robots, type RobotsRule, type RungOutcome, type RungReport, type RunningHttpServer, SEARXNG_DEFAULT_BASE, SEARXNG_SETTINGS_YAML, SERVICE_PROFILES, SMALL_WORKLIST, SOURCE_TOKEN, STACK_SERVICES, type ScrapeAttempt, type SearchHit, type SearchOptions, type SearchResult, type SearchRung, type ServerOptions, type ShResult, type Sitemap, type StackAction, type StackDeps, type StackResult, type StackRun, type StdioOptions, TOKEN_RE, type Table, type ToolAnnotations, type ToolCallContext, type ToolDecl, ToolError, type ToolOutcome, UNDER_COVERED_MIN, UsageError, VIDEO_TRANSCRIBERS, type VectorHit, type VectorPoint, type VideoChapter, type VideoCorpus, type VideoDeps, type VideoFrame, type VideoHit, type VideoLadderOptions, type VideoMeta, type VideoProbe, type VideoRunMeta, type VideoRunResult, type VideoRunner, type VideoSegment, type VideoSource, type VideoTranscriberId, type VideoTranscript, WORKFLOW_FORBIDDEN, accentPattern, acceptLanguageHeader, addressedIdCount, apiBase, apiPrefix, appendixMask, applyRelevanceFloor, argBool, argInt, argList, argOneOf, argValue, arxivIdFromUrl, askHuman, assessExtractedText, assessPdfText, assessTranscript, awaitHostSlot, backOffHost, baseLang, batchRefusal, bestExcerpt, bm25MatchedTerms, bm25Score, bm25Tokenize, bracketedTokensIn, brand, browserHome, browserUa, buildBm25Index, buildMatcher, cacheClean, cacheDir, cacheMode, cachePath, cacheStats, cachedFetchAndExtract, canShowWindow as canShowBrowserWindow, canonicalRepo, canonicalRepoRef, canonicalizeUrl, capExtract, capResponse, challengePage, challengeUrl, charsetFromContentType, charsetFromHtml, citationTokensIn, classifyChallenge as classifyBrowserChallenge, classifyYtdlpError, cleanInline, closeBrowserReads, codeMask, collectCitations, configure, contactUa, contentCoverage, contentHash, corpusLabels, corpusMarkdown, cosine, coverageWindow, crawlConcurrency, crawlSite, createServer, danglingTokens, ddgRedirectTarget, ddgRegion, deaccent, decodeBody, decodeEntities, decodeLocal, dedupeByUrl, dedupeNearDuplicates, defaultUa, deleteCollection, deriveCitableUrl, detectBrowserBinary, detectHarness, detectRateLimited, discoverFeeds, diversify, docFlagRegex, docFormatForContentType, docFormatForUrl, documentedFlags, doiFromUrl, domainOf, downloadSubtitle, embed, embedModel, embedOne, embedPrefixes, embeddingsDisabled, emitWorkflowScript, enabledDocExtractors, enabledExtractors, enabledTranscribers, ensureClone, ensureCollection, ensureComposeMaterialized, ensureDir, ensureHistoryDepth, env, envFlag, envInt, envName, escapeRegExp, excerptWindows, expandTokens, externalHosts, extractClaimUnits, extractDocument, extractFrames, extractFromHtml, extractJsonLd, extractLocalFrames, extractMainHtml, extractMetaTags, extractNumerals, extractPdf, extractTables, fetchAndExtract, fetchFeed, fetchLocalRun, fetchRobots, fetchSitemap, fetchVideoCorpus, fetchVideoRun, fingerprint, firecrawlBase, firecrawlIsExplicit, firstJsonObject, fnv1a64, fnv1a64Words, focusedSnippet, foldTerm, forgeAuthHeaders, forgeKind, forgeRef, formatStamp, fuse, hammingDistance, harnessMaxReads, harnessTextUsable, harnessTimeoutMs, harnessVersion, harnessWorthReading, hasChanged, have, headCommit, helpCoversFlag, hostDelayMs, htmlCanonicalUrl, htmlTitle, htmlToMarkdown, htmlToText, httpGet, httpJson, humanAskMode, humanAskText, humanAskTimeoutMs, humanCheckLabel, humanLang, hybridSearch, isAllowed, isApiEndpoint, isCacheFresh, isCitableUrl, isInvokedDirectly, isKeylessEngine, isLocalVideo, isNoWrite, isOriginAllowed, isProtocolVersion, isStopword, isWordedWall, jsonLine, keylessEngines, keywords, knownVideo, linksFrom, listPhases, listReleases, listResources, listTags, listVideoRuns, listVideos, localFileOf, localIdentity, looksLikeChallenge, looksLikeFirecrawl, looksLikeJunkExtraction, looksLikePdfUrl, looksLikeWall, lookupPackage, lookupPackageResult, mapGithubIssues, mapLimit, mapScrapeResponse, mapSearchResponse, markFirecrawlDown, markedQuoteMask, matcherFromTokens, maxCrawlDelayMs, mergeSegments, metaDescriptionOf, missingFromHelp, nearestHeading, negotiateProtocol, normalize, normalizeDoi, normalizeNumeralText, normalizeRepoUrl, notifyHuman, notifyHumanDone, ocrBudgetLeft, ocrPdf, ocrTools, officeToText, ollamaBase, oneWriterFooter, openBrowserSession, orMasks, orchestrateRun, originUrl, pageDelayMs, pageMetadata, parseArgs, parseDdgHtml, parseDdgLite, parseFeed, parseFileLine, parseMojeek, parseRetryAfter, parseRobots, parseSitemap, parseVtt, pdfToText, pipedEnum, politeDelayMs, positionalText, probeFirecrawl, probeOllama, probeQdrant, probeSearxng, probeVideo, proseOutweighsWall, pubmedAbstractUrl, qdrantBase, rankedKeywords, readCapped, readCappedBytes, readJsonSafe, readManifest, readOpencodeEvents, readRenderedPage, readResource, readVia, readVideoRun, recencyScore, renderAsset, renderSnapshot as renderBrowserSnapshot, repoCacheRoot, repoFacts, repoFactsResult, rescueViaHarnesses, rescueViaWayback, resetBrand, resetCacheMode, resetCanonicalRepoCache, resetDocLadderCache, resetFirecrawlProbeCache, resetHaveCache, resetHistoryDepthCache, resetHostSchedule, resetNoWrite, resetOcrBudget, resetOcrTools, resetOllamaProbe, resetPdfLadderCache, resetQdrantProbe, resetRobotsCache, resetRunLocks, resetSearxngProbeCache, resetVideoLadderCache, resolveHarnesses, resolvePackage, resolvePackageResult, resolveProvider, resolveRegion, resolveRepo, resolveSkillRoot, revalidationHeaders, rrf, runId, runStdioServer, runWithInput, runbookMd, sameCommit, scrapeViaFirecrawl, search, searchIssues, searchVectors, searchVia, searchViaFirecrawl, searchViaKeyless, searchViaSearxng, searchVideoRuns, searxngBase, searxngIsExplicit, searxngLanguage, setCacheMode, setHarnessRunner, setNoWrite, setVideoDeps, sh, shAsync, shq, simhash, siteOf, skillName, sleep, slugify, sniffDocument, splitRegistryPrefix, stackControl, stampSeconds, startHttpServer, stripConsentBoilerplate, stripHtmlComments, stripInlineCode, stripTags, structuredContentFor, subtokens, tableToMarkdown, takeArtifacts, termCoverage, throttleReason, toBatches, transcribeVideo, transcriptMarkdown, uncitedIds, underCovered, unitTexts, unknownEngines, upsert, urlDeclaresIdentity, usefulChars, validateArgs, videoMetaFromInfo, videoRoot, videoRunKey, videoSource, videoUrlAt, wallPattern, whisperBudgetLeft, whisperModel, withRunLock, worthAHarness, writeArtifact, writeFileAtomic, writeManifest, youtubeListKind, youtubeVideoId, ytdlpVersionAge };
+export { ALL_HARNESSES, ANNOTATIONS_SINCE, ANYDOC_SPEC, ASSUMED_HTTP_PROTOCOL, type Artifact, BATCHES_REMOVED_IN, BATCH_SIZE, type Bm25Doc, type Bm25Index, type Brand, type AXNode as BrowserAXNode, type ActionResult as BrowserActionResult, type BrowserBinary, type Challenge as BrowserChallenge, type ChallengeSignature as BrowserChallengeSignature, type CloseReadsOptions as BrowserCloseReadsOptions, type DetectOptions as BrowserDetectOptions, type HumanHandoff as BrowserHumanHandoff, type HumanOutcome as BrowserHumanOutcome, type BrowserKind, type NetworkEntry as BrowserNetworkEntry, type OpenOptions as BrowserOpenOptions, type ReadPageOptions as BrowserReadOptions, type RenderOptions as BrowserRenderOptions, type RenderResult as BrowserRenderResult, BrowserSession, type SnapshotOptions as BrowserSnapshotOptions, type SnapshotResult as BrowserSnapshotResult, COMPOSE_YAML, CP1252_C1, type CacheEntry, type CacheMode, type CacheStats, type CapAdvice, type ChangeVerdict, type ClaimUnit, type ClaimUnitOptions, type CliSpec, type CommandArgs, type CorpusResult, type CorpusVideo, type CrawlOptions, type CrawlResult, type CrawledPage, DEAD_LINK_STATUS, DEFAULT_MAX_RESPONSE_BYTES, DOC_EXTENSIONS, DOC_EXTRACTORS, type DocExtraction, type DocExtractorId, type DocFormat, type DocLadderOptions, ENGINE_VERSION, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, EVIDENCE_TOKEN, EXIT_FAILURE, EXIT_HUMAN, EXIT_OK, EXIT_USAGE, type EmbedResult, type EngineHit, type EngineResult, type ExcerptWindow, type ExpandedKeyword, type ExtractResult, type ExtractorId, FILE_LINE_TOKEN, FIRECRAWL_DEFAULT_BASE, FIRECRAWL_ENV, FRAME_EFFORT, type Feed, type FeedItem, type Fingerprint, type FirecrawlCrawlDoc, type FirecrawlCrawlRun, type FirecrawlEngine, type FirecrawlHit, type FirecrawlOptions, type FirecrawlScrape, type FirecrawlSearchOptions, type ForgeItem, type ForgeKind, type ForgeOptions, type ForgeResult, type FrameEffort, type FrameKind, type FramesResult, type Fusable, HUMAN_ASK_TIMEOUT_MS, type HandleOptions, type HarnessHit, type HarnessName, type HarnessRead, type HarnessRescue, type HarnessRunner, type HarnessSearch, type HttpOptions, type HttpResult, type HumanAnswer, type HumanAskMode, type HumanAskOptions, type HumanAskPage, type HumanAskRunner, type HumanAskText, type HumanLang, type HybridDoc, type HybridHit, InvalidParamsError, type JsonRpcMessage, type JsonSchema, type JsonSchemaProp, KEYLESS_ENGINES, type KeylessEngine, type KeywordMatcher, type KeywordVariant, LATEST_PROTOCOL, LOCAL_FILE_DOMAIN, type ListedVideo, type LocalProbe, MIN_USEFUL_CHARS, type MarkdownOptions, type McpAdapter, type McpServer, type OrchestrateOptions, type OrchestrateResult, PDF_EXTRACTORS, PDF_INSPECTOR_SPEC, PDF_URL_RE, PROGRESS_MESSAGE_SINCE, PROTOCOL_VERSIONS, type PackageFacts, type PackageLookup, type PackageResolution, type PageMetadata, type ParsedArgs, type PdfExtraction, type PdfExtractorId, type PdfLadderOptions, type PdfVerdict, type PhaseDefinition, type PhaseEmission, type PhaseInfo, type PromptDecl, PromptError, type PromptResult, type ProtocolVersion, RICH_TOOLS_SINCE, type Ranked, type RegistryKind, type RepoFacts, type RepoFactsResult, type RepoRef, type ResolvedHarnesses, type ResolvedProvider, type ResourceContents, type ResourceDecl, ResourceError, type Robots, type RobotsRule, type RungOutcome, type RungReport, type RunningHttpServer, SEARXNG_DEFAULT_BASE, SEARXNG_SETTINGS_YAML, SERVICE_PROFILES, SMALL_WORKLIST, SOURCE_TOKEN, STACK_SERVICES, type ScrapeAttempt, type SearchHit, type SearchOptions, type SearchResult, type SearchRung, type ServerOptions, type ShResult, type Sitemap, type StackAction, type StackDeps, type StackResult, type StackRun, type StdioOptions, TOKEN_RE, type Table, type ToolAnnotations, type ToolCallContext, type ToolDecl, ToolError, type ToolOutcome, UNDER_COVERED_MIN, UsageError, VIDEO_TRANSCRIBERS, type VectorHit, type VectorPoint, type VideoChapter, type VideoCorpus, type VideoDeps, type VideoFrame, type VideoHit, type VideoLadderOptions, type VideoMeta, type VideoProbe, type VideoRunMeta, type VideoRunResult, type VideoRunner, type VideoSegment, type VideoSource, type VideoTranscriberId, type VideoTranscript, WORKFLOW_FORBIDDEN, accentPattern, acceptLanguageHeader, addressedIdCount, apiBase, apiPrefix, appendixMask, applyRelevanceFloor, argBool, argInt, argList, argOneOf, argValue, arxivIdFromUrl, askHuman, assessExtractedText, assessPdfText, assessTranscript, awaitHostSlot, backOffHost, baseLang, batchRefusal, bestExcerpt, bm25MatchedTerms, bm25Score, bm25Tokenize, bracketedTokensIn, brand, browserHome, browserUa, buildBm25Index, buildMatcher, cacheClean, cacheDir, cacheMode, cachePath, cacheStats, cachedFetchAndExtract, canShowWindow as canShowBrowserWindow, canonicalRepo, canonicalRepoRef, canonicalizeUrl, capExtract, capResponse, challengePage, challengeUrl, charsetFromContentType, charsetFromHtml, citationTokensIn, classifyChallenge as classifyBrowserChallenge, classifyYtdlpError, cleanInline, closeBrowserReads, codeMask, collectCitations, configure, contactUa, contentCoverage, contentHash, corpusLabels, corpusMarkdown, cosine, coverageWindow, crawlConcurrency, crawlSite, createServer, danglingTokens, ddgRedirectTarget, ddgRegion, deaccent, decodeBody, decodeEntities, decodeLocal, dedupeByUrl, dedupeNearDuplicates, defaultUa, deleteCollection, deriveCitableUrl, detectBrowserBinary, detectHarness, detectRateLimited, discoverFeeds, diversify, docFlagRegex, docFormatForContentType, docFormatForUrl, documentedFlags, doiFromUrl, domainOf, downloadSubtitle, embed, embedModel, embedOne, embedPrefixes, embeddingsDisabled, emitWorkflowScript, enabledDocExtractors, enabledExtractors, enabledTranscribers, engineFromHealth, ensureClone, ensureCollection, ensureComposeMaterialized, ensureDir, ensureHistoryDepth, env, envFlag, envInt, envName, escapeRegExp, excerptWindows, expandTokens, externalHosts, extractClaimUnits, extractDocument, extractFrames, extractFromHtml, extractJsonLd, extractLocalFrames, extractMainHtml, extractMetaTags, extractNumerals, extractPdf, extractTables, fetchAndExtract, fetchFeed, fetchLocalRun, fetchRobots, fetchSitemap, fetchVideoCorpus, fetchVideoRun, fingerprint, firecrawlBase, firecrawlEngine, firecrawlIsExplicit, firecrawlLocalPid, firecrawlStackEngine, firstJsonObject, fnv1a64, fnv1a64Words, focusedSnippet, foldTerm, forgeAuthHeaders, forgeKind, forgeRef, formatStamp, fuse, hammingDistance, harnessMaxReads, harnessTextUsable, harnessTimeoutMs, harnessVersion, harnessWorthReading, hasChanged, have, headCommit, helpCoversFlag, hostDelayMs, htmlCanonicalUrl, htmlTitle, htmlToMarkdown, htmlToText, httpGet, httpJson, humanAskMode, humanAskText, humanAskTimeoutMs, humanCheckLabel, humanLang, hybridSearch, isAllowed, isApiEndpoint, isCacheFresh, isCitableUrl, isInvokedDirectly, isKeylessEngine, isLocalVideo, isNoWrite, isOriginAllowed, isProtocolVersion, isStopword, isWordedWall, jsonLine, keylessEngines, keywords, knownVideo, linksFrom, listPhases, listReleases, listResources, listTags, listVideoRuns, listVideos, localFileOf, localIdentity, looksLikeChallenge, looksLikeFirecrawl, looksLikeJunkExtraction, looksLikePdfUrl, looksLikeWall, lookupPackage, lookupPackageResult, mapGithubIssues, mapLimit, mapScrapeResponse, mapSearchResponse, markFirecrawlDown, markedQuoteMask, matcherFromTokens, maxCrawlDelayMs, mergeSegments, metaDescriptionOf, missingFromHelp, nearestHeading, negotiateProtocol, normalize, normalizeDoi, normalizeNumeralText, normalizeRepoUrl, notifyHuman, notifyHumanDone, ocrBudgetLeft, ocrPdf, ocrTools, officeToText, ollamaBase, oneWriterFooter, openBrowserSession, orMasks, orchestrateRun, originUrl, pageDelayMs, pageMetadata, parseArgs, parseDdgHtml, parseDdgLite, parseFeed, parseFileLine, parseMojeek, parseRetryAfter, parseRobots, parseSitemap, parseVtt, pdfToText, pipedEnum, politeDelayMs, positionalText, probeFirecrawl, probeOllama, probeQdrant, probeSearxng, probeVideo, proseOutweighsWall, pubmedAbstractUrl, qdrantBase, rankedKeywords, readCapped, readCappedBytes, readJsonSafe, readManifest, readOpencodeEvents, readRenderedPage, readResource, readVia, readVideoRun, recencyScore, renderAsset, renderSnapshot as renderBrowserSnapshot, repoCacheRoot, repoFacts, repoFactsResult, rescueViaHarnesses, rescueViaWayback, resetBrand, resetCacheMode, resetCanonicalRepoCache, resetDocLadderCache, resetFirecrawlProbeCache, resetHaveCache, resetHistoryDepthCache, resetHostSchedule, resetNoWrite, resetOcrBudget, resetOcrTools, resetOllamaProbe, resetPdfLadderCache, resetQdrantProbe, resetRobotsCache, resetRunLocks, resetSearxngProbeCache, resetVideoLadderCache, resolveHarnesses, resolvePackage, resolvePackageResult, resolveProvider, resolveRegion, resolveRepo, resolveSkillRoot, revalidationHeaders, rrf, runFirecrawlCrawl, runId, runStdioServer, runWithInput, runbookMd, sameCommit, scrapeViaFirecrawl, search, searchIssues, searchVectors, searchVia, searchViaFirecrawl, searchViaKeyless, searchViaSearxng, searchVideoRuns, searxngBase, searxngIsExplicit, searxngLanguage, setCacheMode, setHarnessRunner, setNoWrite, setVideoDeps, sh, shAsync, shq, simhash, siteOf, skillName, sleep, slugify, sniffDocument, splitRegistryPrefix, stackControl, stampSeconds, startHttpServer, stripConsentBoilerplate, stripHtmlComments, stripInlineCode, stripTags, structuredContentFor, subtokens, tableToMarkdown, takeArtifacts, termCoverage, throttleReason, toBatches, transcribeVideo, transcriptMarkdown, uncitedIds, underCovered, unitTexts, unknownEngines, upsert, urlDeclaresIdentity, usefulChars, validateArgs, videoMetaFromInfo, videoRoot, videoRunKey, videoSource, videoUrlAt, wallPattern, whisperBudgetLeft, whisperModel, withRunLock, worthAHarness, writeArtifact, writeFileAtomic, writeManifest, youtubeListKind, youtubeVideoId, ytdlpVersionAge };

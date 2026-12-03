@@ -55,7 +55,8 @@ What the lane gets, and what it deliberately does not:
   upstream is the same SearXNG — but its hits can arrive *with* browser-rendered
   markdown, and `fuse` prefers the copy carrying text. So a duplicate URL comes
   back already read by a real browser instead of being re-fetched by the regex
-  stripper.
+  stripper. Firecrawl Local has no search of its own, so with it this step is
+  skipped and the run's notes say why.
 - **Every recall knob at its limit**: `--pages 5`, `--web-breadth 5`,
   `--rounds 2`, `--per-source 50`. It supersedes a pinned `--web-engine` and a
   lower `--per-source`, and says so. Measured on one question: 60 sources before `--per-source` was part
@@ -64,7 +65,8 @@ What the lane gets, and what it deliberately does not:
 
 It wants the whole stack (`ultrasearch searxng up`, `ultrasearch firecrawl up`).
 Bringing it up is the user's call (SKILL.md I7): name both commands and the cost
-(~3 GB of images, ~4 GB of RAM for Firecrawl) and run them only on the user's
+(for Firecrawl, ~3 GB of images and ~4 GB of RAM for the Docker stack, or one
+`firecrawl-local` process when that binary is on PATH) and run them only on the user's
 explicit yes — otherwise stay on `full`. A preflight warns before the run, and
 the dossier names whatever was missing — a max run that silently degraded to full is the worst outcome
 here, because it *looks* exhaustive.
@@ -174,7 +176,8 @@ Pinning is a deliberate request, so it **suppresses the `auto` inference**:
 you get both lanes. Ask for `--search light` explicitly to override that.
 
 `firecrawl` is **not** in the `auto` cascade and never will be: it needs a local
-container stack, and its `/search` proxies the same SearXNG the `searxng` engine
+Firecrawl running (the container stack, or `firecrawl-local`, which has no search
+and is never asked), and the stack's `/search` proxies the same SearXNG the `searxng` engine
 already queries directly. Pin it (or `--backends firecrawl`) only when you want
 Firecrawl's cleaned markdown to come back *with* the hits.
 
@@ -183,6 +186,12 @@ Firecrawl's cleaned markdown to come back *with* the hits.
 A self-hosted [Firecrawl](https://github.com/firecrawl/firecrawl) turns a page
 into **main-content markdown using a real headless browser**. It is keyless
 (`USE_DB_AUTHENTICATION=false`).
+
+`ultrasearch firecrawl up` starts one of two servers on `:3002`: the
+`firecrawl-local` binary when it is on PATH — one process, no Docker, always
+started with `FIRECRAWL_CLOUD=off` so nothing is passed on to Firecrawl Cloud —
+else the Docker stack. `ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker` pins the
+choice, and `doctor` names the one that answered.
 
 **What it actually buys, measured** — 14 varied documentation pages, self-hosted,
 against the built-in reader: median **235 ms → 693 ms** per page (**≈3× slower**)
@@ -229,7 +238,8 @@ Once it answers on `http://localhost:3002` (override with `--firecrawl <url>` or
 
 ## The browser rung — the keyless alternative (on by default)
 
-Firecrawl reads JS shells and consent walls with a browser inside a ~3 GB stack.
+Firecrawl reads JS shells and consent walls with a ~3 GB stack (or the
+`firecrawl-local` binary).
 The engine's **browser rung** does the same job keylessly, with no container: it
 renders the page in a real, separate Chrome or Brave (its own profile under
 `~/.ultrasearch/browser`). `--browser fallback` — the default wherever a browser

@@ -9,11 +9,16 @@ import { searchViaFirecrawl } from "../engine.js";
 // wrapping those hits as a Backend, which needs this skill's RawSource shape and
 // its RunContext. That is the whole seam, and it needed no shim.
 //
-// An EXPLICIT engine only — not part of the `auto` cascade, because it needs
-// ~3GB of containers running and its upstream is the same SearXNG the `searxng`
-// backend already queries directly. Reach for it with `--backends firecrawl` or
+// An EXPLICIT engine only — not part of the `auto` cascade, because it needs a
+// local Firecrawl running (the ~3GB Docker stack, or the light `firecrawl-local`
+// binary) and the stack's upstream is the same SearXNG the `searxng` backend
+// already queries directly. Reach for it with `--backends firecrawl` or
 // `--web-engine firecrawl` when you want Firecrawl's cleaned markdown to come
 // back WITH the search hits.
+//
+// Firecrawl Local has no search of its own: it would pass `/v2/search` on to
+// Firecrawl Cloud. The engine never asks it and says why instead, and that
+// `why` is the note this backend reports — like every other skip.
 
 // Re-exported so the rest of the tree keeps its existing import path.
 export {
@@ -27,6 +32,8 @@ export {
 
 export const firecrawlBackend: Backend = async (ctx): Promise<BackendResult> => {
   const { hits, why } = await searchViaFirecrawl(ctx.question, ctx.options.perSource * 2, ctx.options);
+  // No hit list: disabled, unreachable, Firecrawl Local (no local search) or an
+  // error. The engine's `why` names which, so it is the note as written.
   if (!hits) return { backend: "firecrawl", items: [], notes: [why ?? "Firecrawl search returned nothing."] };
   const items: RawSource[] = hits.slice(0, ctx.options.perSource * 2).map((h, i) => ({
     url: h.url,

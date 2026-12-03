@@ -1,7 +1,7 @@
 import { runWithInput, ANYDOC_SPEC, PDF_INSPECTOR_SPEC } from "./backends/exec.js";
 import { firecrawlBase, firecrawlIsExplicit, probeFirecrawl } from "./backends/firecrawl.js";
 import { probeSearxng } from "./backends/searxng.js";
-import { searxngBase, searxngIsExplicit } from "./engine.js";
+import { firecrawlEngine, searxngBase, searxngIsExplicit } from "./engine.js";
 import { enabledExtractors, ocrTools, ocrBudgetLeft } from "./backends/pdf.js";
 import { enabledDocExtractors } from "./backends/doc.js";
 import { describeBrowserRung, resolveBrowserRung } from "./browser.js";
@@ -10,9 +10,9 @@ import { ALL_HARNESSES, detectHarness, harnessVersion } from "./harness.js";
 
 // What the optional helpers are doing right now, and how to start them.
 //
-// Everything ultrasearch can lean on — the SearXNG and Firecrawl containers, the
-// pdf-inspector and pdftotext extractors — is optional and skipped in silence
-// when absent. That silence is right per URL (a note on every page would drown
+// Everything ultrasearch can lean on — the SearXNG container, Firecrawl (the
+// Docker stack or the `firecrawl-local` binary), the pdf-inspector and pdftotext
+// extractors — is optional and skipped in silence when absent. That silence is right per URL (a note on every page would drown
 // the dossier) and wrong once per run: a container could sit up for weeks
 // without ever being queried and nothing would say so. `doctor` is the answer.
 
@@ -22,6 +22,12 @@ export interface ServiceStatus {
   ok: boolean;
   /** One line: where it is / why it isn't, and what to do about it. */
   detail: string;
+  /**
+   * Firecrawl row only, and only when it answers: which server did —
+   * `firecrawl-local <version>` (the binary) or `self-hosted` (the Docker stack).
+   * Added beside `detail` so `doctor --json` readers keep their shape.
+   */
+  engine?: string;
 }
 
 /** The rows `probeServices` can produce, in the order `doctor` prints them. */
@@ -90,14 +96,24 @@ export async function probeServices(
         if (!fcBase) return { name: "firecrawl", ok: false, detail: "disabled (--firecrawl off)" };
         const explicit = firecrawlIsExplicit(opts);
         const up = await probeFirecrawl(fcBase, explicit);
+        if (!up) {
+          return {
+            name: "firecrawl",
+            ok: false,
+            // Distinguish "nothing there" from "something there, but not Firecrawl" —
+            // a squatted port is a confusing failure to debug without being told.
+            detail: `not running at ${fcBase}${explicit ? "" : " (or the port is held by another app)"} — \`ultrasearch firecrawl up\``,
+          };
+        }
+        // Which server answered matters: Firecrawl Local has no search of its own
+        // (the engine skips its `/search` rather than let it reach Firecrawl Cloud).
+        const which = await firecrawlEngine(fcBase);
+        const engine = which.kind === "firecrawl-local" ? `firecrawl-local${which.version ? ` ${which.version}` : ""}` : "self-hosted";
         return {
           name: "firecrawl",
-          ok: up,
-          detail: up
-            ? `answering at ${fcBase}`
-            : // Distinguish "nothing there" from "something there, but not Firecrawl" —
-              // a squatted port is a confusing failure to debug without being told.
-              `not running at ${fcBase}${explicit ? "" : " (or the port is held by another app)"} — \`ultrasearch firecrawl up\``,
+          ok: true,
+          detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", no /search" : ""})`,
+          engine,
         };
       },
     },

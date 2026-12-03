@@ -305,6 +305,19 @@ describe("firecrawlBackend", () => {
     expect(JSON.parse((call[1] as RequestInit).body as string)).toMatchObject({ query: "rate limiting", sources: ["web"] });
   });
 
+  it("skips with the engine's note, and never POSTs /search, when Firecrawl Local answers", async () => {
+    const base = nextBase();
+    const spy = installFetchMock((url) =>
+      url.endsWith("/health")
+        ? { body: JSON.stringify({ status: "ok", engine: "firecrawl-local", version: "0.1.1" }), contentType: "application/json" }
+        : { body: "ok" },
+    );
+    const r = await firecrawlBackend(makeCtx("rate limiting", { firecrawl: base }));
+    expect(r.items).toEqual([]);
+    expect(r.notes.join(" ")).toMatch(/Firecrawl Local .* has no local search/);
+    expect(spy.mock.calls.some((c) => String(c[0]).includes("/search"))).toBe(false);
+  });
+
   it("skips with a note when the instance is unreachable", async () => {
     const base = nextBase();
     vi.stubGlobal(

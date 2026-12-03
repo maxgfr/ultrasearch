@@ -1,13 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { probeServices, formatServices, describeServices, stackControl } from "../src/services.js";
 import { resetSearxngProbeCache } from "../src/backends/searxng.js";
 import { installFetchMock } from "./fetchmock.js";
+
+// Stack tests point ULTRA_STACK_CACHE_DIR (pid file, compose files) at a fresh
+// temp dir each; they are removed after every case.
+const tempDirs: string[] = [];
+const stackCacheDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), "us-stack-"));
+  tempDirs.push(dir);
+  return dir;
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   resetSearxngProbeCache();
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 // Every optional helper is skipped in SILENCE when absent — right for a per-URL
@@ -38,7 +50,32 @@ describe("probeServices", () => {
     const byName = Object.fromEntries(rows.map((r) => [r.name, r]));
     expect(byName.searxng).toMatchObject({ ok: true });
     expect(byName.searxng!.detail).toContain("http://sx.test");
-    expect(byName.firecrawl).toMatchObject({ ok: true });
+    expect(byName.firecrawl).toMatchObject({ ok: true, engine: "self-hosted" });
+    expect(byName.firecrawl!.detail).toMatch(/\(self-hosted\)$/);
+  });
+
+  it("names Firecrawl Local, and its version, when the binary is what answers", async () => {
+    installFetchMock((url) =>
+      url.endsWith("/health")
+        ? { body: JSON.stringify({ status: "ok", engine: "firecrawl-local", version: "0.1.1" }), contentType: "application/json" }
+        : { body: "ok" },
+    );
+    const base = nextFc();
+    const [row] = await probeServices({ firecrawl: base }, ["firecrawl"]);
+    expect(row).toMatchObject({ name: "firecrawl", ok: true, engine: "firecrawl-local 0.1.1" });
+    expect(row!.detail).toBe(`answering at ${base} (firecrawl-local 0.1.1, no /search)`);
+  });
+
+  it("leaves the engine field off a Firecrawl row that is not answering", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      }),
+    );
+    const [row] = await probeServices({ firecrawl: nextFc() }, ["firecrawl"]);
+    expect(row!.ok).toBe(false);
+    expect(row).not.toHaveProperty("engine");
   });
 
   it("tells you how to start a container that is not running", async () => {
@@ -149,17 +186,48 @@ describe("container lifecycle", () => {
   });
 
   // Firecrawl delegates its keyless /search to SearXNG, so bringing it up has to
-  // bring that profile too.
+  // bring that profile too. That is the Docker stack, which `auto` picks when the
+  // `firecrawl-local` binary is not on PATH.
   it("brings SearXNG up alongside Firecrawl", () => {
+    vi.stubEnv("ULTRA_STACK_CACHE_DIR", stackCacheDir());
     const calls: string[][] = [];
     stackControl("firecrawl", "up", {
-      has: () => true,
+      has: (bin) => bin !== "firecrawl-local",
       run: (c, a) => {
         calls.push([c, ...a]);
         return { ok: true, stdout: "", stderr: "" };
       },
     });
     expect(calls.find((c) => c[1] === "compose")).toEqual(expect.arrayContaining(["--profile", "search", "--profile", "extract"]));
+  });
+
+  // With the `firecrawl-local` binary on PATH, `auto` starts it instead — one
+  // process, no Docker — and always with Firecrawl Cloud switched off.
+  it("starts firecrawl-local with the cloud off when the binary is on PATH", () => {
+    vi.stubEnv("ULTRA_STACK_CACHE_DIR", stackCacheDir());
+    const calls: string[][] = [];
+    const spawned: { cmd: string; args: string[]; cloud?: string }[] = [];
+    let probes = 0;
+    const r = stackControl("firecrawl", "up", {
+      has: () => true,
+      run: (c, a) => {
+        calls.push([c, ...a]);
+        return { ok: true, stdout: "", stderr: "" };
+      },
+      spawnDetached: (cmd, args, opts) => {
+        spawned.push({ cmd, args, cloud: opts.env.FIRECRAWL_CLOUD });
+        return { pid: 4242 };
+      },
+      // Nothing holds the port before the spawn; the binary answers after it.
+      probe: () => (probes++ === 0 ? undefined : { status: 200, body: JSON.stringify({ status: "ok", engine: "firecrawl-local", version: "0.1.1" }) }),
+      commandOf: () => undefined,
+      kill: () => true,
+    });
+    expect(r.code).toBe(0);
+    expect(spawned).toEqual([{ cmd: "firecrawl-local", args: ["serve", "--port", "3002"], cloud: "off" }]);
+    expect(calls.find((c) => c[1] === "compose")).toBeUndefined();
+    expect(r.message.startsWith("ultrasearch firecrawl:")).toBe(true);
+    expect(r.message).toMatch(/firecrawl-local 0\.1\.1 is up/);
   });
 
   it("says docker is missing instead of throwing", () => {

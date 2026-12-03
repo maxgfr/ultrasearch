@@ -17,7 +17,7 @@ E-utilities is also **paced**: one call every 350 ms at most (NCBI allows
 | Backend | Endpoint | Notes / limits |
 |---------|----------|----------------|
 | `searxng` | `GET {base}/search?q=…&format=json` | base = `--searxng` / `ULTRASEARCH_SEARXNG` / `http://localhost:8888`. **Public instances usually disable `format=json`** (returns 403/HTML) — run your own (`ultrasearch searxng up` — user-run, or on the user's explicit yes, SKILL.md I7; no clone needed — the compose file ships inside the engine). Skips silently when unreachable. |
-| `firecrawl` | `POST {base}/v2/search` (falls back to `/v1` on 404) | Self-hosted Firecrawl, keyless (`USE_DB_AUTHENTICATION=false`); base = `--firecrawl` / `ULTRASEARCH_FIRECRAWL` / `http://localhost:3002`, `off` disables. Its own cascade is Fire-Engine → SearXNG → DuckDuckGo. **Explicit only** — never in the `auto` cascade. Gated by a memoised 2s probe of `GET /`. |
+| `firecrawl` | `POST {base}/v2/search` (falls back to `/v1` on 404) | Self-hosted Firecrawl, keyless (`USE_DB_AUTHENTICATION=false`); base = `--firecrawl` / `ULTRASEARCH_FIRECRAWL` / `http://localhost:3002`, `off` disables. Its own cascade is Fire-Engine → SearXNG → DuckDuckGo. **Explicit only** — never in the `auto` cascade. Gated by a memoised 2s probe of `GET /`. Firecrawl Local (`firecrawl-local`, which answers `GET /health` with its engine name) is never asked: it has no local search and would pass the query on to Firecrawl Cloud, so the backend returns nothing and notes why. |
 | `duckduckgo` | `GET https://html.duckduckgo.com/html/?q=…` | HTML scrape; decodes the real URL from the `uddg` redirector param. Fragile if DDG changes markup and can rate-limit — the web search bridge is the real workhorse. |
 | `ddglite` | `GET https://lite.duckduckgo.com/lite/?q=…` | HTML scrape of DDG's flat "lite" results table; simpler/sturdier markup than the main endpoint. First cascade fallback for `duckduckgo`. |
 | `mojeek` | `GET https://www.mojeek.com/search?q=…` | HTML scrape of an independent crawler/index (not a Bing/Google reseller). Direct result URLs (no redirector). Widens recall; cascade fallback. |
@@ -77,7 +77,7 @@ no request.
      Mac this is what keeps PDFs readable without Docker or poppler. It only
      ever runs after rung 1 has failed, so it costs nothing elsewhere.
      `ULTRASEARCH_NO_NPX=1` skips this rung too.
-  3. **Firecrawl** — the already-running container, which covers hosts with no
+  3. **Firecrawl** — the already-running Firecrawl (Docker or `firecrawl-local`), which covers hosts with no
      npm at all and any platform neither binary is built for (Docker runs the
      linux-x64 image there anyway).
   4. **pdftotext** — poppler, if installed. Fast, no network.
@@ -128,7 +128,7 @@ no request.
      BYTES (ZIP package mimetype, OLE stream names, the RTF open group), so a
      mislabelled file still converts; `--format` is passed only for CSV, which
      has no signature to detect from stdin.
-  2. **Firecrawl** — the already-running container, for hosts without npm.
+  2. **Firecrawl** — the already-running Firecrawl (Docker or `firecrawl-local`), for hosts without npm.
 
   Same gate as the PDF ladder, and the same refusal: when no rung can read the
   document the source is REFUSED with a reason. That refusal is the point. These
@@ -146,7 +146,7 @@ no request.
 
   PDFs never take this path — they have their own ladder, with rungs this one
   does not have.
-- When a self-hosted **Firecrawl** answers (`ultrasearch firecrawl up`, run by
+- When a local **Firecrawl** answers — the Docker stack or `firecrawl-local` (`ultrasearch firecrawl up`, run by
   the user or on their explicit yes — SKILL.md I7), HTML pages are extracted through it FIRST — a real
   headless browser returning main-content markdown via `POST {base}/v2/scrape`
   (`formats:["markdown"], onlyMainContent, blockAds, removeBase64Images`, plus a

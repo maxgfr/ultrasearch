@@ -151,13 +151,17 @@ Commands:
            a report still citing one fails 'check' as dangling. --dry-run lists
            what would go.
   modes    List the report modes and their backend profiles.
-  doctor   Report the state of the engine and its optional helpers: the SearXNG
-           and Firecrawl containers, the browser rung, the PDF extractor ladder. The helpers are
+  doctor   Report the state of the engine and its optional helpers: SearXNG,
+           Firecrawl (and which one answers: firecrawl-local or self-hosted),
+           the browser rung, the PDF extractor ladder. The helpers are
            skipped in SILENCE when absent, so this is how you find out a
            container is up but unused, or a stronger PDF reader is missing.
            With --run <dossier-dir>, also says whether THAT run had a web search
            lane — a dossier built without one looks just like a good one.
   searxng  | firecrawl   Manage the optional container: up | down | status.
+           Firecrawl is the Docker stack, or the firecrawl-local binary when it
+           is on PATH, started with Firecrawl Cloud off
+           (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker).
   browser  open <url>: open a page in the dedicated browser (~/.ultrasearch/browser)
            for YOU to deal with — the CAPTCHA or anti-bot check a read reported.
            The engine never solves one; once you have, the next read gets the page.

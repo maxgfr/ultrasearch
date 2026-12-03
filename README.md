@@ -183,7 +183,7 @@ embedded in the engine and written out on demand, so these work from any install
 
 ```bash
 ultrasearch searxng up      # SearXNG on :8888          (compose profile `search`)
-ultrasearch firecrawl up    # + Firecrawl on :3002      (+ profile `extract`)
+ultrasearch firecrawl up    # + Firecrawl on :3002      (+ profile `extract`, or `firecrawl-local`)
 ultrasearch doctor          # what is actually available right now
 ```
 
@@ -228,6 +228,15 @@ the case worth seeing, and `ultrasearch doctor` says why.
   the keyless alternative for the same walls. The compose file
   and its env ship inside the vendored engine and are written out on first use
   (`ultrasearch firecrawl up`); there is no `docker/` directory in this repo.
+- **Firecrawl Local** is the light form of the same thing: when the
+  `firecrawl-local` binary is on PATH (`cargo install firecrawl-local`),
+  `ultrasearch firecrawl up` starts it on `:3002` instead of the `extract`
+  profile — one process, no Docker, with Firecrawl Cloud off
+  (`FIRECRAWL_CLOUD=off`) — and `down` stops only the process it started.
+  `ULTRASEARCH_FIRECRAWL_ENGINE=local|docker` pins either form (`auto` by
+  default). It cleans pages the same way, but it has no search, so the
+  `firecrawl` search backend skips it with a note rather than reach Firecrawl
+  Cloud; `ultrasearch doctor` names which Firecrawl answered.
 
 The stack is **shared with the sibling skills** (ultrasearch, construct,
 ultradoc): one compose project, one set of containers, one set of volumes. They
@@ -266,7 +275,7 @@ source quota, and `--max-sources` is an opt-in fetch budget that is unset by
 default, so a page the agent deliberately chose is never dropped to make room.
 
 `--search max` is the ceiling: everything below, plus Firecrawl's own `/search`
-in discovery, every recall knob at its limit and `--depth deep`. It wants the
+in discovery (not Firecrawl Local's: it has none), every recall knob at its limit and `--depth deep`. It wants the
 whole container stack up, warns before the run when it is not, and records what
 it lost. It buys **recall, not precision** — excellent on `research`, noisier on
 a heavily-blogged `topic`.

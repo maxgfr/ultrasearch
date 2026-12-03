@@ -86,15 +86,17 @@ instead of restating them.
   gate in this mode** — the mechanical grounding check needs a `REPORT.md` on
   disk, so I1 and I2 rest entirely on you. Cite `[S#]` inline from the streamed
   extracts and never state anything they do not say.
-- **I7 — Containers are the user's call.** The SearXNG and Firecrawl containers
-  are optional: every run works fully without them, and the engine skips them in
-  silence when they are down. Never run `searxng up|down` or `firecrawl
-  up|down`, nor any `docker` / `docker compose` command, on your own initiative.
+- **I7 — Containers are the user's call.** SearXNG and Firecrawl (its Docker
+  stack, or the `firecrawl-local` binary) are optional: every run works fully
+  without them, and the engine skips them in silence when they are down. Never
+  run `searxng up|down` or `firecrawl up|down`, nor any `docker` / `docker
+  compose` / `firecrawl-local` command, on your own initiative.
   Read-only checks are fine: `doctor`, `searxng status`, `firecrawl status`.
   When a container would help, tell the user the command and what it starts —
-  SearXNG: one small container on `:8888`; Firecrawl: Firecrawl plus
-  playwright/redis/rabbitmq/postgres on `:3002`, ~3 GB of images, ~4 GB of RAM —
-  and wait for their explicit yes (or let them run it). Never run `down` on a
+  SearXNG: one small container on `:8888`; Firecrawl: when `firecrawl-local` is
+  on PATH, that one process on `:3002` started with Firecrawl Cloud off, else
+  Firecrawl plus playwright/redis/rabbitmq/postgres on `:3002`, ~3 GB of images,
+  ~4 GB of RAM — and wait for their explicit yes (or let them run it). Never run `down` on a
   container you did not start in this session at the user's request. Never edit
   Docker configuration or any other system service.
 
@@ -253,8 +255,8 @@ node <skill-dir>/scripts/ultrasearch.mjs refcheck --refs <list.txt|thesis.docx|r
 | `render` | `index.html` + `index.md` in the run dir (`--stdout`: `index.md` only, to stdout) | `--run` · `--no-html` · `--no-md` · `--out` (⚠ moves the HTML only) |
 | `check` | nothing; exit ≠ 0 ⇒ ungrounded | `--run` · `--semantic` · `--require-verify` · `--strict-numerals` · `--fail-on-wall` (a cited snippet-only source fails too) · `--min-sources <n>` · `--json`. A cited **wall** always fails. |
 | `modes` | nothing (prints) | `--json`. The live mode → backend-profile map. |
-| `doctor` | nothing (prints) | `--json`. Which optional helpers are live: the SearXNG / Firecrawl containers, the browser rung (which binary, which mode, why it is off) and the PDF ladder. They are skipped in SILENCE when absent, so this is how you learn a container is up but unused, or that a stronger PDF reader is missing. |
-| `searxng` · `firecrawl` | containers | `status` (read-only) · `up` · `down` — **`up` / `down` are user-run only, see I7**: propose the command, never run it on your own initiative. Both are auto-detected on localhost, so a plain `gather` uses them with no flag once they are up. |
+| `doctor` | nothing (prints) | `--json`. Which optional helpers are live: SearXNG, Firecrawl (and which one answers: `firecrawl-local <version>` or `self-hosted`), the browser rung (which binary, which mode, why it is off) and the PDF ladder. They are skipped in SILENCE when absent, so this is how you learn a container is up but unused, or that a stronger PDF reader is missing. |
+| `searxng` · `firecrawl` | containers (Firecrawl: Docker, or the `firecrawl-local` binary when on PATH) | `status` (read-only) · `up` · `down` — **`up` / `down` are user-run only, see I7**: propose the command, never run it on your own initiative. Both are auto-detected on localhost, so a plain `gather` uses them with no flag once they are up. |
 | `browser open <url>` | nothing (opens a window) | Hands a CAPTCHA / anti-bot check a read reported to the **human**: opens the page in the rung's dedicated browser and leaves it open. Never solve it yourself. |
 | `human` | repairs sources in place, same `S#` — exit 2 under `--stdout` | `--run` · `--list` (dry run: the pages that need a person, nothing opened) · `--id S3,S7` · `--timeout <s>` (per page, default 300) · `--json`. Every ⛔ wall and every snippet-only source whose read met a challenge or a sign-in wall, one at a time: the page comes up in the dedicated browser's window, and once the user is past it the text read there repairs the source like `fetch` of a ⛔ source. Prints `repaired` / `still walled` / `timed out` / `skipped` per source. See [Human handoff](#human-handoff). |
 | `brainstorm` | `BRAINSTORM.md` + `.json` (`--stdout`: streams the `.md`) | `--q` · `--mode` · `--out` · `--json`. Route C only. |
@@ -293,7 +295,7 @@ not hand control back mid-retrieval.
    |---|---|---|
    | `light` *(default with a lane)* | almost always | the sweep + the mode's API backends. Primary sources ranked **6, 13, 17…** on a `topic` run. |
    | `full` | your sweep came back thin, or the long tail matters | + the keyless cascade + SearXNG. |
-   | `max` | a `research`/decision run where you want everything — it wants both containers, so ask the user first (I7) | + Firecrawl's `/search`, every knob at its ceiling, `--depth deep`. On a `research` question: 60 sources, SearXNG 19, 10 PDFs through the ladder, papers ranked **1, 3, 5, 6, 7…**. |
+   | `max` | a `research`/decision run where you want everything — it wants both containers, so ask the user first (I7) | + Firecrawl's `/search` (not Firecrawl Local's: it has none), every knob at its ceiling, `--depth deep`. On a `research` question: 60 sources, SearXNG 19, 10 PDFs through the ladder, papers ranked **1, 3, 5, 6, 7…**. |
 
    ⚠ **`max` is recall, not precision.** On a `topic` question about a
    commercially-blogged subject it tripled the pool and pushed the WHATWG spec,
@@ -683,7 +685,8 @@ in `references/operations.md`.
   the dossier and in anything rendered from it. `doctor` shows which converters
   are available (`references/backend-apis.md`).
 - **Extraction quality**: the browser rung above needs no setup. An optional
-  self-hosted Firecrawl (`ultrasearch firecrawl up` — user-run only, see I7) extracts
+  local Firecrawl — the Docker stack, or the `firecrawl-local` binary started with
+  the cloud off (`ultrasearch firecrawl up` — user-run only, see I7) — extracts
   HTML with a real browser instead of the built-in stripper, and re-reads the
   consent-wall / anti-bot pages that would otherwise land as `⚠ snippet only`.
   Zero config — it is used when it answers on `http://localhost:3002` and
