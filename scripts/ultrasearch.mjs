@@ -13300,7 +13300,7 @@ configure({
 });
 
 // src/types.ts
-var VERSION = "1.48.4";
+var VERSION = "1.49.0";
 var ALL_BACKENDS = [
   "searxng",
   "firecrawl",
