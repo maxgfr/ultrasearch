@@ -191,7 +191,10 @@ into **main-content markdown using a real headless browser**. It is keyless
 `firecrawl-local` binary when it is on PATH — one process, no Docker, always
 started with `FIRECRAWL_CLOUD=off` so nothing is passed on to Firecrawl Cloud —
 else the Docker stack. `ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker` pins the
-choice, and `doctor` names the one that answered.
+choice, and `doctor` names the one that answered. When `firecrawl-local` is
+installed, nobody needs to run `up` for it: the first page that needs Firecrawl,
+with nothing answering on the default `:3002`, starts it the same way, cloud off
+(`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it; search and `doctor` never start it).
 
 **What it actually buys, measured** — 14 varied documentation pages, self-hosted,
 against the built-in reader: median **235 ms → 693 ms** per page (**≈3× slower**)
@@ -210,7 +213,9 @@ default — the built-in reader is not a fallback of last resort, it is adequate
 for most pages.
 
 Bringing the stack up is the user's decision (SKILL.md I7): propose the command
-and its cost, then wait for an explicit yes — or let the user run it.
+and its cost, then wait for an explicit yes — or let the user run it. Firecrawl
+Local starting itself on first use involves no agent action and changes none of
+this: never run `firecrawl up|down`, nor install anything, on your own initiative.
 
 ```
 ultrasearch firecrawl up

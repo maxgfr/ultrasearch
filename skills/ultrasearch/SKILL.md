@@ -91,6 +91,11 @@ instead of restating them.
   without them, and the engine skips them in silence when they are down. Never
   run `searxng up|down` or `firecrawl up|down`, nor any `docker` / `docker
   compose` / `firecrawl-local` command, on your own initiative.
+  One start involves no action of yours: when `firecrawl-local` is installed,
+  the engine starts it itself on `:3002`, cloud off, the first time a page needs
+  Firecrawl and nothing answers there (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0`
+  disables it). That changes nothing for you — still never run `firecrawl
+  up|down`, nor install anything, on your own initiative.
   Read-only checks are fine: `doctor`, `searxng status`, `firecrawl status`.
   When a container would help, tell the user the command and what it starts —
   SearXNG: one small container on `:8888`; Firecrawl: when `firecrawl-local` is
@@ -255,8 +260,8 @@ node <skill-dir>/scripts/ultrasearch.mjs refcheck --refs <list.txt|thesis.docx|r
 | `render` | `index.html` + `index.md` in the run dir (`--stdout`: `index.md` only, to stdout) | `--run` · `--no-html` · `--no-md` · `--out` (⚠ moves the HTML only) |
 | `check` | nothing; exit ≠ 0 ⇒ ungrounded | `--run` · `--semantic` · `--require-verify` · `--strict-numerals` · `--fail-on-wall` (a cited snippet-only source fails too) · `--min-sources <n>` · `--json`. A cited **wall** always fails. |
 | `modes` | nothing (prints) | `--json`. The live mode → backend-profile map. |
-| `doctor` | nothing (prints) | `--json`. Which optional helpers are live: SearXNG, Firecrawl (and which one answers: `firecrawl-local <version>` or `self-hosted`), the browser rung (which binary, which mode, why it is off) and the PDF ladder. They are skipped in SILENCE when absent, so this is how you learn a container is up but unused, or that a stronger PDF reader is missing. |
-| `searxng` · `firecrawl` | containers (Firecrawl: Docker, or the `firecrawl-local` binary when on PATH) | `status` (read-only) · `up` · `down` — **`up` / `down` are user-run only, see I7**: propose the command, never run it on your own initiative. Both are auto-detected on localhost, so a plain `gather` uses them with no flag once they are up. |
+| `doctor` | nothing (prints) | `--json`. Which optional helpers are live: SearXNG, Firecrawl (and which one answers: `firecrawl-local <version>` or `self-hosted`, and whether Firecrawl Local starts itself on first use), the browser rung (which binary, which mode, why it is off) and the PDF ladder. They are skipped in SILENCE when absent, so this is how you learn a container is up but unused, or that a stronger PDF reader is missing. |
+| `searxng` · `firecrawl` | containers (Firecrawl: Docker, or the `firecrawl-local` binary when on PATH) | `status` (read-only) · `up` · `down` — **`up` / `down` are user-run only, see I7**: propose the command, never run it on your own initiative. Both are auto-detected on localhost, so a plain `gather` uses them with no flag once they are up; an installed `firecrawl-local` starts itself on first use (I7). |
 | `browser open <url>` | nothing (opens a window) | Hands a CAPTCHA / anti-bot check a read reported to the **human**: opens the page in the rung's dedicated browser and leaves it open. Never solve it yourself. |
 | `human` | repairs sources in place, same `S#` — exit 2 under `--stdout` | `--run` · `--list` (dry run: the pages that need a person, nothing opened) · `--id S3,S7` · `--timeout <s>` (per page, default 300) · `--json`. Every ⛔ wall and every snippet-only source whose read met a challenge or a sign-in wall, one at a time: the page comes up in the dedicated browser's window, and once the user is past it the text read there repairs the source like `fetch` of a ⛔ source. Prints `repaired` / `still walled` / `timed out` / `skipped` per source. See [Human handoff](#human-handoff). |
 | `brainstorm` | `BRAINSTORM.md` + `.json` (`--stdout`: streams the `.md`) | `--q` · `--mode` · `--out` · `--json`. Route C only. |
@@ -690,7 +695,9 @@ in `references/operations.md`.
   HTML with a real browser instead of the built-in stripper, and re-reads the
   consent-wall / anti-bot pages that would otherwise land as `⚠ snippet only`.
   Zero config — it is used when it answers on `http://localhost:3002` and
-  silently skipped when it does not (`--firecrawl <url>`, or `off` to disable).
+  silently skipped when it does not (`--firecrawl <url>`, or `off` to disable);
+  an installed `firecrawl-local` starts itself there on first use, cloud off
+  (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` to disable).
   Its markdown is richer, so extracts hit the depth cap sooner.
 - **Cost**: `--depth` sets every retrieval cap at once (`references/modes.md`).
   The on-disk fetch cache is **on by default** — `--no-cache` forces an all-live

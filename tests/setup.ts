@@ -19,6 +19,15 @@ process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 // explicit base (`{ firecrawl: "http://fc.test" }`), which overrides this.
 process.env.ULTRASEARCH_FIRECRAWL = "off";
 
+// A page that wants Firecrawl on the default base starts Firecrawl Local when
+// `firecrawl-local` is on PATH — a real, detached server, from the developer's
+// PATH. Never from a suite: the tests that unset ULTRASEARCH_FIRECRAWL to reach
+// the default base must find nothing there, not a server they started. And
+// `firecrawl up|down|status` picks that same binary in `auto`, so the suite pins
+// the Docker stack; tests/services.test.ts sets `auto` where it means to.
+process.env.ULTRASEARCH_FIRECRAWL_AUTOSTART = "0";
+process.env.ULTRASEARCH_FIRECRAWL_ENGINE = "docker";
+
 // SearXNG now defaults to http://localhost:8888 behind the same kind of probe,
 // so it needs the same treatment for the same reason: a stubbed fetch would make
 // the probe succeed and every discovery test would route through a fake SearXNG.

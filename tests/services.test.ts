@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeServices, formatServices, describeServices, stackControl } from "../src/services.js";
 import { resetSearxngProbeCache } from "../src/backends/searxng.js";
+import { resetFirecrawlProbeCache } from "../src/engine.js";
 import { installFetchMock } from "./fetchmock.js";
 
 // Stack tests point ULTRA_STACK_CACHE_DIR (pid file, compose files) at a fresh
@@ -116,6 +117,104 @@ describe("probeServices", () => {
   });
 });
 
+// Firecrawl Local starts itself on first use — but only when a page needs it,
+// never from `doctor`. What doctor owes is the state: would a page start it here,
+// and if not, why; and whether the server that answers is one a page started.
+describe("probeServices — Firecrawl Local auto-start", () => {
+  const refused = () =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      }),
+    );
+  // The default base (no --firecrawl, no ULTRASEARCH_FIRECRAWL): the only one
+  // auto-start ever applies to. Its probe verdict is memoised, so reset it.
+  const onDefaultBase = () => {
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL", "");
+    resetFirecrawlProbeCache();
+  };
+  afterEach(() => resetFirecrawlProbeCache());
+
+  it("says a page would start firecrawl-local when it is on PATH and nothing answers", async () => {
+    onDefaultBase();
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_AUTOSTART", "1");
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_ENGINE", "auto");
+    refused();
+    const [row] = await probeServices({}, ["firecrawl"], { has: (cmd) => cmd === "firecrawl-local" });
+    expect(row).toMatchObject({ ok: false, autostart: { enabled: true, binary: true } });
+    expect(row!.autostart).not.toHaveProperty("why");
+    expect(row!.detail).toMatch(/firecrawl up`/);
+    expect(row!.detail).toMatch(/auto-start on — firecrawl-local starts on first use when nothing answers, cloud off$/);
+  });
+
+  it("says auto-start is on but has nothing to start when the binary is not on PATH", async () => {
+    onDefaultBase();
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_AUTOSTART", "1");
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_ENGINE", "auto");
+    refused();
+    const [row] = await probeServices({}, ["firecrawl"], { has: () => false });
+    expect(row!.autostart).toEqual({ enabled: true, binary: false });
+    expect(row!.detail).toMatch(/auto-start on, but firecrawl-local is not on PATH$/);
+  });
+
+  it("names the setting that turned auto-start off", async () => {
+    onDefaultBase();
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_AUTOSTART", "0");
+    refused();
+    const [row] = await probeServices({}, ["firecrawl"], { has: () => true });
+    expect(row!.autostart).toEqual({ enabled: false, why: "ULTRASEARCH_FIRECRAWL_AUTOSTART=0", binary: true });
+    expect(row!.detail).toMatch(/auto-start off — ULTRASEARCH_FIRECRAWL_AUTOSTART=0$/);
+
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_AUTOSTART", "1");
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_ENGINE", "docker");
+    resetFirecrawlProbeCache();
+    const [docker] = await probeServices({}, ["firecrawl"], { has: () => true });
+    expect(docker!.autostart).toMatchObject({ enabled: false, why: "ULTRASEARCH_FIRECRAWL_ENGINE=docker" });
+  });
+
+  it("keeps a named base out of auto-start, in the JSON and not in the line", async () => {
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_AUTOSTART", "1");
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_ENGINE", "auto");
+    refused();
+    const [row] = await probeServices({ firecrawl: nextFc() }, ["firecrawl"], { has: () => true });
+    expect(row!.autostart).toMatchObject({ enabled: false, binary: true });
+    expect(row!.autostart!.why).toMatch(/a base was named \(--firecrawl \/ ULTRASEARCH_FIRECRAWL\)/);
+    expect(row!.detail).not.toMatch(/auto-start/);
+  });
+
+  it("says when the Firecrawl Local that answers was started on first use", async () => {
+    onDefaultBase();
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_AUTOSTART", "1");
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_ENGINE", "auto");
+    // The pid file the engine shares with `firecrawl up`: `auto` on its second
+    // line marks a server started on first use.
+    const cache = stackCacheDir();
+    vi.stubEnv("ULTRASEARCH_CACHE_DIR", cache);
+    mkdirSync(join(cache, "firecrawl-local"), { recursive: true });
+    writeFileSync(join(cache, "firecrawl-local", "serve.pid"), "4242\nauto\n");
+    installFetchMock((url) =>
+      url.endsWith("/health")
+        ? { body: JSON.stringify({ status: "ok", engine: "firecrawl-local", version: "0.1.1" }), contentType: "application/json" }
+        : // The root, in plain text: an unnamed base must look like Firecrawl to count.
+          { body: "SCRAPERS-JS: Hello, world! K8s!", contentType: "text/plain" },
+    );
+    const deps = { has: () => true, commandOf: (pid: number) => (pid === 4242 ? "firecrawl-local serve --port 3002" : undefined) };
+    const [row] = await probeServices({}, ["firecrawl"], deps);
+    expect(row).toMatchObject({ ok: true, engine: "firecrawl-local 0.1.1", autoStarted: true });
+    expect(row!.detail).toMatch(
+      /^answering at http:\/\/localhost:3002 \(firecrawl-local 0\.1\.1, no \/search, started by ultrasearch on first use\) · auto-start on/,
+    );
+
+    // Started by `firecrawl up` instead: one line in the pid file, no flag.
+    writeFileSync(join(cache, "firecrawl-local", "serve.pid"), "4242\n");
+    resetFirecrawlProbeCache();
+    const [byUp] = await probeServices({}, ["firecrawl"], deps);
+    expect(byUp).not.toHaveProperty("autoStarted");
+    expect(byUp!.detail).not.toMatch(/first use\)/);
+  });
+});
+
 describe("formatServices", () => {
   it("marks each row and aligns the names into a readable column", () => {
     const out = formatServices([
@@ -205,6 +304,7 @@ describe("container lifecycle", () => {
   // process, no Docker — and always with Firecrawl Cloud switched off.
   it("starts firecrawl-local with the cloud off when the binary is on PATH", () => {
     vi.stubEnv("ULTRA_STACK_CACHE_DIR", stackCacheDir());
+    vi.stubEnv("ULTRASEARCH_FIRECRAWL_ENGINE", "auto"); // tests/setup.ts pins docker
     const calls: string[][] = [];
     const spawned: { cmd: string; args: string[]; cloud?: string }[] = [];
     let probes = 0;

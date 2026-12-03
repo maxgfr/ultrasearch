@@ -5,7 +5,7 @@ import { FileHandle } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { Server } from 'node:http';
 
-declare const ENGINE_VERSION = "1.40.1";
+declare const ENGINE_VERSION = "1.41.0";
 
 interface Brand {
     /** Human-readable engine consumer, used in notes and diagnostics. */
@@ -2222,6 +2222,186 @@ interface MarkdownOptions {
  */
 declare function htmlToMarkdown(html: string, opts?: MarkdownOptions): string;
 
+declare const COMPOSE_YAML = "# Optional, fully-local, no-API-key stack for a semantic mode, web\n# search and content extraction. Start it with `{{CLI}} semantic up` (or\n# `docker compose --profile all up -d`). The published bundle stays\n# dependency-free \u2014 it only speaks HTTP to these containers on localhost;\n# nothing here is required for Tier-1 retrieval.\n#\n# Profiles let you start subsets:\n#   --profile semantic  \u2192 qdrant + ollama (vector search)\n#   --profile search    \u2192 searxng (web discovery)\n#   --profile all       \u2192 everything above\n#   --profile extract   \u2192 firecrawl (content cleaning; `{{CLI}} firecrawl up`)\n# \u2500\u2500 One stack, however many tools use it \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n# Any tool needing SearXNG or Firecrawl binds the SAME host ports. Run two from\n# separate compose projects and only one can ever be up: the second fails with\n# \"port is already allocated\", after leaving its sidecars running.\n#\n# So this file uses one fixed project name, one set of container names and one\n# set of volumes. A second tool bringing the stack up is a no-op against the\n# containers already running, and the whole thing costs one machine's worth of\n# RAM rather than one per tool.\n#\n# WARNING: any tool shipping its own copy of these service blocks must keep them\n# byte-identical. Docker compares the RESOLVED config, so a divergence makes an\n# up from one recreate the other's running containers.\n\nname: skills\n\nservices:\n  # Vector database \u2014 Apache-2.0, self-hosted, no key.\n  qdrant:\n    image: qdrant/qdrant:v1.18.2\n    container_name: skills-qdrant\n    ports:\n      - \"127.0.0.1:6333:6333\"\n    volumes:\n      - qdrant:/qdrant/storage\n    restart: unless-stopped\n    profiles: [\"semantic\", \"all\"]\n    healthcheck:\n      # The image ships no curl/wget \u2014 probe the REST port over bash's /dev/tcp.\n      test: [\"CMD-SHELL\", \"bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 15s\n\n  # Local embedding server \u2014 no key, no data leaves the machine. Pull the model\n  # once: `docker compose exec ollama ollama pull nomic-embed-text`\n  # (`{{CLI}} semantic up` does this for you).\n  ollama:\n    image: ollama/ollama:0.30.7\n    container_name: skills-ollama\n    ports:\n      - \"127.0.0.1:11434:11434\"\n    volumes:\n      - ollama:/root/.ollama\n    restart: unless-stopped\n    profiles: [\"semantic\", \"all\"]\n    healthcheck:\n      test: [\"CMD\", \"ollama\", \"list\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 15s\n\n  # Self-hosted metasearch for keyless web discovery. JSON output is enabled in\n  # docker/searxng/settings.yml so the engine can be queried programmatically.\n  # Also backs Firecrawl's keyless /search through SEARXNG_ENDPOINT.\n  searxng:\n    image: searxng/searxng:2026.6.11-a1490676e\n    container_name: skills-searxng\n    ports:\n      - \"127.0.0.1:8888:8080\"\n    environment:\n      - SEARXNG_BASE_URL=http://localhost:8888/\n    volumes:\n      - ./docker/searxng:/etc/searxng:rw\n    restart: unless-stopped\n    profiles: [\"search\", \"all\"]\n    healthcheck:\n      # busybox wget is in the image; /healthz answers on the container port.\n      test: [\"CMD-SHELL\", \"wget -qO- http://localhost:8080/healthz || exit 1\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 15s\n\n  # Self-hosted Firecrawl \u2014 keyless content cleaning. Fetches a page with a real\n  # browser and returns main-content markdown, which beats the built-in regex\n  # HTML stripper on nav/cookie chrome and is the only way JS-rendered pages\n  # yield any text at all. Keyless because USE_DB_AUTHENTICATION=false; see\n  # docker/firecrawl/firecrawl.env for the tunables.\n  #\n  # Deliberately NOT in the \"all\" profile: it is ~3 GB of images and 5\n  # containers, and `{{CLI}} semantic up` must stay cheap.\n  #\n  #   docker compose --profile search --profile extract up -d --wait\n  firecrawl:\n    image: ghcr.io/firecrawl/firecrawl:2.10.5@sha256:8ce1af201332e1de046d70d5d516fbfe7f0f6229820d271d880873eeca531ea6\n    container_name: skills-firecrawl\n    ports:\n      - \"127.0.0.1:3002:3002\"\n    env_file:\n      - ./docker/firecrawl/firecrawl.env\n    environment:\n      # Wiring lives here; tunables live in the env file above.\n      - HOST=0.0.0.0\n      - PORT=3002\n      - ENV=local\n      - REDIS_URL=redis://firecrawl-redis:6379\n      - REDIS_RATE_LIMIT_URL=redis://firecrawl-redis:6379\n      - PLAYWRIGHT_MICROSERVICE_URL=http://firecrawl-playwright:3000/scrape\n      - POSTGRES_HOST=firecrawl-postgres\n      - NUQ_RABBITMQ_URL=amqp://firecrawl-rabbitmq:5672\n      # Keeps /search keyless by delegating to the searxng service above.\n      # Unreachable when the `search` profile is down \u2014 Firecrawl then falls\n      # back to DuckDuckGo on its own.\n      - SEARXNG_ENDPOINT=http://searxng:8080\n    command: node dist/src/harness.js --start-docker\n    depends_on:\n      firecrawl-redis:\n        condition: service_started\n      firecrawl-playwright:\n        condition: service_started\n      firecrawl-postgres:\n        condition: service_started\n      firecrawl-rabbitmq:\n        condition: service_healthy\n    restart: unless-stopped\n    profiles: [\"extract\"]\n    # The image ships no curl/wget, but it is a Node image \u2014 probe with node.\n    healthcheck:\n      test: [\"CMD\", \"node\", \"-e\", \"fetch('http://127.0.0.1:3002/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))\"]\n      interval: 15s\n      timeout: 5s\n      retries: 10\n      start_period: 60s\n    # Trimmed for a 16 GB laptop; upstream asks for 4 CPU / 8 GB. Measured at\n    # 2.3 GB steady under 5 concurrent scrapes, so 3 GB was too tight a cap \u2014\n    # MAX_RAM=0.8 in the env file makes Firecrawl self-throttle at ~3.2 GB.\n    cpus: 2.0\n    mem_limit: 4g\n    memswap_limit: 4g\n\n  # Headless-browser sidecar \u2014 this is what makes JS-rendered pages extractable.\n  firecrawl-playwright:\n    image: ghcr.io/firecrawl/playwright-service:latest@sha256:8c50add7293201e575110e6c7489fa383a9dfc46f168936526a458e06ffc5c28\n    container_name: skills-firecrawl-playwright\n    environment:\n      - PORT=3000\n      - BLOCK_MEDIA=true\n      - MAX_CONCURRENT_PAGES=4\n    restart: unless-stopped\n    profiles: [\"extract\"]\n    cpus: 1.5\n    mem_limit: 2g\n    memswap_limit: 2g\n    tmpfs:\n      - /tmp/.cache:noexec,nosuid,size=512m\n\n  firecrawl-redis:\n    image: redis:alpine\n    container_name: skills-firecrawl-redis\n    command: redis-server --bind 0.0.0.0\n    restart: unless-stopped\n    profiles: [\"extract\"]\n\n  firecrawl-rabbitmq:\n    image: rabbitmq:3-management\n    container_name: skills-firecrawl-rabbitmq\n    restart: unless-stopped\n    profiles: [\"extract\"]\n    healthcheck:\n      test: [\"CMD\", \"rabbitmq-diagnostics\", \"-q\", \"check_running\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n      start_period: 20s\n\n  firecrawl-postgres:\n    image: ghcr.io/firecrawl/nuq-postgres:latest@sha256:aed86f62858f29bd971abddcdeb301c12888098d2cf5d33c1ba42b053bc460f6\n    container_name: skills-firecrawl-postgres\n    environment:\n      - POSTGRES_USER=postgres\n      - POSTGRES_PASSWORD=postgres\n      - POSTGRES_DB=postgres\n    volumes:\n      - firecrawl_pg:/var/lib/postgresql/data\n    restart: unless-stopped\n    profiles: [\"extract\"]\n\nvolumes:\n  qdrant:\n  ollama:\n  firecrawl_pg:\n";
+declare const SEARXNG_SETTINGS_YAML = "# Minimal SearXNG config for keyless, self-hosted web discovery. The important\n# bit is enabling the JSON output format so the CLI can query it\n# programmatically (`/search?format=json`) \u2014 most PUBLIC instances disable it,\n# which is why a local one ships here.\n#\n# The service names and ports below are deliberately stable, so several tools on\n# one machine share a single container rather than each starting their own.\nuse_default_settings: true\n\nserver:\n  # Override with a real random secret if you expose this beyond localhost.\n  secret_key: \"searxng-local-dev-change-me\"\n  # The limiter/bot-detection middleware answers 403 to format=json requests.\n  limiter: false\n  image_proxy: false\n\nsearch:\n  safe_search: 0\n  autocomplete: \"\"\n  formats:\n    - html\n    - json\n";
+declare const FIRECRAWL_ENV = "# Tunables for the self-hosted Firecrawl stack (docker compose --profile extract).\n# Wiring (hostnames, ports, SEARXNG_ENDPOINT) lives in docker-compose.yml and\n# overrides anything set here.\n\n# THIS is what makes the API keyless. Turning it on would require a Supabase\n# project; there is no reason to for a localhost stack.\nUSE_DB_AUTHENTICATION=false\n\n# Firecrawl's Rust PDF extractor, which is OFF by default upstream. Without it\n# Firecrawl falls back to pdf-parse (JS) for PDFs. Still keyless: this is the\n# local Rust path, not the MinerU / Fire PDF routes, which need API credentials.\n# Reached as a rung of the PDF ladder when the built-in reader finds no text.\nPDF_RUST_EXTRACT_ENABLE=true\n\n# Postgres credentials for the bundled nuq-postgres container. It is not\n# published on a host port, so these never leave the compose network.\nPOSTGRES_USER=postgres\nPOSTGRES_PASSWORD=postgres\nPOSTGRES_DB=postgres\nPOSTGRES_PORT=5432\n\n# Admin queue dashboard at http://localhost:3002/admin/CHANGEME/queues\nBULL_AUTH_KEY=CHANGEME\n\n# Concurrency, trimmed for a laptop. Upstream defaults are 8/5/5/10 and assume\n# a 4-CPU / 8-GB box; these keep the stack near ~4 GB total.\nNUM_WORKERS_PER_QUEUE=2\nMAX_CONCURRENT_JOBS=3\nBROWSER_POOL_SIZE=2\nCRAWL_CONCURRENT_REQUESTS=4\n\n# Back off before the host runs out of headroom.\nMAX_CPU=0.8\nMAX_RAM=0.8\n\nLOGGING_LEVEL=info\n";
+/**
+ * The embedded assets with `{{CLI}}` resolved to the consumer's command.
+ *
+ * The templates name a tool in their comments, and the tool they name is
+ * whoever wrote the file out — not this engine. A vendored copy that told the
+ * reader to run `webindex semantic up` would be naming a binary they do not
+ * have. Substituted at CALL time, per the lazy rule in src/brand.ts.
+ */
+declare function renderAsset(template: string): string;
+/**
+ * Write the stack out under the cache dir's `compose/` (rewriting only what
+ * changed, so an upgrade refreshes it) and return the compose file's path. The
+ * SearXNG settings and the Firecrawl env file sit at the `./docker/...` paths
+ * the compose file names relative to itself.
+ */
+declare function ensureComposeMaterialized(): string;
+/** What one `docker` invocation produced. Mirrors the shape a caller can act on. */
+interface StackRun {
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+    /** The binary was not on PATH — a different problem from a non-zero exit. */
+    missing?: boolean;
+    /** It was killed at its budget — the one failure a longer budget fixes. */
+    timedOut?: boolean;
+}
+/**
+ * The two host effects `stackControl` needs, injectable so its orchestration is
+ * unit-testable without a Docker daemon. Both default to the real thing.
+ */
+interface StackDeps {
+    run?: (cmd: string, args: string[], opts: {
+        timeoutMs: number;
+        capture?: boolean;
+    }) => StackRun;
+    has?: (cmd: string) => boolean;
+    /**
+     * Firecrawl Local only. Start `cmd args` detached, in its own process group,
+     * with stdout and stderr appended to `logPath`: its pid, or why it did not start.
+     */
+    spawnDetached?: (cmd: string, args: string[], opts: {
+        env: NodeJS.ProcessEnv;
+        logPath: string;
+    }) => {
+        pid?: number;
+        error?: string;
+    };
+    /**
+     * Firecrawl Local only. `GET url` until something answers or `waitMs` has
+     * passed (0: one attempt): what answered, or undefined when nothing did.
+     * Synchronous, because stackControl is.
+     */
+    probe?: (url: string, waitMs: number) => LocalProbe | undefined;
+    /** Firecrawl Local only. Ask `pid` to stop (SIGTERM); false when there is no such process. */
+    kill?: (pid: number) => boolean;
+    /** Firecrawl Local only. The command line `pid` runs, or undefined when no process has it. */
+    commandOf?: (pid: number) => string | undefined;
+}
+/** What answered one HTTP probe of the Firecrawl port. */
+interface LocalProbe {
+    status: number;
+    contentType?: string | null;
+    body: string;
+}
+interface StackResult {
+    /** Ready to print. Multi-line for `up`, which reports what to do next. */
+    message: string;
+    code: number;
+}
+type StackAction = "up" | "down" | "status";
+/** The embedding model the `ollama` service is expected to serve. */
+declare function embedModel(): string;
+/** The services this stack knows how to drive. */
+declare const STACK_SERVICES: string[];
+/** Which compose profiles each service needs. */
+declare const SERVICE_PROFILES: Record<string, string[]>;
+/**
+ * Run `docker compose` for a service, against the embedded stack.
+ *
+ * Materialises the compose file first, so this works from any install — a
+ * global npm install, a Homebrew cellar, a vendored bundle — and not only from
+ * a checkout with docker-compose.yml beside the source. That last assumption is
+ * what made the equivalent command fail for everyone who installed the tool
+ * rather than cloned it.
+ *
+ * Never throws. Every failure comes back as a message and a non-zero code,
+ * because not having Docker is a normal state for this tool: everything the
+ * stack provides is optional and degrades to a note.
+ */
+declare function stackControl(service: string | string[], action: string, deps?: StackDeps): StackResult;
+/**
+ * Which Firecrawl `firecrawl up|down|status` drives: `<PREFIX>_FIRECRAWL_ENGINE`
+ * = `local` (Firecrawl Local), `docker` (the self-hosted stack), or `auto` —
+ * the default — which is local while a Firecrawl Local this engine started
+ * still runs, or when `firecrawl-local` is on PATH, and docker otherwise.
+ */
+declare function firecrawlStackEngine(deps?: StackDeps): "local" | "docker" | {
+    error: string;
+};
+/**
+ * The pid of the Firecrawl Local this engine started, while it still runs —
+ * or undefined: no pid file, or its process is gone or is something else now.
+ * What `doctor` reads to say the instance it sees runs with the cloud off.
+ */
+declare function firecrawlLocalPid(deps?: StackDeps): number | undefined;
+/**
+ * True when the Firecrawl Local this engine started, still running, was
+ * started on first use (see autostartFirecrawlLocal) rather than by
+ * `firecrawl up`. What `doctor` reads to say which.
+ */
+declare function firecrawlLocalAutoStarted(deps?: StackDeps): boolean;
+/** The host effects of an auto-start, injectable so it is testable without the binary. */
+interface AutostartDeps {
+    has?: (cmd: string) => boolean;
+    spawnDetached?: StackDeps["spawnDetached"];
+    commandOf?: StackDeps["commandOf"];
+    /** One GET of `url`, short: what answered, or undefined when nothing did. */
+    health?: (url: string) => Promise<LocalProbe | undefined>;
+    /** Whether `pid` still runs. */
+    alive?: (pid: number) => boolean;
+    /** How long to wait for /health after a start (default 3 s). */
+    waitMs?: number;
+    /** How often /health is asked while waiting (default 100 ms). */
+    pollMs?: number;
+}
+/** What an auto-start attempt left behind. */
+interface AutostartResult {
+    /** Something answers on the Firecrawl port now: the caller should probe it again. */
+    answered: boolean;
+    /** The pid of the server this attempt started, when it started one. */
+    pid?: number;
+    /** Why nothing answers, when nothing does. Never printed by the engine. */
+    why?: string;
+}
+/** Test seam: forget the last auto-start attempt. */
+declare function resetFirecrawlAutostart(): void;
+/**
+ * Whether Firecrawl Local may be started on first use: `<PREFIX>_FIRECRAWL_AUTOSTART`
+ * (default on; `0`, `off`, `false`, `no` turn it off), and not when
+ * `<PREFIX>_FIRECRAWL_ENGINE` is `docker` or not a known engine. Says nothing
+ * of the base or the binary — those are the caller's and the attempt's.
+ */
+declare function firecrawlAutostartSetting(): {
+    enabled: true;
+} | {
+    enabled: false;
+    why: string;
+};
+/** What `doctor` says of auto-start: whether it is on, and whether it could start anything. */
+declare function firecrawlAutostartState(deps?: Pick<AutostartDeps, "has">): {
+    enabled: boolean;
+    why?: string;
+    binary: boolean;
+};
+/**
+ * Start Firecrawl Local because a page needs Firecrawl now and nothing answers
+ * on the default base. Called by the engine only on that base (see
+ * `firecrawlReady` in firecrawl.ts), never by `doctor` or search.
+ *
+ * Starts exactly what `firecrawl up` starts — `firecrawl-local serve --port 3002`,
+ * detached, FIRECRAWL_CLOUD=off, pid and log under the cache dir — records in
+ * the pid file that it was started on first use, and waits for `/health` at
+ * most 3 s without blocking the event loop. A server that has not answered by
+ * then is left running (it is recorded, and the next probe finds it).
+ *
+ * Safe across processes: the pid file is claimed with an exclusive create
+ * before anything is spawned, so of two processes racing only one starts a
+ * server and the other waits for its /health. A server started elsewhere
+ * (`firecrawl up` in another shell, a Local someone runs by hand) wins the port
+ * from ours: ours fails to bind and exits, the claim is released, and the
+ * caller probes again and uses the winner. Nothing here ever signals a process.
+ *
+ * Memoised: one attempt per 30 s window, a failure included. Never throws, and
+ * prints nothing — `why` is for the caller, which surfaces nothing on success.
+ */
+declare function autostartFirecrawlLocal(deps?: AutostartDeps): Promise<AutostartResult>;
+
 declare const FIRECRAWL_DEFAULT_BASE = "http://localhost:3002";
 interface FirecrawlOptions {
     /** `--firecrawl <url>`; "off" disables Firecrawl entirely. */
@@ -2376,6 +2556,28 @@ declare function looksLikeFirecrawl(contentType: string | null, body: string): b
  * a single shot.
  */
 declare function probeFirecrawl(base: string, explicit?: boolean): Promise<boolean>;
+/** What `firecrawlReady` may be told besides the base. */
+interface FirecrawlReadyOptions extends FirecrawlOptions {
+    /** False: never start anything, only probe. For a read that will not use Firecrawl anyway (a guarded fetch). */
+    autostart?: boolean;
+}
+/**
+ * Is Firecrawl usable at `base` now? The availability probe, and — when it
+ * finds nothing on the DEFAULT base (no `--firecrawl`, no `<PREFIX>_FIRECRAWL`)
+ * and `firecrawl-local` is installed — Firecrawl Local started first, the way
+ * `firecrawl up` starts it (cloud off, port 3002, the shared pid file), then
+ * probed again. `<PREFIX>_FIRECRAWL_AUTOSTART=0` or
+ * `<PREFIX>_FIRECRAWL_ENGINE=docker` turns the start off (see
+ * autostartFirecrawlLocal in stack.ts, which also memoises the attempt: one
+ * per 30 s, a failure included).
+ *
+ * Asked by the places that are about to USE Firecrawl: a page scrape, the
+ * crawl hand-off, and the cache's guess at which extractor will answer — so
+ * the guess and the fetch agree. Not by search (Local has no search) nor by
+ * `doctor` (read-only): those call `probeFirecrawl`. Never throws, never
+ * prints; a start that fails is the same as no Firecrawl.
+ */
+declare function firecrawlReady(base: string, opts?: FirecrawlReadyOptions, start?: () => Promise<AutostartResult>): Promise<boolean>;
 /** The API prefix in use for `base`: `/v2` until a 404 proves it is `/v1`. */
 declare function apiPrefix(base: string): string;
 /** A page as Firecrawl returned it: main-content markdown plus provenance. */
@@ -2422,7 +2624,8 @@ interface ScrapeAttempt {
  * Scrape one URL through Firecrawl, returning the cleaned markdown or the
  * reason it could not. A single `/scrape` call — never `/batch/scrape`, which is
  * an async job + polling protocol not worth the complexity for one page.
- * Returns `{}` (silently) when Firecrawl is disabled or unreachable.
+ * Returns `{}` (silently) when Firecrawl is disabled or unreachable. On the
+ * default base with `firecrawl-local` installed, starts it first (firecrawlReady).
  */
 declare function scrapeViaFirecrawl(url: string, opts?: FirecrawlOptions): Promise<ScrapeAttempt>;
 /** What `searchViaFirecrawl` may be told besides the base. */
@@ -3882,115 +4085,6 @@ declare function searchViaSearxng(query: string, opts?: SearchOptions): Promise<
  */
 declare function search(query: string, opts?: SearchOptions): Promise<SearchResult>;
 
-declare const COMPOSE_YAML = "# Optional, fully-local, no-API-key stack for a semantic mode, web\n# search and content extraction. Start it with `{{CLI}} semantic up` (or\n# `docker compose --profile all up -d`). The published bundle stays\n# dependency-free \u2014 it only speaks HTTP to these containers on localhost;\n# nothing here is required for Tier-1 retrieval.\n#\n# Profiles let you start subsets:\n#   --profile semantic  \u2192 qdrant + ollama (vector search)\n#   --profile search    \u2192 searxng (web discovery)\n#   --profile all       \u2192 everything above\n#   --profile extract   \u2192 firecrawl (content cleaning; `{{CLI}} firecrawl up`)\n# \u2500\u2500 One stack, however many tools use it \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n# Any tool needing SearXNG or Firecrawl binds the SAME host ports. Run two from\n# separate compose projects and only one can ever be up: the second fails with\n# \"port is already allocated\", after leaving its sidecars running.\n#\n# So this file uses one fixed project name, one set of container names and one\n# set of volumes. A second tool bringing the stack up is a no-op against the\n# containers already running, and the whole thing costs one machine's worth of\n# RAM rather than one per tool.\n#\n# WARNING: any tool shipping its own copy of these service blocks must keep them\n# byte-identical. Docker compares the RESOLVED config, so a divergence makes an\n# up from one recreate the other's running containers.\n\nname: skills\n\nservices:\n  # Vector database \u2014 Apache-2.0, self-hosted, no key.\n  qdrant:\n    image: qdrant/qdrant:v1.18.2\n    container_name: skills-qdrant\n    ports:\n      - \"127.0.0.1:6333:6333\"\n    volumes:\n      - qdrant:/qdrant/storage\n    restart: unless-stopped\n    profiles: [\"semantic\", \"all\"]\n    healthcheck:\n      # The image ships no curl/wget \u2014 probe the REST port over bash's /dev/tcp.\n      test: [\"CMD-SHELL\", \"bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 15s\n\n  # Local embedding server \u2014 no key, no data leaves the machine. Pull the model\n  # once: `docker compose exec ollama ollama pull nomic-embed-text`\n  # (`{{CLI}} semantic up` does this for you).\n  ollama:\n    image: ollama/ollama:0.30.7\n    container_name: skills-ollama\n    ports:\n      - \"127.0.0.1:11434:11434\"\n    volumes:\n      - ollama:/root/.ollama\n    restart: unless-stopped\n    profiles: [\"semantic\", \"all\"]\n    healthcheck:\n      test: [\"CMD\", \"ollama\", \"list\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 15s\n\n  # Self-hosted metasearch for keyless web discovery. JSON output is enabled in\n  # docker/searxng/settings.yml so the engine can be queried programmatically.\n  # Also backs Firecrawl's keyless /search through SEARXNG_ENDPOINT.\n  searxng:\n    image: searxng/searxng:2026.6.11-a1490676e\n    container_name: skills-searxng\n    ports:\n      - \"127.0.0.1:8888:8080\"\n    environment:\n      - SEARXNG_BASE_URL=http://localhost:8888/\n    volumes:\n      - ./docker/searxng:/etc/searxng:rw\n    restart: unless-stopped\n    profiles: [\"search\", \"all\"]\n    healthcheck:\n      # busybox wget is in the image; /healthz answers on the container port.\n      test: [\"CMD-SHELL\", \"wget -qO- http://localhost:8080/healthz || exit 1\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 15s\n\n  # Self-hosted Firecrawl \u2014 keyless content cleaning. Fetches a page with a real\n  # browser and returns main-content markdown, which beats the built-in regex\n  # HTML stripper on nav/cookie chrome and is the only way JS-rendered pages\n  # yield any text at all. Keyless because USE_DB_AUTHENTICATION=false; see\n  # docker/firecrawl/firecrawl.env for the tunables.\n  #\n  # Deliberately NOT in the \"all\" profile: it is ~3 GB of images and 5\n  # containers, and `{{CLI}} semantic up` must stay cheap.\n  #\n  #   docker compose --profile search --profile extract up -d --wait\n  firecrawl:\n    image: ghcr.io/firecrawl/firecrawl:2.10.5@sha256:8ce1af201332e1de046d70d5d516fbfe7f0f6229820d271d880873eeca531ea6\n    container_name: skills-firecrawl\n    ports:\n      - \"127.0.0.1:3002:3002\"\n    env_file:\n      - ./docker/firecrawl/firecrawl.env\n    environment:\n      # Wiring lives here; tunables live in the env file above.\n      - HOST=0.0.0.0\n      - PORT=3002\n      - ENV=local\n      - REDIS_URL=redis://firecrawl-redis:6379\n      - REDIS_RATE_LIMIT_URL=redis://firecrawl-redis:6379\n      - PLAYWRIGHT_MICROSERVICE_URL=http://firecrawl-playwright:3000/scrape\n      - POSTGRES_HOST=firecrawl-postgres\n      - NUQ_RABBITMQ_URL=amqp://firecrawl-rabbitmq:5672\n      # Keeps /search keyless by delegating to the searxng service above.\n      # Unreachable when the `search` profile is down \u2014 Firecrawl then falls\n      # back to DuckDuckGo on its own.\n      - SEARXNG_ENDPOINT=http://searxng:8080\n    command: node dist/src/harness.js --start-docker\n    depends_on:\n      firecrawl-redis:\n        condition: service_started\n      firecrawl-playwright:\n        condition: service_started\n      firecrawl-postgres:\n        condition: service_started\n      firecrawl-rabbitmq:\n        condition: service_healthy\n    restart: unless-stopped\n    profiles: [\"extract\"]\n    # The image ships no curl/wget, but it is a Node image \u2014 probe with node.\n    healthcheck:\n      test: [\"CMD\", \"node\", \"-e\", \"fetch('http://127.0.0.1:3002/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))\"]\n      interval: 15s\n      timeout: 5s\n      retries: 10\n      start_period: 60s\n    # Trimmed for a 16 GB laptop; upstream asks for 4 CPU / 8 GB. Measured at\n    # 2.3 GB steady under 5 concurrent scrapes, so 3 GB was too tight a cap \u2014\n    # MAX_RAM=0.8 in the env file makes Firecrawl self-throttle at ~3.2 GB.\n    cpus: 2.0\n    mem_limit: 4g\n    memswap_limit: 4g\n\n  # Headless-browser sidecar \u2014 this is what makes JS-rendered pages extractable.\n  firecrawl-playwright:\n    image: ghcr.io/firecrawl/playwright-service:latest@sha256:8c50add7293201e575110e6c7489fa383a9dfc46f168936526a458e06ffc5c28\n    container_name: skills-firecrawl-playwright\n    environment:\n      - PORT=3000\n      - BLOCK_MEDIA=true\n      - MAX_CONCURRENT_PAGES=4\n    restart: unless-stopped\n    profiles: [\"extract\"]\n    cpus: 1.5\n    mem_limit: 2g\n    memswap_limit: 2g\n    tmpfs:\n      - /tmp/.cache:noexec,nosuid,size=512m\n\n  firecrawl-redis:\n    image: redis:alpine\n    container_name: skills-firecrawl-redis\n    command: redis-server --bind 0.0.0.0\n    restart: unless-stopped\n    profiles: [\"extract\"]\n\n  firecrawl-rabbitmq:\n    image: rabbitmq:3-management\n    container_name: skills-firecrawl-rabbitmq\n    restart: unless-stopped\n    profiles: [\"extract\"]\n    healthcheck:\n      test: [\"CMD\", \"rabbitmq-diagnostics\", \"-q\", \"check_running\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n      start_period: 20s\n\n  firecrawl-postgres:\n    image: ghcr.io/firecrawl/nuq-postgres:latest@sha256:aed86f62858f29bd971abddcdeb301c12888098d2cf5d33c1ba42b053bc460f6\n    container_name: skills-firecrawl-postgres\n    environment:\n      - POSTGRES_USER=postgres\n      - POSTGRES_PASSWORD=postgres\n      - POSTGRES_DB=postgres\n    volumes:\n      - firecrawl_pg:/var/lib/postgresql/data\n    restart: unless-stopped\n    profiles: [\"extract\"]\n\nvolumes:\n  qdrant:\n  ollama:\n  firecrawl_pg:\n";
-declare const SEARXNG_SETTINGS_YAML = "# Minimal SearXNG config for keyless, self-hosted web discovery. The important\n# bit is enabling the JSON output format so the CLI can query it\n# programmatically (`/search?format=json`) \u2014 most PUBLIC instances disable it,\n# which is why a local one ships here.\n#\n# The service names and ports below are deliberately stable, so several tools on\n# one machine share a single container rather than each starting their own.\nuse_default_settings: true\n\nserver:\n  # Override with a real random secret if you expose this beyond localhost.\n  secret_key: \"searxng-local-dev-change-me\"\n  # The limiter/bot-detection middleware answers 403 to format=json requests.\n  limiter: false\n  image_proxy: false\n\nsearch:\n  safe_search: 0\n  autocomplete: \"\"\n  formats:\n    - html\n    - json\n";
-declare const FIRECRAWL_ENV = "# Tunables for the self-hosted Firecrawl stack (docker compose --profile extract).\n# Wiring (hostnames, ports, SEARXNG_ENDPOINT) lives in docker-compose.yml and\n# overrides anything set here.\n\n# THIS is what makes the API keyless. Turning it on would require a Supabase\n# project; there is no reason to for a localhost stack.\nUSE_DB_AUTHENTICATION=false\n\n# Firecrawl's Rust PDF extractor, which is OFF by default upstream. Without it\n# Firecrawl falls back to pdf-parse (JS) for PDFs. Still keyless: this is the\n# local Rust path, not the MinerU / Fire PDF routes, which need API credentials.\n# Reached as a rung of the PDF ladder when the built-in reader finds no text.\nPDF_RUST_EXTRACT_ENABLE=true\n\n# Postgres credentials for the bundled nuq-postgres container. It is not\n# published on a host port, so these never leave the compose network.\nPOSTGRES_USER=postgres\nPOSTGRES_PASSWORD=postgres\nPOSTGRES_DB=postgres\nPOSTGRES_PORT=5432\n\n# Admin queue dashboard at http://localhost:3002/admin/CHANGEME/queues\nBULL_AUTH_KEY=CHANGEME\n\n# Concurrency, trimmed for a laptop. Upstream defaults are 8/5/5/10 and assume\n# a 4-CPU / 8-GB box; these keep the stack near ~4 GB total.\nNUM_WORKERS_PER_QUEUE=2\nMAX_CONCURRENT_JOBS=3\nBROWSER_POOL_SIZE=2\nCRAWL_CONCURRENT_REQUESTS=4\n\n# Back off before the host runs out of headroom.\nMAX_CPU=0.8\nMAX_RAM=0.8\n\nLOGGING_LEVEL=info\n";
-/**
- * The embedded assets with `{{CLI}}` resolved to the consumer's command.
- *
- * The templates name a tool in their comments, and the tool they name is
- * whoever wrote the file out — not this engine. A vendored copy that told the
- * reader to run `webindex semantic up` would be naming a binary they do not
- * have. Substituted at CALL time, per the lazy rule in src/brand.ts.
- */
-declare function renderAsset(template: string): string;
-/**
- * Write the stack out under the cache dir's `compose/` (rewriting only what
- * changed, so an upgrade refreshes it) and return the compose file's path. The
- * SearXNG settings and the Firecrawl env file sit at the `./docker/...` paths
- * the compose file names relative to itself.
- */
-declare function ensureComposeMaterialized(): string;
-/** What one `docker` invocation produced. Mirrors the shape a caller can act on. */
-interface StackRun {
-    ok: boolean;
-    stdout: string;
-    stderr: string;
-    /** The binary was not on PATH — a different problem from a non-zero exit. */
-    missing?: boolean;
-    /** It was killed at its budget — the one failure a longer budget fixes. */
-    timedOut?: boolean;
-}
-/**
- * The two host effects `stackControl` needs, injectable so its orchestration is
- * unit-testable without a Docker daemon. Both default to the real thing.
- */
-interface StackDeps {
-    run?: (cmd: string, args: string[], opts: {
-        timeoutMs: number;
-        capture?: boolean;
-    }) => StackRun;
-    has?: (cmd: string) => boolean;
-    /**
-     * Firecrawl Local only. Start `cmd args` detached, in its own process group,
-     * with stdout and stderr appended to `logPath`: its pid, or why it did not start.
-     */
-    spawnDetached?: (cmd: string, args: string[], opts: {
-        env: NodeJS.ProcessEnv;
-        logPath: string;
-    }) => {
-        pid?: number;
-        error?: string;
-    };
-    /**
-     * Firecrawl Local only. `GET url` until something answers or `waitMs` has
-     * passed (0: one attempt): what answered, or undefined when nothing did.
-     * Synchronous, because stackControl is.
-     */
-    probe?: (url: string, waitMs: number) => LocalProbe | undefined;
-    /** Firecrawl Local only. Ask `pid` to stop (SIGTERM); false when there is no such process. */
-    kill?: (pid: number) => boolean;
-    /** Firecrawl Local only. The command line `pid` runs, or undefined when no process has it. */
-    commandOf?: (pid: number) => string | undefined;
-}
-/** What answered one HTTP probe of the Firecrawl port. */
-interface LocalProbe {
-    status: number;
-    contentType?: string | null;
-    body: string;
-}
-interface StackResult {
-    /** Ready to print. Multi-line for `up`, which reports what to do next. */
-    message: string;
-    code: number;
-}
-type StackAction = "up" | "down" | "status";
-/** The embedding model the `ollama` service is expected to serve. */
-declare function embedModel(): string;
-/** The services this stack knows how to drive. */
-declare const STACK_SERVICES: string[];
-/** Which compose profiles each service needs. */
-declare const SERVICE_PROFILES: Record<string, string[]>;
-/**
- * Run `docker compose` for a service, against the embedded stack.
- *
- * Materialises the compose file first, so this works from any install — a
- * global npm install, a Homebrew cellar, a vendored bundle — and not only from
- * a checkout with docker-compose.yml beside the source. That last assumption is
- * what made the equivalent command fail for everyone who installed the tool
- * rather than cloned it.
- *
- * Never throws. Every failure comes back as a message and a non-zero code,
- * because not having Docker is a normal state for this tool: everything the
- * stack provides is optional and degrades to a note.
- */
-declare function stackControl(service: string | string[], action: string, deps?: StackDeps): StackResult;
-/**
- * Which Firecrawl `firecrawl up|down|status` drives: `<PREFIX>_FIRECRAWL_ENGINE`
- * = `local` (Firecrawl Local), `docker` (the self-hosted stack), or `auto` —
- * the default — which is local while a Firecrawl Local this engine started
- * still runs, or when `firecrawl-local` is on PATH, and docker otherwise.
- */
-declare function firecrawlStackEngine(deps?: StackDeps): "local" | "docker" | {
-    error: string;
-};
-/**
- * The pid of the Firecrawl Local this engine started, while it still runs —
- * or undefined: no pid file, or its process is gone or is something else now.
- * What `doctor` reads to say the instance it sees runs with the cloud off.
- */
-declare function firecrawlLocalPid(deps?: StackDeps): number | undefined;
-
 /**
  * Map `items` through `fn` with at most `limit` in flight, preserving order.
  *
@@ -4395,7 +4489,11 @@ interface CrawlOptions extends FirecrawlOptions {
      * private addresses keeps a crawl from walking into them.
      */
     authorizeUrl?: (url: string) => Promise<boolean>;
-    /** Per-host delay override. Otherwise robots' own Crawl-delay, else hostDelayMs(). */
+    /**
+     * Per-host delay override. Otherwise robots' own Crawl-delay, else
+     * hostDelayMs(). Only a walk whose delay comes out at 0 is handed to
+     * Firecrawl Local (see crawlSite).
+     */
     delayMs?: number;
     /**
      * Called as each page lands, so a caller can stream rather than wait for the
@@ -4465,14 +4563,24 @@ declare function crawlConcurrency(): number;
  * depth is fetched as one wave with `crawlConcurrency()` pages in flight, and
  * `pages` keeps frontier order regardless of which answer came back first.
  *
- * When the Firecrawl instance is Firecrawl Local (`firecrawlEngine`), the walk
- * is handed to its `/v2/crawl` instead, with the same bounds and the same
- * politeness: our robots.txt is read first and decides the seed, a Crawl-delay
- * over the ceiling still stops it, and Local is told to wait the delay this walk
- * would (`delayMs`, else the Crawl-delay, else `hostDelayMs()`) — which makes it
- * fetch one page at a time. Every page it returns is judged again against our
- * robots.txt and the crawl's origin. Pages come back as Local's main-content
- * Markdown, with `extractor: "firecrawl-local"`. What differs, and is kept:
+ * When the Firecrawl instance is Firecrawl Local (`firecrawlEngine`) AND the
+ * per-host delay this walk would keep is 0 (`delayMs`, else the robots.txt
+ * Crawl-delay, else `hostDelayMs()` — `<PREFIX>_POLITE_DELAY_MS=0` on a site
+ * you own), the walk is handed to its `/v2/crawl` instead, with
+ * the same bounds: our robots.txt is read first and decides the seed, and every
+ * page it returns is judged again against it and the crawl's origin. Pages come
+ * back as Local's main-content Markdown, with `extractor: "firecrawl-local"`.
+ *
+ * Only at zero delay, because only there is it faster. Given any `delay`, Local
+ * fetches ONE page at a time and waits the page's latency plus the delay before
+ * the next; this walk spaces DEPARTURES `delay` apart but keeps
+ * `crawlConcurrency()` responses in flight. Measured on a real site (20 pages
+ * of docs.python.org, 400 ms delay): 9.3 s handed to Local, 7.4 s walked here,
+ * the same 18 URLs. At delay 0 Local runs `maxConcurrency` requests in parallel,
+ * which is where its speed is. Local refuses private addresses (127.0.0.1, a
+ * LAN host) by default; such a job falls back to this walk with Local's reason
+ * as a note. On the default base an installed Firecrawl Local is started for
+ * the hand-off (firecrawlReady). What differs, and is kept:
  *   - Local has no request ceiling: a failed page costs it nothing, so the
  *     3 × maxPages bound is not enforced (a finite `maxRequests` set by the
  *     caller keeps the walk built in);
@@ -5519,4 +5627,4 @@ declare function readResource(uri: string, moduleDir?: string): ResourceContents
 declare class ResourceError extends Error {
 }
 
-export { ALL_HARNESSES, ANNOTATIONS_SINCE, ANYDOC_SPEC, ASSUMED_HTTP_PROTOCOL, type Artifact, BATCHES_REMOVED_IN, BATCH_SIZE, type Bm25Doc, type Bm25Index, type Brand, type AXNode as BrowserAXNode, type ActionResult as BrowserActionResult, type BrowserBinary, type Challenge as BrowserChallenge, type ChallengeSignature as BrowserChallengeSignature, type CloseReadsOptions as BrowserCloseReadsOptions, type DetectOptions as BrowserDetectOptions, type HumanHandoff as BrowserHumanHandoff, type HumanOutcome as BrowserHumanOutcome, type BrowserKind, type NetworkEntry as BrowserNetworkEntry, type OpenOptions as BrowserOpenOptions, type ReadPageOptions as BrowserReadOptions, type RenderOptions as BrowserRenderOptions, type RenderResult as BrowserRenderResult, BrowserSession, type SnapshotOptions as BrowserSnapshotOptions, type SnapshotResult as BrowserSnapshotResult, COMPOSE_YAML, CP1252_C1, type CacheEntry, type CacheMode, type CacheStats, type CapAdvice, type ChangeVerdict, type ClaimUnit, type ClaimUnitOptions, type CliSpec, type CommandArgs, type CorpusResult, type CorpusVideo, type CrawlOptions, type CrawlResult, type CrawledPage, DEAD_LINK_STATUS, DEFAULT_MAX_RESPONSE_BYTES, DOC_EXTENSIONS, DOC_EXTRACTORS, type DocExtraction, type DocExtractorId, type DocFormat, type DocLadderOptions, ENGINE_VERSION, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, EVIDENCE_TOKEN, EXIT_FAILURE, EXIT_HUMAN, EXIT_OK, EXIT_USAGE, type EmbedResult, type EngineHit, type EngineResult, type ExcerptWindow, type ExpandedKeyword, type ExtractResult, type ExtractorId, FILE_LINE_TOKEN, FIRECRAWL_DEFAULT_BASE, FIRECRAWL_ENV, FRAME_EFFORT, type Feed, type FeedItem, type Fingerprint, type FirecrawlCrawlDoc, type FirecrawlCrawlRun, type FirecrawlEngine, type FirecrawlHit, type FirecrawlOptions, type FirecrawlScrape, type FirecrawlSearchOptions, type ForgeItem, type ForgeKind, type ForgeOptions, type ForgeResult, type FrameEffort, type FrameKind, type FramesResult, type Fusable, HUMAN_ASK_TIMEOUT_MS, type HandleOptions, type HarnessHit, type HarnessName, type HarnessRead, type HarnessRescue, type HarnessRunner, type HarnessSearch, type HttpOptions, type HttpResult, type HumanAnswer, type HumanAskMode, type HumanAskOptions, type HumanAskPage, type HumanAskRunner, type HumanAskText, type HumanLang, type HybridDoc, type HybridHit, InvalidParamsError, type JsonRpcMessage, type JsonSchema, type JsonSchemaProp, KEYLESS_ENGINES, type KeylessEngine, type KeywordMatcher, type KeywordVariant, LATEST_PROTOCOL, LOCAL_FILE_DOMAIN, type ListedVideo, type LocalProbe, MIN_USEFUL_CHARS, type MarkdownOptions, type McpAdapter, type McpServer, type OrchestrateOptions, type OrchestrateResult, PDF_EXTRACTORS, PDF_INSPECTOR_SPEC, PDF_URL_RE, PROGRESS_MESSAGE_SINCE, PROTOCOL_VERSIONS, type PackageFacts, type PackageLookup, type PackageResolution, type PageMetadata, type ParsedArgs, type PdfExtraction, type PdfExtractorId, type PdfLadderOptions, type PdfVerdict, type PhaseDefinition, type PhaseEmission, type PhaseInfo, type PromptDecl, PromptError, type PromptResult, type ProtocolVersion, RICH_TOOLS_SINCE, type Ranked, type RegistryKind, type RepoFacts, type RepoFactsResult, type RepoRef, type ResolvedHarnesses, type ResolvedProvider, type ResourceContents, type ResourceDecl, ResourceError, type Robots, type RobotsRule, type RungOutcome, type RungReport, type RunningHttpServer, SEARXNG_DEFAULT_BASE, SEARXNG_SETTINGS_YAML, SERVICE_PROFILES, SMALL_WORKLIST, SOURCE_TOKEN, STACK_SERVICES, type ScrapeAttempt, type SearchHit, type SearchOptions, type SearchResult, type SearchRung, type ServerOptions, type ShResult, type Sitemap, type StackAction, type StackDeps, type StackResult, type StackRun, type StdioOptions, TOKEN_RE, type Table, type ToolAnnotations, type ToolCallContext, type ToolDecl, ToolError, type ToolOutcome, UNDER_COVERED_MIN, UsageError, VIDEO_TRANSCRIBERS, type VectorHit, type VectorPoint, type VideoChapter, type VideoCorpus, type VideoDeps, type VideoFrame, type VideoHit, type VideoLadderOptions, type VideoMeta, type VideoProbe, type VideoRunMeta, type VideoRunResult, type VideoRunner, type VideoSegment, type VideoSource, type VideoTranscriberId, type VideoTranscript, WORKFLOW_FORBIDDEN, accentPattern, acceptLanguageHeader, addressedIdCount, apiBase, apiPrefix, appendixMask, applyRelevanceFloor, argBool, argInt, argList, argOneOf, argValue, arxivIdFromUrl, askHuman, assessExtractedText, assessPdfText, assessTranscript, awaitHostSlot, backOffHost, baseLang, batchRefusal, bestExcerpt, bm25MatchedTerms, bm25Score, bm25Tokenize, bracketedTokensIn, brand, browserHome, browserUa, buildBm25Index, buildMatcher, cacheClean, cacheDir, cacheMode, cachePath, cacheStats, cachedFetchAndExtract, canShowWindow as canShowBrowserWindow, canonicalRepo, canonicalRepoRef, canonicalizeUrl, capExtract, capResponse, challengePage, challengeUrl, charsetFromContentType, charsetFromHtml, citationTokensIn, classifyChallenge as classifyBrowserChallenge, classifyYtdlpError, cleanInline, closeBrowserReads, codeMask, collectCitations, configure, contactUa, contentCoverage, contentHash, corpusLabels, corpusMarkdown, cosine, coverageWindow, crawlConcurrency, crawlSite, createServer, danglingTokens, ddgRedirectTarget, ddgRegion, deaccent, decodeBody, decodeEntities, decodeLocal, dedupeByUrl, dedupeNearDuplicates, defaultUa, deleteCollection, deriveCitableUrl, detectBrowserBinary, detectHarness, detectRateLimited, discoverFeeds, diversify, docFlagRegex, docFormatForContentType, docFormatForUrl, documentedFlags, doiFromUrl, domainOf, downloadSubtitle, embed, embedModel, embedOne, embedPrefixes, embeddingsDisabled, emitWorkflowScript, enabledDocExtractors, enabledExtractors, enabledTranscribers, engineFromHealth, ensureClone, ensureCollection, ensureComposeMaterialized, ensureDir, ensureHistoryDepth, env, envFlag, envInt, envName, escapeRegExp, excerptWindows, expandTokens, externalHosts, extractClaimUnits, extractDocument, extractFrames, extractFromHtml, extractJsonLd, extractLocalFrames, extractMainHtml, extractMetaTags, extractNumerals, extractPdf, extractTables, fetchAndExtract, fetchFeed, fetchLocalRun, fetchRobots, fetchSitemap, fetchVideoCorpus, fetchVideoRun, fingerprint, firecrawlBase, firecrawlEngine, firecrawlIsExplicit, firecrawlLocalPid, firecrawlStackEngine, firstJsonObject, fnv1a64, fnv1a64Words, focusedSnippet, foldTerm, forgeAuthHeaders, forgeKind, forgeRef, formatStamp, fuse, hammingDistance, harnessMaxReads, harnessTextUsable, harnessTimeoutMs, harnessVersion, harnessWorthReading, hasChanged, have, headCommit, helpCoversFlag, hostDelayMs, htmlCanonicalUrl, htmlTitle, htmlToMarkdown, htmlToText, httpGet, httpJson, humanAskMode, humanAskText, humanAskTimeoutMs, humanCheckLabel, humanLang, hybridSearch, isAllowed, isApiEndpoint, isCacheFresh, isCitableUrl, isInvokedDirectly, isKeylessEngine, isLocalVideo, isNoWrite, isOriginAllowed, isProtocolVersion, isStopword, isWordedWall, jsonLine, keylessEngines, keywords, knownVideo, linksFrom, listPhases, listReleases, listResources, listTags, listVideoRuns, listVideos, localFileOf, localIdentity, looksLikeChallenge, looksLikeFirecrawl, looksLikeJunkExtraction, looksLikePdfUrl, looksLikeWall, lookupPackage, lookupPackageResult, mapGithubIssues, mapLimit, mapScrapeResponse, mapSearchResponse, markFirecrawlDown, markedQuoteMask, matcherFromTokens, maxCrawlDelayMs, mergeSegments, metaDescriptionOf, missingFromHelp, nearestHeading, negotiateProtocol, normalize, normalizeDoi, normalizeNumeralText, normalizeRepoUrl, notifyHuman, notifyHumanDone, ocrBudgetLeft, ocrPdf, ocrTools, officeToText, ollamaBase, oneWriterFooter, openBrowserSession, orMasks, orchestrateRun, originUrl, pageDelayMs, pageMetadata, parseArgs, parseDdgHtml, parseDdgLite, parseFeed, parseFileLine, parseMojeek, parseRetryAfter, parseRobots, parseSitemap, parseVtt, pdfToText, pipedEnum, politeDelayMs, positionalText, probeFirecrawl, probeOllama, probeQdrant, probeSearxng, probeVideo, proseOutweighsWall, pubmedAbstractUrl, qdrantBase, rankedKeywords, readCapped, readCappedBytes, readJsonSafe, readManifest, readOpencodeEvents, readRenderedPage, readResource, readVia, readVideoRun, recencyScore, renderAsset, renderSnapshot as renderBrowserSnapshot, repoCacheRoot, repoFacts, repoFactsResult, rescueViaHarnesses, rescueViaWayback, resetBrand, resetCacheMode, resetCanonicalRepoCache, resetDocLadderCache, resetFirecrawlProbeCache, resetHaveCache, resetHistoryDepthCache, resetHostSchedule, resetNoWrite, resetOcrBudget, resetOcrTools, resetOllamaProbe, resetPdfLadderCache, resetQdrantProbe, resetRobotsCache, resetRunLocks, resetSearxngProbeCache, resetVideoLadderCache, resolveHarnesses, resolvePackage, resolvePackageResult, resolveProvider, resolveRegion, resolveRepo, resolveSkillRoot, revalidationHeaders, rrf, runFirecrawlCrawl, runId, runStdioServer, runWithInput, runbookMd, sameCommit, scrapeViaFirecrawl, search, searchIssues, searchVectors, searchVia, searchViaFirecrawl, searchViaKeyless, searchViaSearxng, searchVideoRuns, searxngBase, searxngIsExplicit, searxngLanguage, setCacheMode, setHarnessRunner, setNoWrite, setVideoDeps, sh, shAsync, shq, simhash, siteOf, skillName, sleep, slugify, sniffDocument, splitRegistryPrefix, stackControl, stampSeconds, startHttpServer, stripConsentBoilerplate, stripHtmlComments, stripInlineCode, stripTags, structuredContentFor, subtokens, tableToMarkdown, takeArtifacts, termCoverage, throttleReason, toBatches, transcribeVideo, transcriptMarkdown, uncitedIds, underCovered, unitTexts, unknownEngines, upsert, urlDeclaresIdentity, usefulChars, validateArgs, videoMetaFromInfo, videoRoot, videoRunKey, videoSource, videoUrlAt, wallPattern, whisperBudgetLeft, whisperModel, withRunLock, worthAHarness, writeArtifact, writeFileAtomic, writeManifest, youtubeListKind, youtubeVideoId, ytdlpVersionAge };
+export { ALL_HARNESSES, ANNOTATIONS_SINCE, ANYDOC_SPEC, ASSUMED_HTTP_PROTOCOL, type Artifact, type AutostartDeps, type AutostartResult, BATCHES_REMOVED_IN, BATCH_SIZE, type Bm25Doc, type Bm25Index, type Brand, type AXNode as BrowserAXNode, type ActionResult as BrowserActionResult, type BrowserBinary, type Challenge as BrowserChallenge, type ChallengeSignature as BrowserChallengeSignature, type CloseReadsOptions as BrowserCloseReadsOptions, type DetectOptions as BrowserDetectOptions, type HumanHandoff as BrowserHumanHandoff, type HumanOutcome as BrowserHumanOutcome, type BrowserKind, type NetworkEntry as BrowserNetworkEntry, type OpenOptions as BrowserOpenOptions, type ReadPageOptions as BrowserReadOptions, type RenderOptions as BrowserRenderOptions, type RenderResult as BrowserRenderResult, BrowserSession, type SnapshotOptions as BrowserSnapshotOptions, type SnapshotResult as BrowserSnapshotResult, COMPOSE_YAML, CP1252_C1, type CacheEntry, type CacheMode, type CacheStats, type CapAdvice, type ChangeVerdict, type ClaimUnit, type ClaimUnitOptions, type CliSpec, type CommandArgs, type CorpusResult, type CorpusVideo, type CrawlOptions, type CrawlResult, type CrawledPage, DEAD_LINK_STATUS, DEFAULT_MAX_RESPONSE_BYTES, DOC_EXTENSIONS, DOC_EXTRACTORS, type DocExtraction, type DocExtractorId, type DocFormat, type DocLadderOptions, ENGINE_VERSION, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, EVIDENCE_TOKEN, EXIT_FAILURE, EXIT_HUMAN, EXIT_OK, EXIT_USAGE, type EmbedResult, type EngineHit, type EngineResult, type ExcerptWindow, type ExpandedKeyword, type ExtractResult, type ExtractorId, FILE_LINE_TOKEN, FIRECRAWL_DEFAULT_BASE, FIRECRAWL_ENV, FRAME_EFFORT, type Feed, type FeedItem, type Fingerprint, type FirecrawlCrawlDoc, type FirecrawlCrawlRun, type FirecrawlEngine, type FirecrawlHit, type FirecrawlOptions, type FirecrawlReadyOptions, type FirecrawlScrape, type FirecrawlSearchOptions, type ForgeItem, type ForgeKind, type ForgeOptions, type ForgeResult, type FrameEffort, type FrameKind, type FramesResult, type Fusable, HUMAN_ASK_TIMEOUT_MS, type HandleOptions, type HarnessHit, type HarnessName, type HarnessRead, type HarnessRescue, type HarnessRunner, type HarnessSearch, type HttpOptions, type HttpResult, type HumanAnswer, type HumanAskMode, type HumanAskOptions, type HumanAskPage, type HumanAskRunner, type HumanAskText, type HumanLang, type HybridDoc, type HybridHit, InvalidParamsError, type JsonRpcMessage, type JsonSchema, type JsonSchemaProp, KEYLESS_ENGINES, type KeylessEngine, type KeywordMatcher, type KeywordVariant, LATEST_PROTOCOL, LOCAL_FILE_DOMAIN, type ListedVideo, type LocalProbe, MIN_USEFUL_CHARS, type MarkdownOptions, type McpAdapter, type McpServer, type OrchestrateOptions, type OrchestrateResult, PDF_EXTRACTORS, PDF_INSPECTOR_SPEC, PDF_URL_RE, PROGRESS_MESSAGE_SINCE, PROTOCOL_VERSIONS, type PackageFacts, type PackageLookup, type PackageResolution, type PageMetadata, type ParsedArgs, type PdfExtraction, type PdfExtractorId, type PdfLadderOptions, type PdfVerdict, type PhaseDefinition, type PhaseEmission, type PhaseInfo, type PromptDecl, PromptError, type PromptResult, type ProtocolVersion, RICH_TOOLS_SINCE, type Ranked, type RegistryKind, type RepoFacts, type RepoFactsResult, type RepoRef, type ResolvedHarnesses, type ResolvedProvider, type ResourceContents, type ResourceDecl, ResourceError, type Robots, type RobotsRule, type RungOutcome, type RungReport, type RunningHttpServer, SEARXNG_DEFAULT_BASE, SEARXNG_SETTINGS_YAML, SERVICE_PROFILES, SMALL_WORKLIST, SOURCE_TOKEN, STACK_SERVICES, type ScrapeAttempt, type SearchHit, type SearchOptions, type SearchResult, type SearchRung, type ServerOptions, type ShResult, type Sitemap, type StackAction, type StackDeps, type StackResult, type StackRun, type StdioOptions, TOKEN_RE, type Table, type ToolAnnotations, type ToolCallContext, type ToolDecl, ToolError, type ToolOutcome, UNDER_COVERED_MIN, UsageError, VIDEO_TRANSCRIBERS, type VectorHit, type VectorPoint, type VideoChapter, type VideoCorpus, type VideoDeps, type VideoFrame, type VideoHit, type VideoLadderOptions, type VideoMeta, type VideoProbe, type VideoRunMeta, type VideoRunResult, type VideoRunner, type VideoSegment, type VideoSource, type VideoTranscriberId, type VideoTranscript, WORKFLOW_FORBIDDEN, accentPattern, acceptLanguageHeader, addressedIdCount, apiBase, apiPrefix, appendixMask, applyRelevanceFloor, argBool, argInt, argList, argOneOf, argValue, arxivIdFromUrl, askHuman, assessExtractedText, assessPdfText, assessTranscript, autostartFirecrawlLocal, awaitHostSlot, backOffHost, baseLang, batchRefusal, bestExcerpt, bm25MatchedTerms, bm25Score, bm25Tokenize, bracketedTokensIn, brand, browserHome, browserUa, buildBm25Index, buildMatcher, cacheClean, cacheDir, cacheMode, cachePath, cacheStats, cachedFetchAndExtract, canShowWindow as canShowBrowserWindow, canonicalRepo, canonicalRepoRef, canonicalizeUrl, capExtract, capResponse, challengePage, challengeUrl, charsetFromContentType, charsetFromHtml, citationTokensIn, classifyChallenge as classifyBrowserChallenge, classifyYtdlpError, cleanInline, closeBrowserReads, codeMask, collectCitations, configure, contactUa, contentCoverage, contentHash, corpusLabels, corpusMarkdown, cosine, coverageWindow, crawlConcurrency, crawlSite, createServer, danglingTokens, ddgRedirectTarget, ddgRegion, deaccent, decodeBody, decodeEntities, decodeLocal, dedupeByUrl, dedupeNearDuplicates, defaultUa, deleteCollection, deriveCitableUrl, detectBrowserBinary, detectHarness, detectRateLimited, discoverFeeds, diversify, docFlagRegex, docFormatForContentType, docFormatForUrl, documentedFlags, doiFromUrl, domainOf, downloadSubtitle, embed, embedModel, embedOne, embedPrefixes, embeddingsDisabled, emitWorkflowScript, enabledDocExtractors, enabledExtractors, enabledTranscribers, engineFromHealth, ensureClone, ensureCollection, ensureComposeMaterialized, ensureDir, ensureHistoryDepth, env, envFlag, envInt, envName, escapeRegExp, excerptWindows, expandTokens, externalHosts, extractClaimUnits, extractDocument, extractFrames, extractFromHtml, extractJsonLd, extractLocalFrames, extractMainHtml, extractMetaTags, extractNumerals, extractPdf, extractTables, fetchAndExtract, fetchFeed, fetchLocalRun, fetchRobots, fetchSitemap, fetchVideoCorpus, fetchVideoRun, fingerprint, firecrawlAutostartSetting, firecrawlAutostartState, firecrawlBase, firecrawlEngine, firecrawlIsExplicit, firecrawlLocalAutoStarted, firecrawlLocalPid, firecrawlReady, firecrawlStackEngine, firstJsonObject, fnv1a64, fnv1a64Words, focusedSnippet, foldTerm, forgeAuthHeaders, forgeKind, forgeRef, formatStamp, fuse, hammingDistance, harnessMaxReads, harnessTextUsable, harnessTimeoutMs, harnessVersion, harnessWorthReading, hasChanged, have, headCommit, helpCoversFlag, hostDelayMs, htmlCanonicalUrl, htmlTitle, htmlToMarkdown, htmlToText, httpGet, httpJson, humanAskMode, humanAskText, humanAskTimeoutMs, humanCheckLabel, humanLang, hybridSearch, isAllowed, isApiEndpoint, isCacheFresh, isCitableUrl, isInvokedDirectly, isKeylessEngine, isLocalVideo, isNoWrite, isOriginAllowed, isProtocolVersion, isStopword, isWordedWall, jsonLine, keylessEngines, keywords, knownVideo, linksFrom, listPhases, listReleases, listResources, listTags, listVideoRuns, listVideos, localFileOf, localIdentity, looksLikeChallenge, looksLikeFirecrawl, looksLikeJunkExtraction, looksLikePdfUrl, looksLikeWall, lookupPackage, lookupPackageResult, mapGithubIssues, mapLimit, mapScrapeResponse, mapSearchResponse, markFirecrawlDown, markedQuoteMask, matcherFromTokens, maxCrawlDelayMs, mergeSegments, metaDescriptionOf, missingFromHelp, nearestHeading, negotiateProtocol, normalize, normalizeDoi, normalizeNumeralText, normalizeRepoUrl, notifyHuman, notifyHumanDone, ocrBudgetLeft, ocrPdf, ocrTools, officeToText, ollamaBase, oneWriterFooter, openBrowserSession, orMasks, orchestrateRun, originUrl, pageDelayMs, pageMetadata, parseArgs, parseDdgHtml, parseDdgLite, parseFeed, parseFileLine, parseMojeek, parseRetryAfter, parseRobots, parseSitemap, parseVtt, pdfToText, pipedEnum, politeDelayMs, positionalText, probeFirecrawl, probeOllama, probeQdrant, probeSearxng, probeVideo, proseOutweighsWall, pubmedAbstractUrl, qdrantBase, rankedKeywords, readCapped, readCappedBytes, readJsonSafe, readManifest, readOpencodeEvents, readRenderedPage, readResource, readVia, readVideoRun, recencyScore, renderAsset, renderSnapshot as renderBrowserSnapshot, repoCacheRoot, repoFacts, repoFactsResult, rescueViaHarnesses, rescueViaWayback, resetBrand, resetCacheMode, resetCanonicalRepoCache, resetDocLadderCache, resetFirecrawlAutostart, resetFirecrawlProbeCache, resetHaveCache, resetHistoryDepthCache, resetHostSchedule, resetNoWrite, resetOcrBudget, resetOcrTools, resetOllamaProbe, resetPdfLadderCache, resetQdrantProbe, resetRobotsCache, resetRunLocks, resetSearxngProbeCache, resetVideoLadderCache, resolveHarnesses, resolvePackage, resolvePackageResult, resolveProvider, resolveRegion, resolveRepo, resolveSkillRoot, revalidationHeaders, rrf, runFirecrawlCrawl, runId, runStdioServer, runWithInput, runbookMd, sameCommit, scrapeViaFirecrawl, search, searchIssues, searchVectors, searchVia, searchViaFirecrawl, searchViaKeyless, searchViaSearxng, searchVideoRuns, searxngBase, searxngIsExplicit, searxngLanguage, setCacheMode, setHarnessRunner, setNoWrite, setVideoDeps, sh, shAsync, shq, simhash, siteOf, skillName, sleep, slugify, sniffDocument, splitRegistryPrefix, stackControl, stampSeconds, startHttpServer, stripConsentBoilerplate, stripHtmlComments, stripInlineCode, stripTags, structuredContentFor, subtokens, tableToMarkdown, takeArtifacts, termCoverage, throttleReason, toBatches, transcribeVideo, transcriptMarkdown, uncitedIds, underCovered, unitTexts, unknownEngines, upsert, urlDeclaresIdentity, usefulChars, validateArgs, videoMetaFromInfo, videoRoot, videoRunKey, videoSource, videoUrlAt, wallPattern, whisperBudgetLeft, whisperModel, withRunLock, worthAHarness, writeArtifact, writeFileAtomic, writeManifest, youtubeListKind, youtubeVideoId, ytdlpVersionAge };

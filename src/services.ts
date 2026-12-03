@@ -1,7 +1,7 @@
 import { runWithInput, ANYDOC_SPEC, PDF_INSPECTOR_SPEC } from "./backends/exec.js";
 import { firecrawlBase, firecrawlIsExplicit, probeFirecrawl } from "./backends/firecrawl.js";
 import { probeSearxng } from "./backends/searxng.js";
-import { firecrawlEngine, searxngBase, searxngIsExplicit } from "./engine.js";
+import { envName, firecrawlAutostartState, firecrawlEngine, firecrawlLocalAutoStarted, searxngBase, searxngIsExplicit } from "./engine.js";
 import { enabledExtractors, ocrTools, ocrBudgetLeft } from "./backends/pdf.js";
 import { enabledDocExtractors } from "./backends/doc.js";
 import { describeBrowserRung, resolveBrowserRung } from "./browser.js";
@@ -28,6 +28,26 @@ export interface ServiceStatus {
    * Added beside `detail` so `doctor --json` readers keep their shape.
    */
   engine?: string;
+  /**
+   * Firecrawl row only, unless Firecrawl is off: whether a page that wants
+   * Firecrawl would start Firecrawl Local here on first use (`enabled`, and
+   * `why` not when it is off), and whether `firecrawl-local` is on PATH.
+   * Read-only: `doctor` reports it and never starts anything.
+   */
+  autostart?: { enabled: boolean; why?: string; binary: boolean };
+  /**
+   * Firecrawl row only: true when the server that answers is the Firecrawl
+   * Local ultrasearch started on first use (rather than by `firecrawl up`).
+   */
+  autoStarted?: boolean;
+}
+
+/** Host lookups `probeServices` makes, injectable so the Firecrawl row is testable without the binary. */
+export interface ProbeDeps {
+  /** Whether `cmd` is on PATH. */
+  has?: (cmd: string) => boolean;
+  /** The command line `pid` runs, or undefined when no process has it. */
+  commandOf?: (pid: number) => string | undefined;
 }
 
 /** The rows `probeServices` can produce, in the order `doctor` prints them. */
@@ -54,6 +74,7 @@ async function toolVersion(cmd: string, args: string[]): Promise<string | undefi
 export async function probeServices(
   opts: { firecrawl?: string; searxng?: string; browser?: BrowserMode } = {},
   only?: readonly ServiceName[],
+  deps: ProbeDeps = {},
 ): Promise<ServiceStatus[]> {
   // Both ladders are read once and shared: two rows each depend on them, and
   // asking twice could straddle a change to the environment mid-probe.
@@ -96,24 +117,45 @@ export async function probeServices(
         if (!fcBase) return { name: "firecrawl", ok: false, detail: "disabled (--firecrawl off)" };
         const explicit = firecrawlIsExplicit(opts);
         const up = await probeFirecrawl(fcBase, explicit);
+        // Whether a page that wants Firecrawl would start Firecrawl Local here.
+        // Only on the default base: a named one is never started, only probed.
+        const state = firecrawlAutostartState(deps.has ? { has: deps.has } : undefined);
+        const autostart = explicit ? { enabled: false, why: `a base was named (--firecrawl / ${envName("FIRECRAWL")})`, binary: state.binary } : state;
+        // Said in the detail on the default base only; a named base makes it moot.
+        const autostartWords = explicit
+          ? ""
+          : !autostart.enabled
+            ? ` · auto-start off — ${autostart.why}`
+            : autostart.binary
+              ? " · auto-start on — firecrawl-local starts on first use when nothing answers, cloud off"
+              : " · auto-start on, but firecrawl-local is not on PATH";
         if (!up) {
           return {
             name: "firecrawl",
             ok: false,
             // Distinguish "nothing there" from "something there, but not Firecrawl" —
             // a squatted port is a confusing failure to debug without being told.
-            detail: `not running at ${fcBase}${explicit ? "" : " (or the port is held by another app)"} — \`ultrasearch firecrawl up\``,
+            detail: `not running at ${fcBase}${explicit ? "" : " (or the port is held by another app)"} — \`ultrasearch firecrawl up\`${autostartWords}`,
+            autostart,
           };
         }
         // Which server answered matters: Firecrawl Local has no search of its own
         // (the engine skips its `/search` rather than let it reach Firecrawl Cloud).
         const which = await firecrawlEngine(fcBase);
         const engine = which.kind === "firecrawl-local" ? `firecrawl-local${which.version ? ` ${which.version}` : ""}` : "self-hosted";
+        // The Local on the default port that a page started on first use — known
+        // from the pid file the engine shares with `firecrawl up`.
+        const autoStarted =
+          which.kind === "firecrawl-local" &&
+          /^https?:\/\/(localhost|127\.0\.0\.1):3002$/.test(fcBase) &&
+          firecrawlLocalAutoStarted(deps.commandOf ? { commandOf: deps.commandOf } : undefined);
         return {
           name: "firecrawl",
           ok: true,
-          detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", no /search" : ""})`,
+          detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", no /search" : ""}${autoStarted ? ", started by ultrasearch on first use" : ""})${autostartWords}`,
           engine,
+          autostart,
+          ...(autoStarted ? { autoStarted } : {}),
         };
       },
     },

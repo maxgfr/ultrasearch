@@ -152,7 +152,8 @@ Commands:
            what would go.
   modes    List the report modes and their backend profiles.
   doctor   Report the state of the engine and its optional helpers: SearXNG,
-           Firecrawl (and which one answers: firecrawl-local or self-hosted),
+           Firecrawl (and which one answers: firecrawl-local or self-hosted,
+           and whether firecrawl-local starts itself on first use),
            the browser rung, the PDF extractor ladder. The helpers are
            skipped in SILENCE when absent, so this is how you find out a
            container is up but unused, or a stronger PDF reader is missing.
@@ -161,7 +162,10 @@ Commands:
   searxng  | firecrawl   Manage the optional container: up | down | status.
            Firecrawl is the Docker stack, or the firecrawl-local binary when it
            is on PATH, started with Firecrawl Cloud off
-           (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker).
+           (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker). An installed
+           firecrawl-local also starts itself, cloud off, the first time a page
+           needs Firecrawl on the default base and nothing answers there
+           (env ULTRASEARCH_FIRECRAWL_AUTOSTART=0 disables it).
   browser  open <url>: open a page in the dedicated browser (~/.ultrasearch/browser)
            for YOU to deal with — the CAPTCHA or anti-bot check a read reported.
            The engine never solves one; once you have, the next read gets the page.
@@ -223,7 +227,8 @@ Options:
   --searxng <url>      SearXNG base URL                  (env ULTRASEARCH_SEARXNG)
   --firecrawl <url>    Self-hosted Firecrawl base URL for browser-rendered page
                        extraction; "off" disables it   (env ULTRASEARCH_FIRECRAWL,
-                       default http://localhost:3002, skipped when unreachable)
+                       default http://localhost:3002, skipped when unreachable;
+                       an installed firecrawl-local starts there on first use)
   --browser <m>        ${ALL_BROWSER_MODES.join(" | ")}   the browser rung, for gather / search / brainstorm /
                        fetch / ingest / orchestrate: a real, separate Chrome or
                        Brave (own profile) renders the pages the built-in reader

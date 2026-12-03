@@ -236,7 +236,13 @@ the case worth seeing, and `ultrasearch doctor` says why.
   `ULTRASEARCH_FIRECRAWL_ENGINE=local|docker` pins either form (`auto` by
   default). It cleans pages the same way, but it has no search, so the
   `firecrawl` search backend skips it with a note rather than reach Firecrawl
-  Cloud; `ultrasearch doctor` names which Firecrawl answered.
+  Cloud; `ultrasearch doctor` names which Firecrawl answered. You need not
+  start it at all: when it is installed and nothing answers on the default
+  `:3002`, the first page that needs Firecrawl starts it the same way, cloud
+  off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` turns that off, as does
+  `ULTRASEARCH_FIRECRAWL_ENGINE=docker` or `--firecrawl off`); search and
+  `doctor` never start it. The skill's agent still never runs `firecrawl
+  up|down` or installs anything on its own initiative.
 
 The stack is **shared with the sibling skills** (ultrasearch, construct,
 ultradoc): one compose project, one set of containers, one set of volumes. They

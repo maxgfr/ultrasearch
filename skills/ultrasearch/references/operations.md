@@ -95,7 +95,8 @@ more than saving ten seconds.
 |---|---|---|
 | `ULTRASEARCH_SEARXNG` | `http://localhost:8888` | SearXNG base URL (same as `--searxng`). Opt-in: unset ⇒ the backend skips without calling out. |
 | `ULTRASEARCH_FIRECRAWL` | `http://localhost:3002` | Self-hosted Firecrawl base URL (same as `--firecrawl`). `off` disables it. Unreachable ⇒ silently skipped after one 2s probe. |
-| `ULTRASEARCH_FIRECRAWL_ENGINE` | `auto` | What `firecrawl up/down/status` drives: `local` (the `firecrawl-local` binary, started with `FIRECRAWL_CLOUD=off`), `docker` (the compose stack), or `auto` — `local` when the binary is on PATH, else `docker`. |
+| `ULTRASEARCH_FIRECRAWL_ENGINE` | `auto` | What `firecrawl up/down/status` drives: `local` (the `firecrawl-local` binary, started with `FIRECRAWL_CLOUD=off`), `docker` (the compose stack), or `auto` — `local` when the binary is on PATH, else `docker`. `docker` also stops Firecrawl Local from starting itself on first use. |
+| `ULTRASEARCH_FIRECRAWL_AUTOSTART` | on | When `firecrawl-local` is on PATH and nothing answers on the default base, the first page that needs Firecrawl starts it on `:3002` with `FIRECRAWL_CLOUD=off` (the server `firecrawl up` starts). `0`, `off`, `false` or `no` disable it. Never triggered by search or `doctor`, nor by a base named with `--firecrawl` / `ULTRASEARCH_FIRECRAWL`. |
 | `ULTRASEARCH_FIRECRAWL_KEY` | unset | Optional `Authorization: Bearer` for the Firecrawl API. Not needed self-hosted — only to point the same client at Firecrawl Cloud. |
 | `ULTRASEARCH_BROWSER_FETCH` | see below | The browser rung: `fallback`, `always` or `off` (same as `--browser`, which wins). Unset ⇒ `fallback` when a Chrome, Brave, Chromium or Edge is installed and a window can be shown (macOS, Windows, Linux with `DISPLAY`/`WAYLAND_DISPLAY`), else `off`. Any other value reads as `off`. |
 | `ULTRASEARCH_BROWSER_BIN` | unset | The browser binary to launch. A path that does not exist turns the rung off (`doctor` says why) rather than silently using another browser. |
@@ -210,12 +211,15 @@ Firecrawl has a lighter form: when the `firecrawl-local` binary is on PATH,
 one process, no Docker, with `FIRECRAWL_CLOUD=off` — and `down` stops only the
 process it started (`ULTRASEARCH_FIRECRAWL_ENGINE`, above, pins either form). It
 cleans pages the same way; it has no search, so the `firecrawl` search backend
-skips it with a note rather than reach Firecrawl Cloud.
+skips it with a note rather than reach Firecrawl Cloud. When the binary is
+installed it also starts itself: the first page that needs Firecrawl, with
+nothing answering on the default `:3002`, starts that same server, cloud off
+(`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it). No agent action is involved.
 
 **Bringing them up or down is the user's decision (SKILL.md I7).** Runs work
 fully without them — both are skipped in silence when absent. An agent may run
 the read-only `doctor` and `searxng status` / `firecrawl status`; it never runs
-`up`, `down` or any `docker` / `firecrawl-local` command on its own initiative. When a container
+`up`, `down` or any `docker` / `firecrawl-local` command, nor installs anything, on its own initiative — Firecrawl Local starting itself on first use changes none of that. When a container
 would help, it names the command and the cost above, and runs it only on the
 user's explicit yes (or the user runs it):
 
