@@ -92,9 +92,9 @@ instead of restating them.
   run `searxng up|down` or `firecrawl up|down`, nor any `docker` / `docker
   compose` / `firecrawl-local` command, on your own initiative.
   One start involves no action of yours: when `firecrawl-local` is installed,
-  the engine starts it itself on `:3002`, cloud off, the first time a page needs
-  Firecrawl and nothing answers there (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0`
-  disables it). That changes nothing for you — still never run `firecrawl
+  the engine starts it itself on `:3002`, cloud off, the first time a page the
+  built-in reader could not read needs its rescue and nothing answers there
+  (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it). That changes nothing for you — still never run `firecrawl
   up|down`, nor install anything, on your own initiative.
   Read-only checks are fine: `doctor`, `searxng status`, `firecrawl status`.
   When a container would help, tell the user the command and what it starts —
@@ -288,7 +288,8 @@ not hand control back mid-retrieval.
    It prints the dossier path and, on the `websearch:` line, how many of your
    hits survived. A local Firecrawl (`http://localhost:3002`) is picked up
    automatically in every profile and needs no flag; it extracts pages, it does
-   not find them. So does the **browser rung**, keylessly: a Chrome or Brave
+   not find them (the Docker stack reads every page first; Firecrawl Local only
+   rescues the pages the built-in reader could not read). So does the **browser rung**, keylessly: a Chrome or Brave
    window may open during the run to read a walled or JS-only page, and closes
    when the command ends (`--browser off` to prevent it). A page behind a wall
    or a challenge is left for your web search: the `walled:` worklist names it
@@ -691,14 +692,17 @@ in `references/operations.md`.
   are available (`references/backend-apis.md`).
 - **Extraction quality**: the browser rung above needs no setup. An optional
   local Firecrawl — the Docker stack, or the `firecrawl-local` binary started with
-  the cloud off (`ultrasearch firecrawl up` — user-run only, see I7) — extracts
-  HTML with a real browser instead of the built-in stripper, and re-reads the
-  consent-wall / anti-bot pages that would otherwise land as `⚠ snippet only`.
-  Zero config — it is used when it answers on `http://localhost:3002` and
-  silently skipped when it does not (`--firecrawl <url>`, or `off` to disable);
-  an installed `firecrawl-local` starts itself there on first use, cloud off
-  (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` to disable).
-  Its markdown is richer, so extracts hit the depth cap sooner.
+  the cloud off (`ultrasearch firecrawl up` — user-run only, see I7) — reads
+  HTML with a real browser, and re-reads the consent-wall / anti-bot pages that
+  would otherwise land as `⚠ snippet only`. The Docker stack reads every page
+  first, instead of the built-in stripper; Firecrawl Local only rescues a page
+  the built-in reader could not read (refused, walled, a JavaScript shell) and
+  keeps its read only when better, so where that reader succeeds nothing
+  changes. Zero config — it is used when it answers on `http://localhost:3002`
+  and silently skipped when it does not (`--firecrawl <url>`, or `off` to
+  disable); an installed `firecrawl-local` starts itself there the first time a
+  page needs its rescue, cloud off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` to
+  disable). The run's helpers line reports it `standing by` when no page needed it.
 - **Cost**: `--depth` sets every retrieval cap at once (`references/modes.md`).
   The on-disk fetch cache is **on by default** — `--no-cache` forces an all-live
   run. `--concurrency <n>` (default 6) bounds in-flight fetches; leave it alone

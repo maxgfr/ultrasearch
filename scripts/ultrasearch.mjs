@@ -1428,9 +1428,9 @@ function columnOf(ref) {
 }
 function temporalOf(code) {
   if (code.length > 255 || /\[[hms]+\]/i.test(code)) return void 0;
-  const bare = code.replace(/"[^"]*"|[\\_*].|\[[^[\]]*\]|General|E[+-]/gi, "");
-  const time = /[hs]/i.test(bare);
-  const date = /[yd]/i.test(bare) || !time && /m/i.test(bare);
+  const bare2 = code.replace(/"[^"]*"|[\\_*].|\[[^[\]]*\]|General|E[+-]/gi, "");
+  const time = /[hs]/i.test(bare2);
+  const date = /[yd]/i.test(bare2) || !time && /m/i.test(bare2);
   return date && time ? "datetime" : date ? "date" : time ? "time" : void 0;
 }
 function cellTemporals(xml) {
@@ -4686,9 +4686,18 @@ function looksLikeJunkExtraction(text) {
   const prose = t.split("\n").filter((l) => l.trim().length >= 60 && !JUNK_PATTERNS.some(([re]) => re.test(l))).length;
   return prose < 3 ? strong[1] : void 0;
 }
+function readFellShort(res) {
+  if (REFUSED_STATUS.has(res.status)) return res.status ? `got HTTP ${res.status}` : "got no answer";
+  if (res.status < 200 || res.status >= 300) return void 0;
+  const junk = looksLikeJunkExtraction(res.text);
+  if (junk) return `read a ${junk}`;
+  return res.text.trim().length < THIN_READ_CHARS ? "found almost no text" : void 0;
+}
 var JUNK_PATTERNS;
 var CHALLENGE_PAGES;
 var CHALLENGE_MAX_CHARS;
+var REFUSED_STATUS;
+var THIN_READ_CHARS;
 var init_junk = __esm({
   "src/junk.ts"() {
     "use strict";
@@ -4721,9 +4730,19 @@ var init_junk = __esm({
       [/^\W*(?:#+\s*)?making sure you(?:'|’| a)re not a bot\b/i, "anti-bot proof-of-work challenge"],
       [/\bset up anubis to protect (?:the|this) server\b|\bprotected by anubis\b/i, "anti-bot proof-of-work challenge"],
       // Apple's forums interstitial and its kin.
-      [/^\W*(?:#+\s*)?security verification in progress\b|\bplease wait while we verify your browser\b/i, "anti-bot interstitial"]
+      [/^\W*(?:#+\s*)?security verification in progress\b|\bplease wait while we verify your browser\b/i, "anti-bot interstitial"],
+      // A bot-protection block page as a headless browser renders it — lemonde.fr
+      // serves Firecrawl Local this one: an apology, then a CAPTCHA.
+      [/\ba required part of this site couldn[’']t load\b/i, "anti-bot interstitial"],
+      // A CAPTCHA's prompt: Amazon's, the French one on lemonde.fr's block page, the generic one.
+      [
+        /\benter the characters (?:you see|shown|displayed)(?: (?:below|in the image))?\b|\btype the characters you see in (?:this|the) image\b|\bentrez les caractères affichés dans l[’']image\b/i,
+        "CAPTCHA challenge"
+      ]
     ];
     CHALLENGE_MAX_CHARS = 4e3;
+    REFUSED_STATUS = /* @__PURE__ */ new Set([0, 401, 402, 403, 429, 503]);
+    THIN_READ_CHARS = 200;
   }
 });
 function browserFetchMode(explicit) {
@@ -4733,13 +4752,6 @@ function browserFetchMode(explicit) {
 function browserFetchModeFor(opts) {
   const m = browserFetchMode(opts.browser);
   return m === "off" && opts.human && opts.browser !== "off" ? "fallback" : m;
-}
-function worthRendering(res) {
-  if (RENDER_STATUS.has(res.status)) return res.status ? `got HTTP ${res.status}` : "got no answer";
-  if (res.status < 200 || res.status >= 300) return void 0;
-  const junk = looksLikeJunkExtraction(res.text);
-  if (junk) return `read a ${junk}`;
-  return res.text.trim().length < 200 ? "found almost no text" : void 0;
 }
 function canShowWindow(platform = process.platform, env2 = process.env) {
   const ci = env2.CI?.trim().toLowerCase();
@@ -4753,7 +4765,7 @@ function humanWall(text) {
   const t = text.trim();
   return t && t.length < LOGIN_WALL_MAX && LOGIN_WALL.test(t.slice(0, 800)) ? "login wall" : void 0;
 }
-var RENDER_STATUS;
+var worthRendering;
 var LOGIN_WALL;
 var LOGIN_WALL_MAX;
 var init_mode = __esm({
@@ -4761,7 +4773,7 @@ var init_mode = __esm({
     "use strict";
     init_brand();
     init_junk();
-    RENDER_STATUS = /* @__PURE__ */ new Set([0, 401, 403, 429, 503]);
+    worthRendering = readFellShort;
     LOGIN_WALL = /\b(?:sign|log) ?in (?:to (?:continue|read|view|see|access|keep reading)|or (?:sign up|register|create an account))\b|\byou (?:must|need to|have to) (?:be )?(?:signed|logged) ?in\b|\bplease (?:sign|log) ?in\b/i;
     LOGIN_WALL_MAX = 1500;
   }
@@ -5040,10 +5052,10 @@ function detectBrowserBinary(opts = {}) {
   const home = opts.home ?? homedir();
   const explicit = opts.env ? opts.env("BROWSER_BIN") : env("BROWSER_BIN");
   if (explicit) {
-    const bare = !/[\\/]/.test(explicit);
+    const bare2 = !/[\\/]/.test(explicit);
     const win = platform === "win32";
     const names = win && !/\.[a-z0-9]+$/i.test(explicit) ? [explicit, `${explicit}.exe`] : [explicit];
-    const options = bare ? (sys.PATH ?? (win ? sys.Path : void 0) ?? "").split(win ? ";" : ":").filter(Boolean).flatMap((d) => names.map((n) => (win ? win32 : posix).join(d, n))) : [explicit];
+    const options = bare2 ? (sys.PATH ?? (win ? sys.Path : void 0) ?? "").split(win ? ";" : ":").filter(Boolean).flatMap((d) => names.map((n) => (win ? win32 : posix).join(d, n))) : [explicit];
     const found = options.find(exists);
     if (!found) throw new Error(`BROWSER_BIN points at "${explicit}", which is not an executable file`);
     return { kind: kindOf(found), path: found };
@@ -5113,9 +5125,9 @@ __export(discovery_exports, {
   parseCdpEndpoint: () => parseCdpEndpoint
 });
 function assertLoopback(host) {
-  const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!LOOPBACK.has(bare)) throw new Error(`refusing non-loopback DevTools host "${host}" (only 127.0.0.1, ::1 and localhost are allowed)`);
-  return bare;
+  const bare2 = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!LOOPBACK.has(bare2)) throw new Error(`refusing non-loopback DevTools host "${host}" (only 127.0.0.1, ::1 and localhost are allowed)`);
+  return bare2;
 }
 function loopbackSocketUrl(wsUrl) {
   let url;
@@ -5149,8 +5161,8 @@ function checkPort(port, input) {
   return port;
 }
 function dialHost(host) {
-  const bare = assertLoopback(host);
-  return bare === "localhost" ? "127.0.0.1" : bare;
+  const bare2 = assertLoopback(host);
+  return bare2 === "localhost" ? "127.0.0.1" : bare2;
 }
 async function http(method, port, host, path, timeoutMs = REQUEST_TIMEOUT_MS) {
   const { request } = await import("http");
@@ -7774,7 +7786,7 @@ function cacheDir() {
 function cachePath(url, acceptLanguage = "", extractor = "native", variant = "") {
   const canon = canonicalizeUrl(url);
   const domain = domainOf(url).replace(/[^a-z0-9.-]/gi, "_") || "url";
-  const ns = extractor === "browser" ? "browser\0no-overlays" : extractor;
+  const ns = extractor === "browser" ? "browser\0no-overlays" : extractor === "firecrawl" ? "firecrawl\0shaped" : extractor;
   const key = `${canon}\0${acceptLanguage}\0${ns}${variant ? `\0${variant}` : ""}`;
   return join14(cacheDir(), `${domain}-${fnv1a64(key).toString(16)}.json`);
 }
@@ -7784,13 +7796,18 @@ function variantOf(opts) {
   return read3 ? `${read3}-md` : "md";
 }
 async function currentExtractor(opts, url) {
-  if (looksLikePdfUrl(url)) return PDF_CACHE_NS;
-  if (knownVideo(url)) return VIDEO_CACHE_NS;
-  if (docFormatForUrl(url)) return DOC_CACHE_NS;
-  if (browserFetchMode(opts.browser) === "always") return "browser";
-  if (opts.fullPage) return "native";
-  const base3 = firecrawlBase(opts);
-  return base3 && await firecrawlReady(base3, opts) ? "firecrawl" : "native";
+  if (looksLikePdfUrl(url)) return { ns: PDF_CACHE_NS, rescue: false };
+  if (knownVideo(url)) return { ns: VIDEO_CACHE_NS, rescue: false };
+  if (docFormatForUrl(url)) return { ns: DOC_CACHE_NS, rescue: false };
+  if (browserFetchMode(opts.browser) === "always") return { ns: "browser", rescue: false };
+  if (opts.fullPage) return { ns: "native", rescue: false };
+  const role = await firecrawlRole(opts);
+  return role === "first" ? { ns: "firecrawl", rescue: false } : { ns: "native", rescue: role === "rescue" };
+}
+function variantKey(ns, variant) {
+  if (ns === "native" || ns === "browser") return variant;
+  if (ns === "firecrawl") return MARKDOWN_VARIANTS.includes(variant) ? "md" : "";
+  return "";
 }
 function namespaceFor(result, predicted) {
   if (predicted === VIDEO_CACHE_NS && result.documentType !== "video") return result.extractor ?? "native";
@@ -7799,7 +7816,7 @@ function namespaceFor(result, predicted) {
 function readAnyNamespace(read3, namespaces = WRITTEN_NAMESPACES, variants = PLAIN) {
   const found = [];
   for (const ns of namespaces) {
-    for (const variant of splitByVariant(ns) ? variants : PLAIN) {
+    for (const variant of new Set(variants.map((v) => variantKey(ns, v)))) {
       const at = read3.meta(ns, variant)?.entry.cachedAt;
       if (at !== void 0) found.push([ns, variant, at]);
     }
@@ -7833,14 +7850,14 @@ function revalidationHeaders(entry) {
   return h;
 }
 function entryPaths(url, acceptLanguage, extractor, variant) {
-  const meta = cachePath(url, acceptLanguage, extractor, splitByVariant(extractor) ? variant : "");
+  const meta = cachePath(url, acceptLanguage, extractor, variantKey(extractor, variant));
   return { meta, body: meta.replace(/\.json$/, ".body") };
 }
 function cacheReader(url, acceptLanguage = "") {
   const open2 = entryDir(false) !== void 0;
   const metas = /* @__PURE__ */ new Map();
   const entries = /* @__PURE__ */ new Map();
-  const keyOf = (ns, variant) => `${ns}\0${splitByVariant(ns) ? variant : ""}`;
+  const keyOf = (ns, variant) => `${ns}\0${variantKey(ns, variant)}`;
   const meta = (ns, variant) => {
     const key = keyOf(ns, variant);
     if (!metas.has(key)) metas.set(key, open2 ? readCacheMeta(url, acceptLanguage, ns, variant) : void 0);
@@ -7929,7 +7946,7 @@ async function cachedFetchAndExtract(url, opts = {}, enabled = false, now = Date
   const variant = variantOf(opts);
   const served = (entry, note) => {
     countFetch(Buffer.byteLength(entry.text), true);
-    const { note: _stored, browserTried: _tried, ...rest } = entry;
+    const { note: _stored, browserTried: _tried, firecrawlTried: _rescued, ...rest } = entry;
     const about = note ?? (entry.truncated ? `The cached text of ${url} is a prefix: the page overran the response size cap.` : void 0);
     return { ...rest, cached: true, ...about ? { note: about } : {} };
   };
@@ -7940,15 +7957,16 @@ async function cachedFetchAndExtract(url, opts = {}, enabled = false, now = Date
     if (refused) return { text: "", finalUrl: url, status: 0, note: `Offline: the cache is not used \u2014 ${refused}.` };
     return { text: "", finalUrl: url, status: 0, note: `Offline: ${url} is not in the cache (drop --offline, or warm it with a normal run).` };
   }
-  const ns = await currentExtractor(opts, url);
+  const { ns, rescue } = await currentExtractor(opts, url);
   const fallback2 = browserFetchModeFor(opts) === "fallback";
-  const store = (result, tried = false) => {
+  const store = (result, unconditional2 = false) => {
     const target = namespaceFor(result, ns);
-    let entry = ns === "firecrawl" && target === "native" ? { ...result, fallbackFrom: "firecrawl" } : result;
-    if (tried && wouldRender(entry)) entry = { ...entry, browserTried: true };
+    let entry = ns === "firecrawl" && target === "native" ? { ...result, fallbackFrom: "firecrawl" } : ns === "native" && target === "firecrawl" ? { ...result, fallbackFrom: "native" } : result;
+    if (unconditional2 && fallback2 && wouldRender(entry)) entry = { ...entry, browserTried: true };
+    if (unconditional2 && rescue && wouldRescue(entry)) entry = { ...entry, firecrawlTried: true };
     writeCache(url, entry, now, lang, target, variant);
   };
-  const hit = refresh ? void 0 : lookup(url, lang, ns, variant, fallback2);
+  const hit = refresh ? void 0 : lookup(url, lang, ns, variant, fallback2, rescue);
   if (hit && isCacheFresh(hit, now)) return served(hit);
   let res;
   const revalidate = hit ? revalidationHeaders(hit) : {};
@@ -7968,16 +7986,21 @@ async function cachedFetchAndExtract(url, opts = {}, enabled = false, now = Date
   const unconditional = res === void 0;
   res ??= await fetchAndExtract(url, opts);
   if (res.text?.trim()) {
-    store(res, fallback2 && unconditional);
+    store(res, unconditional);
     return res;
   }
   const stale = hit ?? readAnyCopy(url, lang, variant);
   if (stale) return served(stale, `${url} returned ${res.status || "no response"}; served the cached copy from ${new Date(stale.cachedAt).toISOString()}.`);
   return res;
 }
-function lookup(url, acceptLanguage, ns, variant, browserFallback = false) {
+function lookup(url, acceptLanguage, ns, variant, browserFallback = false, rescue = false) {
   const read3 = cacheReader(url, acceptLanguage);
-  const own = lookupOwn(read3, ns, variant);
+  let own = lookupOwn(read3, ns, variant);
+  if (rescue) {
+    if (own && wouldRescue(own)) own = void 0;
+    const rescued = read3.entry("firecrawl", variant);
+    if (rescued?.fallbackFrom === "native" && (!own || rescued.cachedAt > own.cachedAt)) own = rescued;
+  }
   const best = browserFallback && own && wouldRender(own) ? void 0 : own;
   const rendered = browserFallback ? read3.entry("browser", variant) : void 0;
   return rendered && (!best || rendered.cachedAt > best.cachedAt) ? rendered : best;
@@ -8000,11 +8023,11 @@ var DOC_CACHE_NS;
 var VIDEO_CACHE_NS;
 var DOCUMENT_NAMESPACES;
 var WRITTEN_NAMESPACES;
-var splitByVariant;
 var mode;
 var hashBody;
 var ensured;
 var announced;
+var wouldRescue;
 var wouldRender;
 var WRITER_TMP;
 var ORPHAN_GRACE_MS;
@@ -8020,6 +8043,7 @@ var init_cache = __esm({
     init_private_dir();
     init_brand();
     init_mode();
+    init_junk();
     DEFAULT_TTL_MS = 24 * 60 * 60 * 1e3;
     namedCacheDir = () => env("CACHE_DIR") ?? brand().cacheDir;
     TEXT_VARIANTS = ["", "consent", "full"];
@@ -8031,11 +8055,11 @@ var init_cache = __esm({
     VIDEO_CACHE_NS = "video";
     DOCUMENT_NAMESPACES = [PDF_CACHE_NS, DOC_CACHE_NS, VIDEO_CACHE_NS, "pdf-inspector", "pdftotext", "anydoc", "ocr"];
     WRITTEN_NAMESPACES = ["native", "firecrawl", "browser", ...DOCUMENT_NAMESPACES];
-    splitByVariant = (ns) => ns === "native" || ns === "browser";
     mode = { refresh: false, offline: false };
     hashBody = (text) => createHash3("sha256").update(text).digest("hex").slice(0, 16);
     ensured = /* @__PURE__ */ new Set();
     announced = /* @__PURE__ */ new Set();
+    wouldRescue = (entry) => !entry.firecrawlTried && !entry.documentType && (entry.extractor ?? "native") === "native" && readFellShort(entry) !== void 0;
     wouldRender = (entry) => !entry.browserTried && !entry.documentType && ["native", "firecrawl"].includes(entry.extractor ?? "native") && worthRendering(entry) !== void 0;
     WRITER_TMP = /\.\d+\.\d+\.tmp$/;
     ORPHAN_GRACE_MS = 10 * 60 * 1e3;
@@ -8318,8 +8342,8 @@ ${tail}` : ""}`,
     message: [
       `${tag2}: firecrawl-local${version.version ? ` ${version.version}` : ""} is up (:${LOCAL_PORT}, pid ${started.pid}) \u2014 one binary, no Docker.`,
       "  cloud:   off (FIRECRAWL_CLOUD=off) \u2014 nothing is passed on to Firecrawl Cloud; search skips it rather than ask.",
-      "  effect:  pages are cleaned by it; a site crawl is handed to it only when the per-host delay is 0 (at any other delay the built-in walk is faster); --firecrawl off opts out of both.",
-      `  next:    optional \u2014 on the default base the engine starts it on first use (${envName("FIRECRAWL_AUTOSTART")}=0 turns that off); it runs until \`firecrawl down\`.`,
+      "  effect:  it rescues the pages the built-in reader cannot read (refused, walled, a JavaScript shell, almost no text); a site crawl is handed to it only when the per-host delay is 0 (at any other delay the built-in walk is faster); --firecrawl off opts out of both.",
+      `  next:    optional \u2014 on the default base the engine starts it on first need (${envName("FIRECRAWL_AUTOSTART")}=0 turns that off); it runs until \`firecrawl down\`.`,
       `  log:     ${files.log}`
     ].join("\n"),
     code: 0
@@ -8960,6 +8984,13 @@ async function firecrawlReady(base3, opts = {}, start = () => autostartFirecrawl
   if (engineCache.get(base3)?.failedAt !== void 0) engineCache.delete(base3);
   return probeFirecrawl(base3, explicit);
 }
+async function firecrawlRole(opts = {}) {
+  const base3 = firecrawlBase(opts);
+  if (!base3) return "off";
+  const explicit = firecrawlIsExplicit(opts);
+  if (await probeFirecrawl(base3, explicit)) return (await firecrawlEngine(base3)).kind === "firecrawl-local" ? "rescue" : "first";
+  return explicit || base3 !== FIRECRAWL_DEFAULT_BASE ? "unreachable" : "rescue";
+}
 function apiPrefix(base3) {
   return prefixCache.get(base3) ?? "/v2";
 }
@@ -9167,10 +9198,391 @@ var init_firecrawl = __esm({
     prefixCache = /* @__PURE__ */ new Map();
   }
 });
+function closeBracket(s, open2) {
+  let depth = 0;
+  const stop = Math.min(s.length, open2 + LABEL_MAX);
+  for (let i = open2; i < stop; i++) {
+    const c = s[i];
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "[") {
+      if (++depth > 4) return -1;
+    } else if (c === "]") {
+      if (--depth === 0) return i + 1;
+    } else if (c === "\n") return -1;
+  }
+  return -1;
+}
+function closeDestination(s, open2) {
+  let depth = 0;
+  let quote = "";
+  const stop = Math.min(s.length, open2 + DESTINATION_MAX);
+  for (let i = open2; i < stop; i++) {
+    const c = s[i];
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "\n") return -1;
+    if (quote) {
+      if (c === quote) quote = "";
+      continue;
+    }
+    if ((c === '"' || c === "'") && /\s/.test(s[i - 1] ?? "")) {
+      quote = c;
+      continue;
+    }
+    if (c === "(") {
+      if (++depth > 8) return -1;
+    } else if (c === ")") {
+      if (--depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+function closeReference(s, open2) {
+  if (s[open2] !== "[") return -1;
+  const end = s.indexOf("]", open2);
+  if (end < 0 || end - open2 > LABEL_MAX || s.slice(open2 + 1, end).includes("[")) return -1;
+  return end + 1;
+}
+function linkAt(s, i) {
+  const image = s[i] === "!";
+  const open2 = image ? i + 1 : i;
+  const close = closeBracket(s, open2);
+  if (close < 0) return void 0;
+  const label = s.slice(open2 + 1, close - 1);
+  if (s[close] === "(") {
+    const end = closeDestination(s, close);
+    if (end > 0) return { end, label, image };
+  }
+  const ref = closeReference(s, close);
+  if (ref > 0) return { end: ref, label, image };
+  return void 0;
+}
+function scanInline(s, literals, depth = 0) {
+  const literal = (text) => `${LITERAL_OPEN}${literals.push(text) - 1}${LITERAL_CLOSE}`;
+  let out = "";
+  let lastLinkEnd = -1;
+  const unclosed = /* @__PURE__ */ new Set();
+  for (let i = 0; i < s.length; ) {
+    const c = s[i];
+    if (c === "\\" && i + 1 < s.length && ASCII_PUNCT.test(s[i + 1])) {
+      out += literal(s[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (c === "`") {
+      let n = 0;
+      while (s[i + n] === "`") n++;
+      const fence = "`".repeat(n);
+      let close = unclosed.has(n) ? -1 : s.indexOf(fence, i + n);
+      while (close >= 0) {
+        let m = close;
+        while (s[m] === "`") m++;
+        if (m - close === n) break;
+        close = s.indexOf(fence, m);
+      }
+      if (close < 0) {
+        unclosed.add(n);
+        out += fence;
+        i += n;
+        continue;
+      }
+      let code = s.slice(i + n, close);
+      if (code.length > 2 && code.startsWith(" ") && code.endsWith(" ") && code.trim()) code = code.slice(1, -1);
+      out += literal(code);
+      i = close + n;
+      continue;
+    }
+    if ((c === "[" || c === "!" && s[i + 1] === "[") && depth < 4) {
+      const link = linkAt(s, i);
+      if (link) {
+        if (!link.image) {
+          const label = scanInline(link.label, literals, depth + 1);
+          if (label.trim()) out += (lastLinkEnd === i && out && !/\s$/.test(out) ? " " : "") + label;
+        }
+        i = lastLinkEnd = link.end;
+        continue;
+      }
+    }
+    if (c === "<") {
+      const rest = s.slice(i, i + 2048);
+      if (rest.startsWith("<!--")) {
+        const end = s.indexOf(HTML_COMMENT_END, i + 4);
+        i = end < 0 ? s.length : end + HTML_COMMENT_END.length;
+        continue;
+      }
+      const auto = AUTOLINK.exec(rest);
+      if (auto) {
+        out += auto[1].replace(/^mailto:/i, "");
+        i += auto[0].length;
+        continue;
+      }
+      const tag2 = INLINE_HTML.exec(rest);
+      if (tag2) {
+        out += /^<br\b/i.test(tag2[0]) ? " " : "";
+        i += tag2[0].length;
+        continue;
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+function inlineText(s) {
+  const literals = [];
+  const flat2 = scanInline(s, literals).replace(STAR_EMPHASIS, "").replace(UNDERSCORE_EMPHASIS, "").replace(STRIKE2, "");
+  return decodeEntities(flat2).replace(LITERALS, (_, i) => literals[Number(i)] ?? "").replace(/[ \t\u00a0]+/g, " ").trim();
+}
+function tableCells(line) {
+  const cells = [];
+  let cell22 = "";
+  let code = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "\\" && line[i + 1] === "|") {
+      cell22 += "|";
+      i++;
+      continue;
+    }
+    if (c === "`") code = code ? 0 : 1;
+    if (c === "|" && !code) {
+      cells.push(cell22);
+      cell22 = "";
+      continue;
+    }
+    cell22 += c;
+  }
+  cells.push(cell22);
+  if (line.trim().startsWith("|")) cells.shift();
+  if (line.trim().endsWith("|") && !line.trim().endsWith("\\|")) cells.pop();
+  return cells;
+}
+function frontMatter(lines) {
+  if (lines[0]?.trim() !== "---") return void 0;
+  for (let i = 1; i < Math.min(lines.length, 60); i++) {
+    if (lines[i].trim() === "---") return i > 1 ? { start: 0, end: i } : void 0;
+    if (!FRONT_MATTER_LINE.test(lines[i])) return void 0;
+  }
+  return void 0;
+}
+function markdownToText(md) {
+  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let para = [];
+  const flush = () => {
+    if (!para.length) return;
+    const text = inlineText(para.join(" "));
+    if (text) out.push(text);
+    para = [];
+  };
+  const front = frontMatter(lines);
+  let fence;
+  let table = false;
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (front && i <= front.end) {
+      if (i > front.start && i < front.end && line.trim()) out.push(line.trim());
+      continue;
+    }
+    if (fence !== void 0) {
+      const close = FENCE.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length && !line.trim().slice(close[1].length).trim()) fence = void 0;
+      else out.push(line);
+      continue;
+    }
+    const open2 = FENCE.exec(line);
+    if (open2) {
+      flush();
+      fence = open2[1];
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      table = false;
+      continue;
+    }
+    const setext = SETEXT.exec(line);
+    if (setext && para.length) {
+      const text = inlineText(para.join(" "));
+      para = [];
+      if (text) out.push(`${setext[1][0] === "=" ? "#" : "##"} ${text}`);
+      continue;
+    }
+    if (THEMATIC_BREAK.test(line) || REFERENCE_DEFINITION.test(line)) {
+      flush();
+      continue;
+    }
+    let container = false;
+    for (let guard = 0; guard < 8; guard++) {
+      const quote = BLOCKQUOTE.exec(line);
+      if (quote) {
+        line = line.slice(quote[0].length);
+        container = true;
+        continue;
+      }
+      const item = LIST_MARKER.exec(line);
+      if (item) {
+        line = line.slice(item[0].length).replace(TASK_BOX, "");
+        container = true;
+        flush();
+        continue;
+      }
+      break;
+    }
+    if (!line.trim()) continue;
+    const atx = ATX.exec(line);
+    if (atx) {
+      flush();
+      table = false;
+      const text = inlineText(atx[2].replace(ATX_CLOSE2, ""));
+      if (text) out.push(`${atx[1]} ${text}`);
+      continue;
+    }
+    if (!container && line.includes("|") && (table || TABLE_DELIMITER.test(lines[i + 1] ?? "") && lines[i + 1].includes("|"))) {
+      flush();
+      table = true;
+      if (TABLE_DELIMITER.test(line)) continue;
+      for (const cell22 of tableCells(line)) {
+        const text = inlineText(cell22);
+        if (text) out.push(text);
+      }
+      continue;
+    }
+    table = false;
+    if (container) flush();
+    para.push(line.trim());
+    if (container) flush();
+  }
+  flush();
+  return out.join("\n");
+}
+function linksOf(line) {
+  const labels = [];
+  let rest = "";
+  for (let i = 0; i < line.length; ) {
+    if (line[i] === "[" || line[i] === "!" && line[i + 1] === "[") {
+      const link = linkAt(line, i);
+      if (link) {
+        labels.push(link.image ? "" : inlineText(link.label));
+        i = link.end;
+        continue;
+      }
+    }
+    rest += line[i];
+    i++;
+  }
+  return labels.length ? { labels, rest } : void 0;
+}
+function isSkipLine(line) {
+  const t = bare(line);
+  const links = linksOf(t);
+  if (links) return NAV_FILLER.test(links.rest) && links.labels.every((l) => SKIP_LABEL.test(l));
+  return t.length <= 48 && SKIP_LABEL.test(inlineText(t));
+}
+function isNavLine(line) {
+  const t = bare(line);
+  if (!t) return true;
+  const links = linksOf(t);
+  if (links) return NAV_FILLER.test(links.rest) || inlineText(links.rest).length <= NAV_WORD_MAX;
+  return LIST_MARKER.test(line) && (NAV_FILLER.test(t) || inlineText(t).length <= NAV_WORD_MAX && !/[.!?]$/.test(t));
+}
+function dropSkipChrome(md) {
+  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  for (; ; ) {
+    while (i < lines.length && !lines[i].trim()) i++;
+    if (i >= lines.length) break;
+    if (isSkipLine(lines[i])) {
+      i++;
+      continue;
+    }
+    if (NAV_HEADING.test(lines[i])) {
+      let j = i + 1;
+      let links = 0;
+      while (j < lines.length && !ATX.test(lines[j]) && isNavLine(lines[j])) {
+        if (linksOf(bare(lines[j]))) links++;
+        j++;
+      }
+      if (links > 0 && j < lines.length && ATX.test(lines[j])) {
+        i = j;
+        continue;
+      }
+    }
+    break;
+  }
+  return i === 0 ? md : lines.slice(i).join("\n");
+}
+var LABEL_MAX;
+var DESTINATION_MAX;
+var LITERAL_OPEN;
+var LITERAL_CLOSE;
+var AUTOLINK;
+var INLINE_HTML;
+var HTML_COMMENT_END;
+var ASCII_PUNCT;
+var STAR_EMPHASIS;
+var UNDERSCORE_EMPHASIS;
+var STRIKE2;
+var LITERALS;
+var FENCE;
+var ATX;
+var ATX_CLOSE2;
+var SETEXT;
+var THEMATIC_BREAK;
+var REFERENCE_DEFINITION;
+var BLOCKQUOTE;
+var LIST_MARKER;
+var TASK_BOX;
+var TABLE_DELIMITER;
+var FRONT_MATTER_LINE;
+var SKIP_LABEL;
+var NAV_HEADING;
+var NAV_FILLER;
+var NAV_WORD_MAX;
+var bare;
+var init_markdown_text = __esm({
+  "src/markdown-text.ts"() {
+    "use strict";
+    init_entities();
+    LABEL_MAX = 2e3;
+    DESTINATION_MAX = 8e3;
+    LITERAL_OPEN = "\uE000";
+    LITERAL_CLOSE = "\uE001";
+    AUTOLINK = /^<([a-z][a-z0-9+.-]{1,31}:[^<>\s]*)>/i;
+    INLINE_HTML = /^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/;
+    HTML_COMMENT_END = "-->";
+    ASCII_PUNCT = /[!-/:-@[-`{-~]/;
+    STAR_EMPHASIS = /(?<![\\*])\*{1,3}(?=[^\s*])|(?<=[^\s*])\*{1,3}(?!\*)/g;
+    UNDERSCORE_EMPHASIS = /(?<![\p{L}\p{N}_])_{1,3}(?=[^\s_])|(?<=[^\s_])_{1,3}(?![\p{L}\p{N}_])/gu;
+    STRIKE2 = /~~(?=\S)|(?<=\S)~~/g;
+    LITERALS = /\uE000(\d+)\uE001/g;
+    FENCE = /^ {0,3}(`{3,}|~{3,})/;
+    ATX = /^ {0,3}(#{1,6})(?:[ \t]+|$)(.*)$/;
+    ATX_CLOSE2 = /[ \t]+#+[ \t]*$/;
+    SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
+    THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+    REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*\S+/;
+    BLOCKQUOTE = /^ {0,3}>[ \t]?/;
+    LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+    TASK_BOX = /^\[[ xX]\][ \t]+/;
+    TABLE_DELIMITER = /^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/;
+    FRONT_MATTER_LINE = /^(?:[\w-]+:(?:[ \t].*)?|[ \t]+\S.*|- .*)?$/;
+    SKIP_LABEL = /^(?:(?:skip|jump)(?: directly)? to (?:the )?(?:main |page |primary )?(?:content|navigation|nav|search|menu|footer|main)(?: content)?|skip navigation|skip to main|(?:aller|passer|accéder) (?:directement )?au (?:contenu|menu)(?: principal)?|(?:direkt )?zum inhalt(?: springen)?|(?:saltar|ir) al contenido(?: principal)?)$/i;
+    NAV_HEADING = /^ {0,3}#{1,6}[ \t]+(?:site |main |primary )?navigation(?: menu)?[ \t]*#*[ \t]*$/i;
+    NAV_FILLER = /^[\s|·•»›/>–—-]*$/;
+    NAV_WORD_MAX = 24;
+    bare = (line) => line.replace(LIST_MARKER, "").trim();
+  }
+});
 function normalizeForgeHost(host) {
   const h = host.trim().toLowerCase();
-  const bare = h.replace(/^www\./, "");
-  return WWW_ALIASED.has(bare) ? bare : h;
+  const bare2 = h.replace(/^www\./, "");
+  return WWW_ALIASED.has(bare2) ? bare2 : h;
 }
 function githubRawUrl(url) {
   let u;
@@ -9937,23 +10349,52 @@ async function renderInBrowser(url, opts) {
     return { note: `The browser could not read ${url} (${e instanceof Error ? e.message : String(e)})` };
   }
 }
+function firecrawlText(markdown, format) {
+  const md = dropSkipChrome(markdown);
+  return format === "markdown" ? md : markdownToText(md);
+}
+function firecrawlPage(url, data, format) {
+  if ((data.statusCode ?? 200) >= 400) return void 0;
+  const text = firecrawlText(data.markdown, format);
+  if (!text.trim()) return void 0;
+  return { text, title: data.title, finalUrl: data.finalUrl || url, status: data.statusCode ?? 200, extractor: "firecrawl" };
+}
 async function readWithoutBrowser(url, opts, wantsPdf, wantsDoc, seen) {
-  const cancelled = () => ({ text: "", finalUrl: url, status: 0, note: `Fetching ${url} was cancelled.` });
+  const role = !wantsPdf && !wantsDoc && !opts.authorizeUrl && !opts.fullPage && !opts.headers ? await firecrawlRole(opts) : "off";
   let firecrawlNote;
-  if (!wantsPdf && !wantsDoc && !opts.authorizeUrl && !opts.fullPage && !opts.headers) {
+  if (role === "first" || role === "unreachable") {
     const fc = await scrapeViaFirecrawl(url, opts);
-    if (fc.data && (fc.data.statusCode ?? 200) < 400) {
+    const page = fc.data && firecrawlPage(url, fc.data, opts.format);
+    if (page) {
       seen.page = true;
-      return {
-        text: fc.data.markdown,
-        title: fc.data.title,
-        finalUrl: fc.data.finalUrl || url,
-        status: fc.data.statusCode ?? 200,
-        extractor: "firecrawl"
-      };
+      return page;
     }
     firecrawlNote = fc.data ? `Firecrawl got HTTP ${fc.data.statusCode} for ${url} \u2014 fell back to the built-in extractor.` : fc.why;
   }
+  const res = await readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote);
+  if (role !== "rescue" || !seen.page || opts.signal?.aborted) return res;
+  return rescueWithFirecrawl(url, opts, res);
+}
+async function rescueWithFirecrawl(url, opts, res) {
+  const why = readFellShort(res);
+  if (!why) return res;
+  const fc = await scrapeViaFirecrawl(url, opts);
+  const page = fc.data && firecrawlPage(url, fc.data, opts.format);
+  if (!page || looksLikeJunkExtraction(page.text)) return res;
+  const ok = res.status >= 200 && res.status < 300;
+  const had = ok && !looksLikeJunkExtraction(res.text) ? usefulChars(res.text) : 0;
+  if (usefulChars(page.text) <= had) return res;
+  return {
+    ...page,
+    title: page.title ?? (ok ? res.title : void 0),
+    // What the built-in read found in the page's <head>, which Firecrawl's Markdown has no room for.
+    ...ok && res.canonical ? { canonical: res.canonical } : {},
+    ...ok && res.metaDescription ? { metaDescription: res.metaDescription } : {},
+    note: `Read ${url} through Firecrawl Local: the built-in fetch ${why}.`
+  };
+}
+async function readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote) {
+  const cancelled = () => ({ text: "", finalUrl: url, status: 0, note: `Fetching ${url} was cancelled.` });
   const base3 = wantsPdf ? PDF_FETCH_OPTS : wantsDoc ? DOC_FETCH_OPTS : { accept: "text/html,text/plain,*/*", acceptLanguage: opts.acceptLanguage };
   const fetchOpts = {
     ...base3,
@@ -10298,6 +10739,7 @@ var init_fetch = __esm({
     init_pdf();
     init_doc();
     init_firecrawl();
+    init_markdown_text();
     init_forge_host();
     init_video();
     init_mode();
@@ -11741,6 +12183,7 @@ async function readVia(h, url, opts = {}) {
 init_exec();
 init_fetch();
 init_markdown2();
+init_markdown_text();
 init_firecrawl();
 init_text();
 init_url();
@@ -12493,9 +12936,9 @@ function appendixMask(lines, opts = {}) {
   const mask = new Array(lines.length).fill(false);
   const extra = opts.headings ? statelessRegExp(opts.headings) : void 0;
   const isAppendix = (text) => {
-    const bare = text.replace(/:$/, "").trimEnd();
-    const folded = bare.normalize("NFD").replace(new RegExp("\\p{M}+", "gu"), "").toLowerCase().replace(/\s+/g, " ");
-    return APPENDIX_TITLE.test(folded) || (extra?.test(bare) ?? false);
+    const bare2 = text.replace(/:$/, "").trimEnd();
+    const folded = bare2.normalize("NFD").replace(new RegExp("\\p{M}+", "gu"), "").toLowerCase().replace(/\s+/g, " ");
+    return APPENDIX_TITLE.test(folded) || (extra?.test(bare2) ?? false);
   };
   const code = codeMask(lines);
   let level = 0;
@@ -15970,6 +16413,10 @@ async function readPastCachedWall(url, opts, enabled) {
   if (!res.cached || !res.text?.trim() || !looksLikeWall(res.text)) return res;
   return cachedFetchAndExtract(url, opts, false);
 }
+async function firecrawlLocalTried(res, firecrawl) {
+  if (res.documentType || !readFellShort({ status: res.status, text: res.text ?? "" })) return false;
+  return await firecrawlRole({ firecrawl }) === "rescue";
+}
 
 // src/backends/dblp.ts
 function authorNames(authors) {
@@ -17429,7 +17876,7 @@ async function probeServices(opts = {}, only, deps = {}) {
         return {
           name: "firecrawl",
           ok: true,
-          detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", no /search" : ""}${autoStarted ? ", started by ultrasearch on first use" : ""})${autostartWords}`,
+          detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", rescue only, no /search" : ""}${autoStarted ? ", started by ultrasearch on first use" : ""})${autostartWords}`,
           engine,
           autostart,
           ...autoStarted ? { autoStarted } : {}
@@ -17524,12 +17971,21 @@ async function probeServices(opts = {}, only, deps = {}) {
   const wanted = only ? probes.filter((p) => only.includes(p.name)) : probes;
   return Promise.all(wanted.map((p) => p.run()));
 }
+async function firecrawlLocalStandingBy(opts = {}, deps = {}) {
+  if (await firecrawlRole(opts) !== "rescue") return false;
+  const base3 = firecrawlBase(opts);
+  if (base3 && await probeFirecrawl(base3, firecrawlIsExplicit(opts))) return true;
+  const autostart = firecrawlAutostartState(deps.has ? { has: deps.has } : void 0);
+  return autostart.enabled && autostart.binary;
+}
 function describeServices(s) {
   const parts = [];
   parts.push(
     s.searxng.requested ? `searxng ${s.searxng.sources ? `\u2713 ${s.searxng.sources} result(s)` : "\u2717 no results"}` : "searxng not in this mode's backends"
   );
-  parts.push(s.firecrawl.pages ? `firecrawl \u2713 ${s.firecrawl.pages} page(s)` : "firecrawl \u2717 not used");
+  parts.push(
+    s.firecrawl.local ? s.firecrawl.pages ? `firecrawl-local \u2713 rescued ${s.firecrawl.pages} page(s)` : "firecrawl-local standing by (rescued no page)" : s.firecrawl.pages ? `firecrawl \u2713 ${s.firecrawl.pages} page(s)` : "firecrawl \u2717 not used"
+  );
   if (s.browser) parts.push(s.browser.pages ? `browser \u2713 ${s.browser.pages} page(s)` : "browser \u2717 not used");
   const pdf = Object.entries(s.pdf);
   if (pdf.length) parts.push(`pdf ${pdf.map(([k, n]) => `${k} \u2713 ${n}`).join(", ")}`);
@@ -17655,12 +18111,12 @@ function namedTerms(question) {
   const titleCased = words.filter((w) => new RegExp("^\\p{Lu}", "u").test(w)).length > words.length / 2;
   const out = /* @__PURE__ */ new Set();
   words.forEach((w, i) => {
-    const bare = w.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, "");
-    if (bare.length < 2) return;
-    const acronym = new RegExp("^\\p{Lu}[\\p{Lu}\\d]+$", "u").test(bare);
-    const proper = !titleCased && new RegExp("^\\p{Lu}\\p{Ll}{2,}", "u").test(bare) && i > 0 && !QUESTION_OPENERS.has(bare.toLowerCase());
+    const bare2 = w.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, "");
+    if (bare2.length < 2) return;
+    const acronym = new RegExp("^\\p{Lu}[\\p{Lu}\\d]+$", "u").test(bare2);
+    const proper = !titleCased && new RegExp("^\\p{Lu}\\p{Ll}{2,}", "u").test(bare2) && i > 0 && !QUESTION_OPENERS.has(bare2.toLowerCase());
     if (!acronym && !proper) return;
-    for (const t of bm25Tokenize(bare)) out.add(t);
+    for (const t of bm25Tokenize(bare2)) out.add(t);
   });
   return [...out];
 }
@@ -18017,15 +18473,16 @@ async function runGather(options) {
           hydrateCache.set(key, Promise.resolve({ ...res, ...rescuedAt, text, title, waybackSnapshot: wb.timestamp }));
         }
       }
-      if (text && junk && res.extractor !== "firecrawl") {
+      if (text && junk && res.extractor !== "firecrawl" && !await firecrawlLocalTried(res, options.firecrawl)) {
         const wall = junk;
         const fc = await scrapeViaFirecrawl(it.url, { firecrawl: options.firecrawl });
-        if (fc.data?.markdown && !looksLikeWall(fc.data.markdown)) {
-          text = fc.data.markdown;
+        const fcText = fc.data?.markdown ? firecrawlText(fc.data.markdown, void 0) : "";
+        if (fcText.trim() && !looksLikeWall(fcText)) {
+          text = fcText;
           junk = void 0;
-          title = title || fc.data.title;
+          title = title || fc.data?.title;
           tallyExtractor({ extractor: "firecrawl" });
-          hydrateCache.set(key, Promise.resolve({ ...res, text: fc.data.markdown, title, extractor: "firecrawl" }));
+          hydrateCache.set(key, Promise.resolve({ ...res, text: fcText, title, extractor: "firecrawl" }));
           hydrateNotes.push(`Extraction from ${it.url} looked like a ${wall} \u2014 re-extracted it with Firecrawl.`);
         }
       }
@@ -18205,9 +18662,10 @@ ${text}` : text;
   const webSearch = { supplied, rejected: options.webResultsRejected ?? 0, kept: laneKept };
   const bridge = options.stdout ? "and read those pages directly before answering" : "and fold the round in with `ingest --web-results` before writing";
   const searxngHits = results.filter((res) => res.backend === "searxng").reduce((n, res) => n + res.items.length, 0);
+  const firecrawlLocal = await firecrawlLocalStandingBy({ firecrawl: options.firecrawl });
   const services = {
     searxng: { requested: backends.includes("searxng"), sources: searxngHits },
-    firecrawl: { pages: extractorUse.get("firecrawl") ?? 0 },
+    firecrawl: { pages: extractorUse.get("firecrawl") ?? 0, ...firecrawlLocal ? { local: true } : {} },
     // `anydoc` is counted under whichever ladder actually ran it: the PDF bucket
     // gets what it read as a PDF, the doc bucket what it read as an office file.
     pdf: Object.fromEntries(
@@ -18264,12 +18722,16 @@ ${text}` : text;
       ...services.searxng.sources === 0 ? [
         `\u26A0 max asked for SearXNG and it contributed nothing. Its own note above says why (a stopped container, or its upstream engines throttling). \`ultrasearch doctor\` tells the two apart.`
       ] : [],
-      ...services.firecrawl.pages === 0 ? [
+      // Firecrawl Local standing by is not a stack that is down: it reads only
+      // the pages the built-in reader could not, and has no /search of its own.
+      ...services.firecrawl.local ? [
+        `--search max with Firecrawl Local: it rescues only the pages the built-in reader could not read (${services.firecrawl.pages} this run) and has no /search, so discovery ran without Firecrawl's. The Docker stack (\`ULTRASEARCH_FIRECRAWL_ENGINE=docker ultrasearch firecrawl up\`) is what reads every page and searches.`
+      ] : services.firecrawl.pages === 0 ? [
         `\u26A0 max asked for Firecrawl and no page came back through it \u2014 the stack is down. Start it: \`ultrasearch firecrawl up\`. Without it you lose Firecrawl's extraction and its consent-wall rescue, so this run is max-minus-the-stack. ` + (browser !== "off" ? `The browser rung (${browser}) was on, so walled and JS-rendered pages still went through a real browser \u2014 the keyless alternative to the stack.` : `The keyless alternative is the browser rung: \`--browser fallback\` renders walled and JS-rendered pages in a real Chrome or Brave, no container needed.`)
       ] : []
     ] : [],
     ...profile === "light" && !explicit ? [
-      `--search light: the keyless scraped cascade and SearXNG are OFF (the web-search lane is the discovery). Firecrawl still extracts. Use --search full to fuse the keyless engines in as well.`,
+      `--search light: the keyless scraped cascade and SearXNG are OFF (the web-search lane is the discovery). Firecrawl, when one answers, still reads pages. Use --search full to fuse the keyless engines in as well.`,
       ...seedDomains.length && !seedRan ? [
         `--seed-domains was NOT searched: --search light (as typed) runs no discovery engine for its site: queries. Use --search full, or pass those pages in --web-results.`
       ] : [],
@@ -18279,7 +18741,9 @@ ${text}` : text;
       `Read ${ncbiServed.size} PubMed/PMC record(s) through their endpoints (E-utilities abstracts, Europe PMC full text) \u2014 their pages are cookie/anti-bot walls to this reader; each still cites its PubMed or PMC page.`
     ] : [],
     ...cacheHits > 0 ? [`Fetch cache served ${cacheHits} page(s) from disk (up to 24h old). Use --no-cache for an all-live run.`] : [],
-    ...services.firecrawl.pages > 0 ? [`Firecrawl cleaned ${services.firecrawl.pages} page(s) (self-hosted, browser-rendered main-content markdown instead of the built-in HTML stripper).`] : [],
+    ...services.firecrawl.pages > 0 ? [
+      services.firecrawl.local ? `Firecrawl Local rescued ${services.firecrawl.pages} page(s) the built-in reader could not read (refused, walled or a JavaScript shell).` : `Firecrawl cleaned ${services.firecrawl.pages} page(s) (self-hosted, browser-rendered main-content markdown instead of the built-in HTML stripper).`
+    ] : [],
     ...services.browser?.pages ? [
       `Rendered ${services.browser.pages} page(s) in a real browser (the keyless browser rung, --browser ${browser}): JS shells and walls the built-in reader could not see past.`
     ] : [],
@@ -18668,11 +19132,12 @@ async function readSource(state, url, citeUrlIn, supplied, provider, ncbi, quest
       else delete meta.textVia;
     }
   }
-  if (text?.trim() && wall && fetched.extractor !== "firecrawl") {
+  if (text?.trim() && wall && fetched.extractor !== "firecrawl" && !await firecrawlLocalTried(fetched, opts.firecrawl)) {
     const fc = await scrapeViaFirecrawl(readUrl, { firecrawl: opts.firecrawl });
-    if (fc.data?.markdown && !looksLikeWall(fc.data.markdown)) {
-      text = fc.data.markdown;
-      title = title || fc.data.title;
+    const fcText = fc.data?.markdown ? firecrawlText(fc.data.markdown, void 0) : "";
+    if (fcText.trim() && !looksLikeWall(fcText)) {
+      text = fcText;
+      title = title || fc.data?.title;
       wall = void 0;
       rendered = false;
     }
@@ -18798,7 +19263,7 @@ function isTableRow(line) {
 function cellsOf(line) {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
 }
-function tableCells(line, dropFirst = false) {
+function tableCells2(line, dropFirst = false) {
   return (dropFirst ? cellsOf(line).slice(1) : cellsOf(line)).join(" ");
 }
 var INDEX_HEADER = /^(#|n[°ºo]\.?|no\.|num(ber|éro|ero)?\.?|r[ée]f(s|\.|érence|erence)?\.?|id|item)$/i;
@@ -18871,7 +19336,7 @@ function extractUnits(lines, code, hint, noNumerals = []) {
     if (isTableRow(line)) {
       flush();
       const next = i + 1 < lines.length && !code[i + 1] ? stripInlineCode(lines[i + 1]) : "";
-      if (!isTableSeparator(next)) units.push(flag({ kind: "text", text: tableCells(line, indexRows[i]) }, !!noNumerals[i]));
+      if (!isTableSeparator(next)) units.push(flag({ kind: "text", text: tableCells2(line, indexRows[i]) }, !!noNumerals[i]));
       i++;
       continue;
     }
@@ -19005,7 +19470,7 @@ function renderInline(escaped, verdicts) {
   s = s.replace(/\uE000(\d+)\uE000/g, (_m, n) => stash[Number(n)] ?? "");
   return s;
 }
-var FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
+var FENCE2 = /^\s*(`{3,}|~{3,})(.*)$/;
 function mdToHtml(md, idPrefix, opts = {}) {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
   const code = codeMask(lines);
@@ -19024,13 +19489,13 @@ function mdToHtml(md, idPrefix, opts = {}) {
   };
   while (i < lines.length) {
     const line = lines[i];
-    const fence = code[i] ? FENCE.exec(line) : null;
+    const fence = code[i] ? FENCE2.exec(line) : null;
     if (fence) {
       const marker = fence[1];
       const body = [];
       i++;
       while (i < lines.length && code[i]) {
-        const m = FENCE.exec(lines[i]);
+        const m = FENCE2.exec(lines[i]);
         i++;
         if (m && m[1][0] === marker[0] && m[1].length >= marker.length && m[2].trim() === "") break;
         body.push(lines[i - 1]);
@@ -19974,8 +20439,8 @@ function runCheck(dir, opts = {}) {
         const texts = cited.map(normOf).filter((t) => t !== null);
         if (!texts.length) continue;
         for (const n of nums) {
-          const bare = trimDecimalZeros(n);
-          if (!texts.some((t) => hasNumeral(t, bare))) {
+          const bare2 = trimDecimalZeros(n);
+          if (!texts.some((t) => hasNumeral(t, bare2))) {
             numeralIssues.push({ file: a.file, claim: claim.trim().slice(0, 120), numeral: n, sourceIds: cited });
           }
         }
@@ -20283,8 +20748,8 @@ function formatDropReport(r) {
 import { join as join24 } from "path";
 var SKIP_HEADING = /^(tl;?dr|abstract\b|executive summary|sources\b|references\b|further reading|solutions\b)/i;
 function subjectOf(question) {
-  const bare = question.trim().replace(/\?+\s*$/, "");
-  let s = bare;
+  const bare2 = question.trim().replace(/\?+\s*$/, "");
+  let s = bare2;
   const strip = /^(please\s+)?(deep\s+|thoroughly\s+|exhaustively\s+)?(research(?:\s+on)?|explain|describe|tell me about|teach me|give me|summari[sz]e|what(?:'s| is| are)?|how (?:do(?:es)?|to)|why (?:is|are|do(?:es)?)|when (?:did|was)|who (?:is|are))\b[:\s]*/i;
   let prev;
   do {
@@ -20292,7 +20757,7 @@ function subjectOf(question) {
     s = s.replace(strip, "").trim();
   } while (s !== prev && s.length > 0);
   s = s.replace(/^(about|on|regarding|of)\s+/i, "").replace(/^(the|a|an)\s+/i, "").trim();
-  return keywords(s).length >= 2 ? s : bare;
+  return keywords(s).length >= 2 ? s : bare2;
 }
 var FACET_PATTERNS = [
   // topic / research
@@ -21432,11 +21897,11 @@ function splitDocument(text) {
   }
   return { body: [...lines.slice(0, at), ...lines.slice(end)].join("\n"), list: lines.slice(at + 1, end).join("\n"), hadHeading: true };
 }
-function opensReference(n, bare, prev, text, next, markerList) {
+function opensReference(n, bare2, prev, text, next, markerList) {
   if (prev === void 0) return true;
   const continues = next === n + 1;
   if (n >= 1800 && n <= 2099 && n !== prev + 1 && prev < 1800) return continues && startsWithAuthors(text);
-  if (!bare) return true;
+  if (!bare2) return true;
   if (markerList) return false;
   if (n > prev) return n === prev + 1 || continues || startsWithAuthors(text);
   return n === 1 && (prev > 1 && continues || startsWithAuthors(text));
@@ -21457,7 +21922,7 @@ function splitEntries(list) {
       return { t, candidate };
     });
     const kinds = rows.flatMap((r) => r.candidate ? [r.candidate.bare] : []);
-    const markerList = kinds.filter((bare) => !bare).length > kinds.filter((bare) => bare).length;
+    const markerList = kinds.filter((bare2) => !bare2).length > kinds.filter((bare2) => bare2).length;
     for (const [i, { t, candidate }] of rows.entries()) {
       const next = rows.slice(i + 1).find((r) => r.candidate)?.candidate?.n;
       if (candidate && opensReference(candidate.n, candidate.bare, out.at(-1)?.n, candidate.text, next, markerList)) {
@@ -21692,8 +22157,8 @@ function analyseCiting(text, refNumbers) {
         if (k === found.length - 1) claim += ` ${sentence.slice(c.index + c.length)}`;
         claim = claim.replace(/\s+([.,;:!?)\]])/g, "$1").replace(/\s{2,}/g, " ").replace(/^[\s,;:.]+|[\s,;:]+$/g, "");
         if (!hasWords(claim) && !extractNumerals(claim).length) claim = previous;
-        const bare = claim.replace(BRACKET, " ").replace(SUPERSCRIPT, " ");
-        calls.push({ numbers: c.numbers, token: c.token, sentence: sentence.trim(), claim: claim.trim(), numerals: extractNumerals(bare, 12), paragraph: pi });
+        const bare2 = claim.replace(BRACKET, " ").replace(SUPERSCRIPT, " ");
+        calls.push({ numbers: c.numbers, token: c.token, sentence: sentence.trim(), claim: claim.trim(), numerals: extractNumerals(bare2, 12), paragraph: pi });
         from = c.index + c.length;
       });
       if (hasWords(sentence.replace(BRACKET, " "))) previous = sentence.replace(BRACKET, " ").replace(/\s+/g, " ").trim();
@@ -22524,7 +22989,7 @@ var webEngineProp = {
 var searxngProp = { type: "string", description: "SearXNG base URL (optional self-hosted container; auto-detected on localhost:8888)." };
 var firecrawlProp = {
   type: "string",
-  description: "Self-hosted Firecrawl base URL for browser-rendered extraction; 'off' disables it. Auto-detected on localhost:3002. Extraction only \u2014 it does not discover."
+  description: "Firecrawl base URL for browser-rendered extraction; 'off' disables it. Auto-detected on localhost:3002: a self-hosted (Docker) Firecrawl reads every page first; Firecrawl Local only rescues pages the built-in reader could not read, and starts itself on the first such page when installed. Extraction only \u2014 it does not discover."
 };
 var browserProp = {
   type: "string",
@@ -23731,10 +24196,11 @@ Commands:
   searxng  | firecrawl   Manage the optional container: up | down | status.
            Firecrawl is the Docker stack, or the firecrawl-local binary when it
            is on PATH, started with Firecrawl Cloud off
-           (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker). An installed
-           firecrawl-local also starts itself, cloud off, the first time a page
-           needs Firecrawl on the default base and nothing answers there
-           (env ULTRASEARCH_FIRECRAWL_AUTOSTART=0 disables it).
+           (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker). The Docker
+           stack reads every page first; firecrawl-local only rescues a page
+           the built-in reader could not read (refused, walled, a JS shell),
+           and starts itself, cloud off, the first time one needs it on the
+           default base (env ULTRASEARCH_FIRECRAWL_AUTOSTART=0 disables it).
   browser  open <url>: open a page in the dedicated browser (~/.ultrasearch/browser)
            for YOU to deal with \u2014 the CAPTCHA or anti-bot check a read reported.
            The engine never solves one; once you have, the next read gets the page.
@@ -23794,10 +24260,12 @@ Options:
   --lang <code>        Search language (translate --queries to it)  (default: en)
   --region <cc>        Region/country for locale-aware search   (default: from lang)
   --searxng <url>      SearXNG base URL                  (env ULTRASEARCH_SEARXNG)
-  --firecrawl <url>    Self-hosted Firecrawl base URL for browser-rendered page
-                       extraction; "off" disables it   (env ULTRASEARCH_FIRECRAWL,
-                       default http://localhost:3002, skipped when unreachable;
-                       an installed firecrawl-local starts there on first use)
+  --firecrawl <url>    Firecrawl base URL for browser-rendered page extraction;
+                       "off" disables it   (env ULTRASEARCH_FIRECRAWL, default
+                       http://localhost:3002, skipped when unreachable). A Docker
+                       Firecrawl reads every page first; firecrawl-local only
+                       rescues pages the built-in reader could not read, and an
+                       installed one starts there on the first such page
   --browser <m>        ${ALL_BROWSER_MODES.join(" | ")}   the browser rung, for gather / search / brainstorm /
                        fetch / ingest / orchestrate: a real, separate Chrome or
                        Brave (own profile) renders the pages the built-in reader

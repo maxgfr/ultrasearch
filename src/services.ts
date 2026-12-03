@@ -1,7 +1,7 @@
 import { runWithInput, ANYDOC_SPEC, PDF_INSPECTOR_SPEC } from "./backends/exec.js";
 import { firecrawlBase, firecrawlIsExplicit, probeFirecrawl } from "./backends/firecrawl.js";
 import { probeSearxng } from "./backends/searxng.js";
-import { envName, firecrawlAutostartState, firecrawlEngine, firecrawlLocalAutoStarted, searxngBase, searxngIsExplicit } from "./engine.js";
+import { envName, firecrawlAutostartState, firecrawlEngine, firecrawlLocalAutoStarted, firecrawlRole, searxngBase, searxngIsExplicit } from "./engine.js";
 import { enabledExtractors, ocrTools, ocrBudgetLeft } from "./backends/pdf.js";
 import { enabledDocExtractors } from "./backends/doc.js";
 import { describeBrowserRung, resolveBrowserRung } from "./browser.js";
@@ -139,8 +139,10 @@ export async function probeServices(
             autostart,
           };
         }
-        // Which server answered matters: Firecrawl Local has no search of its own
-        // (the engine skips its `/search` rather than let it reach Firecrawl Cloud).
+        // Which server answered matters: Firecrawl Local only rescues pages the
+        // built-in reader could not read (a self-hosted stack reads every page
+        // first), and has no search of its own (the engine skips its `/search`
+        // rather than let it reach Firecrawl Cloud).
         const which = await firecrawlEngine(fcBase);
         const engine = which.kind === "firecrawl-local" ? `firecrawl-local${which.version ? ` ${which.version}` : ""}` : "self-hosted";
         // The Local on the default port that a page started on first use — known
@@ -152,7 +154,7 @@ export async function probeServices(
         return {
           name: "firecrawl",
           ok: true,
-          detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", no /search" : ""}${autoStarted ? ", started by ultrasearch on first use" : ""})${autostartWords}`,
+          detail: `answering at ${fcBase} (${engine}${which.kind === "firecrawl-local" ? ", rescue only, no /search" : ""}${autoStarted ? ", started by ultrasearch on first use" : ""})${autostartWords}`,
           engine,
           autostart,
           ...(autoStarted ? { autoStarted } : {}),
@@ -260,6 +262,20 @@ export async function probeServices(
 }
 
 /**
+ * Whether the Firecrawl a run reads with is Firecrawl Local standing by as the
+ * rescue rung: answering on the base, or — nothing there yet on the default
+ * base — installed and allowed to start itself on first need. Starts nothing:
+ * the memoised probe and `/health` only (`firecrawlRole`), plus a PATH lookup.
+ */
+export async function firecrawlLocalStandingBy(opts: { firecrawl?: string } = {}, deps: Pick<ProbeDeps, "has"> = {}): Promise<boolean> {
+  if ((await firecrawlRole(opts)) !== "rescue") return false;
+  const base = firecrawlBase(opts);
+  if (base && (await probeFirecrawl(base, firecrawlIsExplicit(opts)))) return true;
+  const autostart = firecrawlAutostartState(deps.has ? { has: deps.has } : undefined);
+  return autostart.enabled && autostart.binary;
+}
+
+/**
  * One line summarising what the optional helpers did during a run, for the
  * dossier notes. Says "not used" explicitly rather than staying quiet — a helper
  * that contributed nothing is exactly the case worth surfacing.
@@ -269,7 +285,17 @@ export function describeServices(s: ManifestServices): string {
   parts.push(
     s.searxng.requested ? `searxng ${s.searxng.sources ? `✓ ${s.searxng.sources} result(s)` : "✗ no results"}` : "searxng not in this mode's backends",
   );
-  parts.push(s.firecrawl.pages ? `firecrawl ✓ ${s.firecrawl.pages} page(s)` : "firecrawl ✗ not used");
+  // Firecrawl Local reads only what the built-in reader could not, so a run
+  // where every page read fine leaves it idle by design — not "unused".
+  parts.push(
+    s.firecrawl.local
+      ? s.firecrawl.pages
+        ? `firecrawl-local ✓ rescued ${s.firecrawl.pages} page(s)`
+        : "firecrawl-local standing by (rescued no page)"
+      : s.firecrawl.pages
+        ? `firecrawl ✓ ${s.firecrawl.pages} page(s)`
+        : "firecrawl ✗ not used",
+  );
   // Only when the rung was on: with it off nothing could have been rendered, and
   // `doctor` is where "why is it off" is answered.
   if (s.browser) parts.push(s.browser.pages ? `browser ✓ ${s.browser.pages} page(s)` : "browser ✗ not used");

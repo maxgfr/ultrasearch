@@ -162,10 +162,11 @@ Commands:
   searxng  | firecrawl   Manage the optional container: up | down | status.
            Firecrawl is the Docker stack, or the firecrawl-local binary when it
            is on PATH, started with Firecrawl Cloud off
-           (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker). An installed
-           firecrawl-local also starts itself, cloud off, the first time a page
-           needs Firecrawl on the default base and nothing answers there
-           (env ULTRASEARCH_FIRECRAWL_AUTOSTART=0 disables it).
+           (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker). The Docker
+           stack reads every page first; firecrawl-local only rescues a page
+           the built-in reader could not read (refused, walled, a JS shell),
+           and starts itself, cloud off, the first time one needs it on the
+           default base (env ULTRASEARCH_FIRECRAWL_AUTOSTART=0 disables it).
   browser  open <url>: open a page in the dedicated browser (~/.ultrasearch/browser)
            for YOU to deal with — the CAPTCHA or anti-bot check a read reported.
            The engine never solves one; once you have, the next read gets the page.
@@ -225,10 +226,12 @@ Options:
   --lang <code>        Search language (translate --queries to it)  (default: en)
   --region <cc>        Region/country for locale-aware search   (default: from lang)
   --searxng <url>      SearXNG base URL                  (env ULTRASEARCH_SEARXNG)
-  --firecrawl <url>    Self-hosted Firecrawl base URL for browser-rendered page
-                       extraction; "off" disables it   (env ULTRASEARCH_FIRECRAWL,
-                       default http://localhost:3002, skipped when unreachable;
-                       an installed firecrawl-local starts there on first use)
+  --firecrawl <url>    Firecrawl base URL for browser-rendered page extraction;
+                       "off" disables it   (env ULTRASEARCH_FIRECRAWL, default
+                       http://localhost:3002, skipped when unreachable). A Docker
+                       Firecrawl reads every page first; firecrawl-local only
+                       rescues pages the built-in reader could not read, and an
+                       installed one starts there on the first such page
   --browser <m>        ${ALL_BROWSER_MODES.join(" | ")}   the browser rung, for gather / search / brainstorm /
                        fetch / ingest / orchestrate: a real, separate Chrome or
                        Brave (own profile) renders the pages the built-in reader

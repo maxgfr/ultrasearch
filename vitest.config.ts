@@ -8,6 +8,14 @@ export default defineConfig({
     // Pins ULTRASEARCH_CACHE_DIR to a throwaway dir — the fetch cache is on by
     // default, and the suite must never read or write the real one.
     setupFiles: ["tests/setup.ts"],
+    // CI only: a stalled runner, not a slow test. On the node 24 coverage job
+    // `tests/enrich.test.ts > dedupes a url already present` (8 ms locally, a
+    // static import, the file's 3rd test — its other 17 tests took 85 ms in
+    // all) once ran into the 5 s default while every worker was still cold-
+    // importing under v8 instrumentation. Nothing in the test waits on time,
+    // so a warm-up hook would not help; headroom does, and a test that truly
+    // hangs still fails. Local runs keep the default to catch slow tests early.
+    ...(process.env.CI ? { testTimeout: 20_000, hookTimeout: 20_000 } : {}),
     coverage: {
       provider: "v8",
       include: ["src/**"],

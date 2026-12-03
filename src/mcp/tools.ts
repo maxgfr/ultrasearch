@@ -81,7 +81,7 @@ const searxngProp: JsonSchemaProp = { type: "string", description: "SearXNG base
 const firecrawlProp: JsonSchemaProp = {
   type: "string",
   description:
-    "Self-hosted Firecrawl base URL for browser-rendered extraction; 'off' disables it. Auto-detected on localhost:3002. Extraction only — it does not discover.",
+    "Firecrawl base URL for browser-rendered extraction; 'off' disables it. Auto-detected on localhost:3002: a self-hosted (Docker) Firecrawl reads every page first; Firecrawl Local only rescues pages the built-in reader could not read, and starts itself on the first such page when installed. Extraction only — it does not discover.",
 };
 
 const browserProp: JsonSchemaProp = {

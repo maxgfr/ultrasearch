@@ -221,8 +221,8 @@ the case worth seeing, and `ultrasearch doctor` says why.
   with **browser-rendered main-content markdown**: better on nav/cookie chrome,
   and the only way a JS-rendered page yields text at all. It also *rescues* the
   consent-wall / anti-bot pages the junk detector would otherwise reduce to a
-  snippet. No configuration — it is used when it answers on
-  `http://localhost:3002` and silently skipped when it does not, so runs never
+  snippet. No configuration — this self-hosted stack reads every page first when
+  it answers on `http://localhost:3002`, and is silently skipped when it does not, so runs never
   fail because of it (`--firecrawl <url>` / `ULTRASEARCH_FIRECRAWL`, `off` to
   disable). Costs ~3 GB of images and ~4 GB of RAM. The browser rung above is
   the keyless alternative for the same walls. The compose file
@@ -234,11 +234,17 @@ the case worth seeing, and `ultrasearch doctor` says why.
   profile — one process, no Docker, with Firecrawl Cloud off
   (`FIRECRAWL_CLOUD=off`) — and `down` stops only the process it started.
   `ULTRASEARCH_FIRECRAWL_ENGINE=local|docker` pins either form (`auto` by
-  default). It cleans pages the same way, but it has no search, so the
+  default). Unlike the stack it does not read every page: the built-in reader
+  reads first, and Firecrawl Local only **rescues** a page that read fell short
+  on — refused (HTTP 0/401/402/403/429/503), a wall or challenge, or a
+  JavaScript shell under 200 characters — keeping its read only when it is
+  better. Where the built-in reader succeeds the output is the same either way,
+  so a run where every page read fine reports it standing by, not unused. It
+  has no search, so the
   `firecrawl` search backend skips it with a note rather than reach Firecrawl
   Cloud; `ultrasearch doctor` names which Firecrawl answered. You need not
   start it at all: when it is installed and nothing answers on the default
-  `:3002`, the first page that needs Firecrawl starts it the same way, cloud
+  `:3002`, the first page that needs its rescue starts it the same way, cloud
   off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` turns that off, as does
   `ULTRASEARCH_FIRECRAWL_ENGINE=docker` or `--firecrawl off`); search and
   `doctor` never start it. The skill's agent still never runs `firecrawl

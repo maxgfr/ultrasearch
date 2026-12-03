@@ -176,6 +176,63 @@ describe("Firecrawl junk rescue", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  // Firecrawl Local is a rescue rung inside the engine's read (webindex 1.41.1):
+  // the built-in reader reads first and a wall is handed to Local there.
+  const LOCAL_HEALTH = { body: JSON.stringify({ status: "ok", engine: "firecrawl-local", version: "0.1.1" }), contentType: "application/json" };
+  const scrapedUrl = (init?: RequestInit): string => (JSON.parse(String(init?.body ?? "{}")) as { url?: string }).url ?? "";
+
+  it("lets Firecrawl Local rescue a consent wall inside the read, and says it rescued it", async () => {
+    const base = "http://fc-local-ok.test";
+    installFetchMock((url) => {
+      if (url === `${base}/health`) return LOCAL_HEALTH;
+      if (url.includes("/scrape")) return { body: FIRECRAWL_MD, contentType: "application/json" };
+      if (url === `${base}/`) return { status: 200, body: "{}" };
+      if (url.includes("export.arxiv.org")) return { body: ARXIV_FEED, contentType: "application/atom+xml" };
+      if (url.includes("/html/") || url.includes("/abs/")) return { body: CONSENT_WALL };
+      return undefined;
+    });
+    const dir = mkdtempSync(join(tmpdir(), "us-fc-local-"));
+    await runGather(opts({ backends: ["arxiv"], out: dir, firecrawl: base }));
+    const sources = JSON.parse(readFileSync(join(dir, "sources.json"), "utf8")) as Source[];
+    expect(sources[0]!.fullText).not.toBe(false);
+    expect(readFileSync(join(dir, sources[0]!.extract), "utf8")).toContain("got past the consent wall");
+    const notes = (JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest).notes.join(" ");
+    expect(notes).toMatch(/Firecrawl Local rescued 1 page\(s\) the built-in reader could not read/);
+    expect(notes).toContain("firecrawl-local ✓ rescued 1 page(s)");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("never asks Firecrawl Local twice for a page its rescue could not read", async () => {
+    const base = "http://fc-local-walled.test";
+    const scraped: string[] = [];
+    const walled = JSON.stringify({
+      success: true,
+      data: { markdown: "We use cookies to improve your experience. Accept all cookies to continue.", metadata: { statusCode: 200 } },
+    });
+    installFetchMock((url, init) => {
+      if (url === `${base}/health`) return LOCAL_HEALTH;
+      if (url.includes("/scrape")) {
+        scraped.push(scrapedUrl(init));
+        return { body: walled, contentType: "application/json" };
+      }
+      if (url === `${base}/`) return { status: 200, body: "{}" };
+      if (url.includes("export.arxiv.org")) return { body: ARXIV_FEED, contentType: "application/atom+xml" };
+      if (url.includes("/html/") || url.includes("/abs/")) return { body: CONSENT_WALL };
+      return undefined;
+    });
+    const dir = mkdtempSync(join(tmpdir(), "us-fc-local-walled-"));
+    await runGather(opts({ backends: ["arxiv"], out: dir, firecrawl: base }));
+    const sources = JSON.parse(readFileSync(join(dir, "sources.json"), "utf8")) as Source[];
+    expect(sources[0]!.fullText).toBe(false);
+    // The engine's read offered each walled page to Local once; gather's own
+    // junk rescue must not ask again for the same answer.
+    expect(scraped.length).toBeGreaterThan(0);
+    expect(new Set(scraped).size).toBe(scraped.length);
+    const notes = (JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest).notes.join(" ");
+    expect(notes).toContain("firecrawl-local standing by (rescued no page)");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("still keeps only the snippet when Firecrawl is down", async () => {
     const base = "http://fc-down.test";
     installFetchMock((url) => {

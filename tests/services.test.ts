@@ -64,7 +64,7 @@ describe("probeServices", () => {
     const base = nextFc();
     const [row] = await probeServices({ firecrawl: base }, ["firecrawl"]);
     expect(row).toMatchObject({ name: "firecrawl", ok: true, engine: "firecrawl-local 0.1.1" });
-    expect(row!.detail).toBe(`answering at ${base} (firecrawl-local 0.1.1, no /search)`);
+    expect(row!.detail).toBe(`answering at ${base} (firecrawl-local 0.1.1, rescue only, no /search)`);
   });
 
   it("leaves the engine field off a Firecrawl row that is not answering", async () => {
@@ -203,7 +203,7 @@ describe("probeServices — Firecrawl Local auto-start", () => {
     const [row] = await probeServices({}, ["firecrawl"], deps);
     expect(row).toMatchObject({ ok: true, engine: "firecrawl-local 0.1.1", autoStarted: true });
     expect(row!.detail).toMatch(
-      /^answering at http:\/\/localhost:3002 \(firecrawl-local 0\.1\.1, no \/search, started by ultrasearch on first use\) · auto-start on/,
+      /^answering at http:\/\/localhost:3002 \(firecrawl-local 0\.1\.1, rescue only, no \/search, started by ultrasearch on first use\) · auto-start on/,
     );
 
     // Started by `firecrawl up` instead: one line in the pid file, no flag.
@@ -249,6 +249,16 @@ describe("describeServices", () => {
     expect(line).toContain("searxng ✗ no results");
     expect(line).toContain("firecrawl ✗ not used");
     expect(line).toContain("doctor");
+  });
+
+  // Firecrawl Local reads only what the built-in reader could not: a run where
+  // every page read fine leaves it idle by design, which is not "not used".
+  it("reports Firecrawl Local as standing by, or as what it rescued", () => {
+    const idle = describeServices({ searxng: { requested: true, sources: 1 }, firecrawl: { pages: 0, local: true }, pdf: {} });
+    expect(idle).toContain("firecrawl-local standing by (rescued no page)");
+    expect(idle).not.toContain("firecrawl ✗ not used");
+    const busy = describeServices({ searxng: { requested: true, sources: 1 }, firecrawl: { pages: 2, local: true }, pdf: {} });
+    expect(busy).toContain("firecrawl-local ✓ rescued 2 page(s)");
   });
 
   it("distinguishes 'not requested' from 'requested and empty'", () => {

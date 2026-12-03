@@ -1,5 +1,5 @@
 import { cachedFetchAndExtract } from "./cache.js";
-import { type ExtractResult, looksLikeWall } from "./engine.js";
+import { type ExtractResult, firecrawlRole, looksLikeWall, readFellShort } from "./engine.js";
 
 // What a read must carry before it is worth citing lives in the engine now
 // (webindex ≥ 1.36: `looksLikeWall`, `wallPattern`, `usefulChars`…, lifted from
@@ -31,4 +31,21 @@ export async function readPastCachedWall(
   const res = await cachedFetchAndExtract(url, opts, enabled);
   if (!res.cached || !res.text?.trim() || !looksLikeWall(res.text)) return res;
   return cachedFetchAndExtract(url, opts, false);
+}
+
+/**
+ * Whether the read already went through Firecrawl Local, so asking Firecrawl
+ * again would only repeat it.
+ *
+ * Since webindex 1.41.1 Firecrawl Local is a rescue rung INSIDE the read: the
+ * built-in reader reads first, and a read that fell short (`readFellShort`:
+ * refused, a wall, a JavaScript shell) is handed to Local there — started on
+ * first need when it is installed — and Local's read is kept only when it is
+ * better. A built-in read that comes back still walled was therefore already
+ * offered to Local. A self-hosted (Docker) Firecrawl reads first instead, and
+ * its reads carry `extractor: "firecrawl"`, so this never applies to it.
+ */
+export async function firecrawlLocalTried(res: Pick<ExtractResult, "status" | "text" | "documentType">, firecrawl: string | undefined): Promise<boolean> {
+  if (res.documentType || !readFellShort({ status: res.status, text: res.text ?? "" })) return false;
+  return (await firecrawlRole({ firecrawl })) === "rescue";
 }

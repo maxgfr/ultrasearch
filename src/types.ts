@@ -537,8 +537,13 @@ export interface Manifest {
 export interface ManifestServices {
   /** `requested` = the backend ran at all; `sources` = results it contributed. */
   searxng: { requested: boolean; sources: number };
-  /** Pages whose text came from the self-hosted Firecrawl rather than the built-in reader. */
-  firecrawl: { pages: number };
+  /**
+   * Pages whose text came from Firecrawl rather than the built-in reader.
+   * `local`: the Firecrawl this run had was Firecrawl Local — answering, or
+   * installed to start itself — which only rescues pages the built-in reader
+   * could not read, so `pages: 0` is the normal case, not a helper left unused.
+   */
+  firecrawl: { pages: number; local?: true };
   /** PDF ladder rung → pages read by it. Absent rungs simply never won. */
   pdf: Record<string, number>;
   /** Document ladder rung → office documents read by it. Same convention. */

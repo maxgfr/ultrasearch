@@ -147,20 +147,28 @@ no request.
   PDFs never take this path — they have their own ladder, with rungs this one
   does not have.
 - When a local **Firecrawl** answers — the Docker stack or `firecrawl-local` (`ultrasearch firecrawl up`, run by
-  the user or on their explicit yes — SKILL.md I7), HTML pages are extracted through it FIRST — a real
+  the user or on their explicit yes — SKILL.md I7) — it reads HTML pages as a real
   headless browser returning main-content markdown via `POST {base}/v2/scrape`
   (`formats:["markdown"], onlyMainContent, blockAds, removeBase64Images`, plus a
   24h `maxAge` so Firecrawl can serve its own cached copy). One page per call;
   the async `/batch/scrape` job API is deliberately unused. **Any** failure —
   disabled, unreachable, non-2xx, empty markdown — falls back to the built-in
-  reader below. PDFs never take this HTML path — they reach Firecrawl only as
-  rung 2 of the ladder above, after the bytes are already in hand. Firecrawl
-  markdown is richer than
-  the stripped text, so it hits the `--depth` extract caps sooner.
+  reader below. **Which one reads first matters:** the Docker stack (any
+  self-hosted Firecrawl that is not Firecrawl Local) reads every HTML page FIRST;
+  Firecrawl Local is only a **rescue** — the built-in reader reads first, and
+  Local is asked (and started, when installed and nothing answers on the default
+  base) only when that read fell short: refused (HTTP 0/401/402/403/429/503), a
+  wall or challenge, or under 200 characters (a JavaScript shell). Its read is
+  kept only when better. PDFs never take this HTML path — they reach Firecrawl only as
+  rung 2 of the ladder above, after the bytes are already in hand. In the
+  default text format Firecrawl's markdown is flattened to the built-in reader's
+  shape (links to labels, images and emphasis dropped, the top skip-link /
+  Navigation chrome stripped), so the output does not depend on which one read.
 - A short extraction dominated by **consent / anti-bot / "enable JavaScript"**
   boilerplate is rejected (it can't masquerade as full text): the source keeps
   only its search snippet and is marked `⚠ snippet only`. When Firecrawl is up,
-  the page is **re-extracted through it first** — a browser gets past most walls
+  the page is **re-extracted through it first** (Firecrawl Local: unless the read
+  above already offered it the page) — a browser gets past most walls
   — and only demoted to snippet-only if that also comes back as boilerplate.
   A challenge template (Anubis's "Making sure you're not a bot!" proof-of-work
   page) is a wall whatever prose it carries.

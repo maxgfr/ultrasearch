@@ -15,12 +15,12 @@ import { resolveProvider } from "./providers.js";
 import { addressedIdCount, deriveCitableUrl, isCitableUrl } from "./citable.js";
 import { arxivIdFromUrl, titleFromText, urlIdentity } from "./util.js";
 import { arxivMeta, readArxivRecords, type ArxivRecord } from "./backends/arxiv.js";
-import { looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars, wallPattern } from "./walls.js";
+import { firecrawlLocalTried, looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars, wallPattern } from "./walls.js";
 import { type HarnessName, harnessMaxReads, readVia, worthAHarness } from "./harness.js";
 import { ncbiDocument, readNcbiDocument } from "./providers/ncbi.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
 import { identityKeys, readFromEutils } from "./identity.js";
-import type { BrowserHumanHandoff, BrowserHumanOutcome } from "./engine.js";
+import { type BrowserHumanHandoff, type BrowserHumanOutcome, firecrawlText } from "./engine.js";
 
 export interface EnrichResult {
   id: string;
@@ -700,12 +700,15 @@ async function readSource(
   }
   // A real browser gets past most consent walls and JS shells the stripper can't.
   // Skipped when this text ALREADY came from Firecrawl — re-asking returns the
-  // same wall.
-  if (text?.trim() && wall && fetched.extractor !== "firecrawl") {
+  // same wall — and when the read already offered the page to Firecrawl Local,
+  // the engine's rescue rung for a read that fell short (firecrawlLocalTried).
+  if (text?.trim() && wall && fetched.extractor !== "firecrawl" && !(await firecrawlLocalTried(fetched, opts.firecrawl))) {
     const fc = await scrapeViaFirecrawl(readUrl, { firecrawl: opts.firecrawl });
-    if (fc.data?.markdown && !looksLikeWall(fc.data.markdown)) {
-      text = fc.data.markdown;
-      title = title || fc.data.title;
+    // In the built-in reader's text shape, as the engine's own Firecrawl reads are.
+    const fcText = fc.data?.markdown ? firecrawlText(fc.data.markdown, undefined) : "";
+    if (fcText.trim() && !looksLikeWall(fcText)) {
+      text = fcText;
+      title = title || fc.data?.title;
       wall = undefined;
       rendered = false;
     }

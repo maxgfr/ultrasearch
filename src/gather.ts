@@ -23,8 +23,8 @@ import { scrapeViaFirecrawl } from "./backends/firecrawl.js";
 import { templateFor } from "./templates.js";
 import { docFormatForUrl } from "./backends/doc.js";
 import { cachedFetchAndExtract } from "./cache.js";
-import { challengeUrl, fuse, termCoverage, UNDER_COVERED_MIN, underCovered } from "./engine.js";
-import { isWordedWall, looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars } from "./walls.js";
+import { challengeUrl, firecrawlText, fuse, termCoverage, UNDER_COVERED_MIN, underCovered } from "./engine.js";
+import { firecrawlLocalTried, isWordedWall, looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars } from "./walls.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
 import { identityKeys, readFromEutils } from "./identity.js";
 
@@ -89,7 +89,7 @@ import { resolveProvider } from "./providers.js";
 import { acceptLanguageHeader } from "./locale.js";
 import { RENUMBERS, reportsOverwritten, staleReportNote, writeDossier } from "./dossier.js";
 import { isNoWrite } from "./no-write.js";
-import { describeServices } from "./services.js";
+import { describeServices, firecrawlLocalStandingBy } from "./services.js";
 import { BROWSER_RESCUE_CAP, rescuesEmptyRead, resolveBrowserRung } from "./browser.js";
 import {
   domainOf,
@@ -607,8 +607,8 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // whole agent session, minutes and the user's quota.
   const harnessTried = new Set<string>();
   let harnessRescues = 0;
-  // Pages whose text came from a self-hosted Firecrawl rather than the built-in
-  // reader. Reported as ONE note (like the cache-hit count) instead of one per
+  // Pages whose text came from Firecrawl (the self-hosted stack reading first,
+  // or Firecrawl Local rescuing) rather than the built-in reader. Reported as ONE note (like the cache-hit count) instead of one per
   // page, so a dossier says how it was extracted without drowning in notes.
   // Which extractor actually read each page, tallied so the run can REPORT what the
   // optional helpers did. Everything here is skipped in silence when absent, and
@@ -907,19 +907,23 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       // cannot see past, and those pages currently contribute NOTHING but a
       // snippet. A real browser can get past most of them, so re-extract through
       // Firecrawl before settling for the snippet. Skipped when this text ALREADY
-      // came from Firecrawl (re-asking would return the same wall).
-      if (text && junk && res.extractor !== "firecrawl") {
+      // came from Firecrawl (re-asking would return the same wall), and when the
+      // read already offered the page to Firecrawl Local — its rescue rung inside
+      // the engine's read, for a read that fell short (firecrawlLocalTried).
+      if (text && junk && res.extractor !== "firecrawl" && !(await firecrawlLocalTried(res, options.firecrawl))) {
         const wall = junk;
         const fc = await scrapeViaFirecrawl(it.url, { firecrawl: options.firecrawl });
-        if (fc.data?.markdown && !looksLikeWall(fc.data.markdown)) {
-          text = fc.data.markdown;
+        // In the built-in reader's text shape, as the engine's own Firecrawl reads are.
+        const fcText = fc.data?.markdown ? firecrawlText(fc.data.markdown, undefined) : "";
+        if (fcText.trim() && !looksLikeWall(fcText)) {
+          text = fcText;
           junk = undefined;
-          title = title || fc.data.title;
+          title = title || fc.data?.title;
           tallyExtractor({ extractor: "firecrawl" });
           // Fold the rescue back into the in-process hydrate cache, so a second
           // assemble pass (the --rounds 2 gap round) reuses it rather than
           // re-scraping — and so the run counts this page exactly once.
-          hydrateCache.set(key, Promise.resolve({ ...res, text: fc.data.markdown, title, extractor: "firecrawl" }));
+          hydrateCache.set(key, Promise.resolve({ ...res, text: fcText, title, extractor: "firecrawl" }));
           hydrateNotes.push(`Extraction from ${it.url} looked like a ${wall} — re-extracted it with Firecrawl.`);
         }
       }
@@ -1230,9 +1234,12 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // What the optional helpers actually contributed this run — the answer to
   // "the container is up, is anything using it?".
   const searxngHits = results.filter((res) => res.backend === "searxng").reduce((n, res) => n + res.items.length, 0);
+  // Firecrawl Local only rescues what the built-in reader could not read, so
+  // its zero is not a self-hosted Firecrawl's zero: the notes tell them apart.
+  const firecrawlLocal = await firecrawlLocalStandingBy({ firecrawl: options.firecrawl });
   const services: ManifestServices = {
     searxng: { requested: backends.includes("searxng"), sources: searxngHits },
-    firecrawl: { pages: extractorUse.get("firecrawl") ?? 0 },
+    firecrawl: { pages: extractorUse.get("firecrawl") ?? 0, ...(firecrawlLocal ? { local: true as const } : {}) },
     // `anydoc` is counted under whichever ladder actually ran it: the PDF bucket
     // gets what it read as a PDF, the doc bucket what it read as an office file.
     pdf: Object.fromEntries(
@@ -1320,21 +1327,28 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
                 `⚠ max asked for SearXNG and it contributed nothing. Its own note above says why (a stopped container, or its upstream engines throttling). \`ultrasearch doctor\` tells the two apart.`,
               ]
             : []),
-          ...(services.firecrawl.pages === 0
+          // Firecrawl Local standing by is not a stack that is down: it reads only
+          // the pages the built-in reader could not, and has no /search of its own.
+          ...(services.firecrawl.local
             ? [
-                `⚠ max asked for Firecrawl and no page came back through it — the stack is down. Start it: \`ultrasearch firecrawl up\`. ` +
-                  `Without it you lose Firecrawl's extraction and its consent-wall rescue, so this run is max-minus-the-stack. ` +
-                  (browser !== "off"
-                    ? `The browser rung (${browser}) was on, so walled and JS-rendered pages still went through a real browser — the keyless alternative to the stack.`
-                    : `The keyless alternative is the browser rung: \`--browser fallback\` renders walled and JS-rendered pages in a real Chrome or Brave, no container needed.`),
+                `--search max with Firecrawl Local: it rescues only the pages the built-in reader could not read (${services.firecrawl.pages} this run) and has no /search, ` +
+                  `so discovery ran without Firecrawl's. The Docker stack (\`ULTRASEARCH_FIRECRAWL_ENGINE=docker ultrasearch firecrawl up\`) is what reads every page and searches.`,
               ]
-            : []),
+            : services.firecrawl.pages === 0
+              ? [
+                  `⚠ max asked for Firecrawl and no page came back through it — the stack is down. Start it: \`ultrasearch firecrawl up\`. ` +
+                    `Without it you lose Firecrawl's extraction and its consent-wall rescue, so this run is max-minus-the-stack. ` +
+                    (browser !== "off"
+                      ? `The browser rung (${browser}) was on, so walled and JS-rendered pages still went through a real browser — the keyless alternative to the stack.`
+                      : `The keyless alternative is the browser rung: \`--browser fallback\` renders walled and JS-rendered pages in a real Chrome or Brave, no container needed.`),
+                ]
+              : []),
         ]
       : []),
     ...(profile === "light" && !explicit
       ? [
           `--search light: the keyless scraped cascade and SearXNG are OFF (the web-search lane is the discovery). ` +
-            `Firecrawl still extracts. Use --search full to fuse the keyless engines in as well.`,
+            `Firecrawl, when one answers, still reads pages. Use --search full to fuse the keyless engines in as well.`,
           ...(seedDomains.length && !seedRan
             ? [
                 `--seed-domains was NOT searched: --search light (as typed) runs no discovery engine for its site: queries. Use --search full, or pass those pages in --web-results.`,
@@ -1351,7 +1365,11 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       : []),
     ...(cacheHits > 0 ? [`Fetch cache served ${cacheHits} page(s) from disk (up to 24h old). Use --no-cache for an all-live run.`] : []),
     ...(services.firecrawl.pages > 0
-      ? [`Firecrawl cleaned ${services.firecrawl.pages} page(s) (self-hosted, browser-rendered main-content markdown instead of the built-in HTML stripper).`]
+      ? [
+          services.firecrawl.local
+            ? `Firecrawl Local rescued ${services.firecrawl.pages} page(s) the built-in reader could not read (refused, walled or a JavaScript shell).`
+            : `Firecrawl cleaned ${services.firecrawl.pages} page(s) (self-hosted, browser-rendered main-content markdown instead of the built-in HTML stripper).`,
+        ]
       : []),
     ...(services.browser?.pages
       ? [

@@ -192,8 +192,8 @@ into **main-content markdown using a real headless browser**. It is keyless
 started with `FIRECRAWL_CLOUD=off` so nothing is passed on to Firecrawl Cloud —
 else the Docker stack. `ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker` pins the
 choice, and `doctor` names the one that answered. When `firecrawl-local` is
-installed, nobody needs to run `up` for it: the first page that needs Firecrawl,
-with nothing answering on the default `:3002`, starts it the same way, cloud off
+installed, nobody needs to run `up` for it: the first page that needs its rescue
+(below), with nothing answering on the default `:3002`, starts it the same way, cloud off
 (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it; search and `doctor` never start it).
 
 **What it actually buys, measured** — 14 varied documentation pages, self-hosted,
@@ -222,24 +222,35 @@ ultrasearch firecrawl up
 ```
 
 Once it answers on `http://localhost:3002` (override with `--firecrawl <url>` or
-`ULTRASEARCH_FIRECRAWL`; `off` disables it), it is used automatically:
+`ULTRASEARCH_FIRECRAWL`; `off` disables it), it is used automatically — how
+depends on which Firecrawl answers:
 
-- **Primary extraction.** Every HTML page goes to Firecrawl first; any failure
-  falls back to the built-in reader. PDFs skip it entirely.
+- **The Docker stack reads first.** Every HTML page goes to it first; any
+  failure falls back to the built-in reader. PDFs skip it entirely.
+- **Firecrawl Local only rescues.** The built-in reader reads every page first;
+  Local is asked only when that read fell short — refused (HTTP
+  0/401/402/403/429/503), a wall or challenge, or a JavaScript shell under 200
+  characters — and its read is kept only when it is better. Where the built-in
+  reader succeeds the output is identical, so a run where every page read fine
+  reports Firecrawl Local `standing by`, which is normal.
 - **Junk rescue.** When an extraction trips the consent-wall / "enable
   JavaScript" / anti-bot detector, the page is re-extracted through Firecrawl
-  before it is demoted to `⚠ snippet only`. This is the highest-value case —
+  before it is demoted to `⚠ snippet only` (with Firecrawl Local, unless the read
+  above already offered it the page). This is the highest-value case —
   those pages contribute nothing today.
 - **Silent when absent.** Availability is one memoised 2s probe per process. A
   missing default instance costs one refused connection and produces no note; an
   instance you configured explicitly and did not get produces exactly one.
-- The dossier records how many pages it cleaned (`Firecrawl cleaned N page(s)…`),
+- The dossier records how many pages it cleaned (`Firecrawl cleaned N page(s)…`,
+  or `Firecrawl Local rescued N page(s)…`),
   and the fetch cache keys on extractor identity, so bringing Firecrawl up is not
   masked by yesterday's natively-extracted entries.
 
-> Firecrawl's markdown is **richer** than the stripped text, so it reaches the
-> `--depth` extract caps (4k `summary` / 8k `standard`, uncapped on `deep`)
-> sooner. If a long page reads as truncated, that is why — use `--depth deep`.
+> Firecrawl's read is flattened to the built-in reader's text shape (links to
+> their labels, images and emphasis dropped), but a browser-rendered page often
+> holds **more** text than the stripped one, so it can reach the `--depth`
+> extract caps (4k `summary` / 8k `standard`, uncapped on `deep`) sooner. If a
+> long page reads as truncated, that is why — use `--depth deep`.
 
 ## The browser rung — the keyless alternative (on by default)
 
@@ -250,8 +261,9 @@ renders the page in a real, separate Chrome or Brave (its own profile under
 `~/.ultrasearch/browser`). `--browser fallback` — the default wherever a browser
 is installed and a window can be shown — renders only the pages the built-in
 read was refused, walled or handed a JS shell for, and keeps the better read;
-`always` renders every web page; `off` never does. When Firecrawl answers it
-goes first, and the browser still renders a page Firecrawl came back walled or empty on.
+`always` renders every web page; `off` never does. When the Docker Firecrawl
+answers it goes first, and Firecrawl Local's rescue comes before the browser;
+either way the browser still renders a page Firecrawl came back walled or empty on.
 
 It reads what the page shows: it **never accepts a consent wall** on the user's
 behalf, and a CAPTCHA or anti-bot check is **handed to the human**

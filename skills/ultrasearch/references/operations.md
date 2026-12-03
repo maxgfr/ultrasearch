@@ -96,7 +96,7 @@ more than saving ten seconds.
 | `ULTRASEARCH_SEARXNG` | `http://localhost:8888` | SearXNG base URL (same as `--searxng`). Opt-in: unset ⇒ the backend skips without calling out. |
 | `ULTRASEARCH_FIRECRAWL` | `http://localhost:3002` | Self-hosted Firecrawl base URL (same as `--firecrawl`). `off` disables it. Unreachable ⇒ silently skipped after one 2s probe. |
 | `ULTRASEARCH_FIRECRAWL_ENGINE` | `auto` | What `firecrawl up/down/status` drives: `local` (the `firecrawl-local` binary, started with `FIRECRAWL_CLOUD=off`), `docker` (the compose stack), or `auto` — `local` when the binary is on PATH, else `docker`. `docker` also stops Firecrawl Local from starting itself on first use. |
-| `ULTRASEARCH_FIRECRAWL_AUTOSTART` | on | When `firecrawl-local` is on PATH and nothing answers on the default base, the first page that needs Firecrawl starts it on `:3002` with `FIRECRAWL_CLOUD=off` (the server `firecrawl up` starts). `0`, `off`, `false` or `no` disable it. Never triggered by search or `doctor`, nor by a base named with `--firecrawl` / `ULTRASEARCH_FIRECRAWL`. |
+| `ULTRASEARCH_FIRECRAWL_AUTOSTART` | on | When `firecrawl-local` is on PATH and nothing answers on the default base, the first page that needs its rescue (the built-in reader could not read it) starts it on `:3002` with `FIRECRAWL_CLOUD=off` (the server `firecrawl up` starts). `0`, `off`, `false` or `no` disable it. Never triggered by search or `doctor`, nor by a base named with `--firecrawl` / `ULTRASEARCH_FIRECRAWL`. |
 | `ULTRASEARCH_FIRECRAWL_KEY` | unset | Optional `Authorization: Bearer` for the Firecrawl API. Not needed self-hosted — only to point the same client at Firecrawl Cloud. |
 | `ULTRASEARCH_BROWSER_FETCH` | see below | The browser rung: `fallback`, `always` or `off` (same as `--browser`, which wins). Unset ⇒ `fallback` when a Chrome, Brave, Chromium or Edge is installed and a window can be shown (macOS, Windows, Linux with `DISPLAY`/`WAYLAND_DISPLAY`), else `off`. Any other value reads as `off`. |
 | `ULTRASEARCH_BROWSER_BIN` | unset | The browser binary to launch. A path that does not exist turns the rung off (`doctor` says why) rather than silently using another browser. |
@@ -209,12 +209,16 @@ find. Each service sits behind its own profile, so neither pays for the other.
 Firecrawl has a lighter form: when the `firecrawl-local` binary is on PATH,
 `ultrasearch firecrawl up` starts it on `:3002` instead of the `extract` profile —
 one process, no Docker, with `FIRECRAWL_CLOUD=off` — and `down` stops only the
-process it started (`ULTRASEARCH_FIRECRAWL_ENGINE`, above, pins either form). It
-cleans pages the same way; it has no search, so the `firecrawl` search backend
-skips it with a note rather than reach Firecrawl Cloud. When the binary is
-installed it also starts itself: the first page that needs Firecrawl, with
-nothing answering on the default `:3002`, starts that same server, cloud off
-(`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it). No agent action is involved.
+process it started (`ULTRASEARCH_FIRECRAWL_ENGINE`, above, pins either form).
+Unlike the stack, it does not read every page: the built-in reader reads first,
+and Firecrawl Local only rescues a page that read fell short on (refused, a wall
+or challenge, a JavaScript shell), keeping its read only when better — so a run
+where every page read fine reports it `standing by`. It has no search, so the
+`firecrawl` search backend skips it with a note rather than reach Firecrawl
+Cloud. When the binary is installed it also starts itself: the first page that
+needs its rescue, with nothing answering on the default `:3002`, starts that
+same server, cloud off (`ULTRASEARCH_FIRECRAWL_AUTOSTART=0` disables it). No
+agent action is involved.
 
 **Bringing them up or down is the user's decision (SKILL.md I7).** Runs work
 fully without them — both are skipped in silence when absent. An agent may run
@@ -342,14 +346,14 @@ around them:
 |---|---|---|
 | `gather` exits 1, 0 sources | Every keyless backend blocked or offline | Retry once with a different `--web-engine`; then bridge with your own web search + `fetch --url`. Stop after two empty attempts and report the gap. |
 | `searxng` backend skipped although containers are running | A bare `docker compose up` on some other stack starts nothing here — every service is behind a profile | Ask the user to run `ultrasearch searxng up` (or run it on their explicit yes — SKILL.md I7) |
-| Firecrawl is up but nothing says so | The probe failed, or `ULTRASEARCH_FIRECRAWL` is `off` | `curl -s http://localhost:3002/` should answer; `doctor` names which Firecrawl did. A run that used it says `Firecrawl cleaned N page(s)…` in the notes. |
+| Firecrawl is up but nothing says so | The probe failed, or `ULTRASEARCH_FIRECRAWL` is `off` — or it is Firecrawl Local and no page needed its rescue | `curl -s http://localhost:3002/` should answer; `doctor` names which Firecrawl did. A run that used it says `Firecrawl cleaned N page(s)…` (Local: `Firecrawl Local rescued N page(s)…`) in the notes; Local with nothing to rescue shows `firecrawl-local standing by` on the helpers line. |
 | A browser window opened during a run | The browser rung (`fallback` by default) rendered a walled or JS-only page | Expected; it closes when the command ends. `--browser off` (or `ULTRASEARCH_BROWSER_FETCH=off`) for a run that must not open one. |
 | A dialog "ultrasearch" asks to solve a human check | A CAPTCHA or anti-bot check stopped a read in a run a person started (a `gather` without `--web-results`); an agent's run asks nobody | **Solve it** brings the browser forward on each page; **Later** (or no answer within `ULTRASEARCH_HUMAN_ASK_TIMEOUT_MS`) brings nothing forward and leaves them for `ultrasearch human --run <dir>`. `ULTRASEARCH_HUMAN_ASK=never` for a run nobody watches. |
 | The browser came forward on a "verify you are human" page and the run waits | You said Solve it (or `ULTRASEARCH_HUMAN_ASK=always`) | Get past it in that window and the run goes on; or wait `ULTRASEARCH_HUMAN_TIMEOUT_MS` (5 min) and it carries on without it. `ULTRASEARCH_HUMAN_TIMEOUT_MS=0` for a run nobody watches. |
 | A note says "challenge — open it with `ultrasearch browser open <url>`" | The page put a CAPTCHA / anti-bot check in front of the browser | Search for another copy first (the run's worklist names it; `ingest --web-results` with `"citeUrl": "<walled url>"` repairs it in place). For what is still walled, hand it to the human: ask them, then `ultrasearch human --run <dir>` (or `browser open <url>` and a re-read). Never try to solve it yourself. |
 | `human` says `skipped — no window can be shown here` | No display (Linux without `DISPLAY` / `WAYLAND_DISPLAY`), a CI run, or no browser installed | Run it on a machine with a screen; nobody is waited for until then. |
 | `doctor`: `browser ✗ off — no Chrome, Brave, Chromium or Edge found` | No supported browser installed, or `ULTRASEARCH_BROWSER_BIN` points nowhere | Install one, or set `ULTRASEARCH_BROWSER_BIN`. The run is unaffected otherwise — walls fall back to Firecrawl / the snippet. |
-| Extracts look truncated since enabling Firecrawl | Its markdown is richer, so it reaches the 4k/8k `--depth` cap sooner | Use `--depth deep` (uncapped extracts), or read `sources/S#.md` directly. |
+| Extracts look truncated since enabling Firecrawl | A browser-rendered page often holds more text than the stripped one, so it reaches the 4k/8k `--depth` cap sooner | Use `--depth deep` (uncapped extracts), or read `sources/S#.md` directly. |
 | Thin dossier every time | Query too narrow, or a niche/commercial topic | Add `--queries` variants, raise `--web-breadth`/`--pages`, add `--seed-domains` for hosts you know. |
 | `--seed-domains` / `--rounds` did nothing | `--backends` was also passed — it pins retrieval and voids them | Drop `--backends`. The run now says `IGNORED:` when this happens. |
 | `check`: "No source citations found" | Every `[S#]` sits in the trailing `## Sources` appendix | Cite **in the body**. The appendix is rendered, not counted. |
