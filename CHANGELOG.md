@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.51.1](https://github.com/maxgfr/ultrasearch/compare/v1.51.0...v1.51.1) (2026-12-04)
+
+### Bug Fixes
+
+* **engine:** update the webindex engine to 1.42.2 and show Firecrawl Local versions in doctor ([61bb4d6](https://github.com/maxgfr/ultrasearch/commit/61bb4d6f6b7e1ffd92e8b957b7e3210668c692ef))
+
 # [1.51.0](https://github.com/maxgfr/ultrasearch/compare/v1.50.0...v1.51.0) (2026-12-03)
 
 ### Features
