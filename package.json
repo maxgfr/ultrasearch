@@ -56,7 +56,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
-    "@maxgfr/webindex": "https://codeload.github.com/maxgfr/webindex/tar.gz/43db19dfd4c4f0dd29f822dd9b089be2d058e627",
+    "@maxgfr/webindex": "https://codeload.github.com/maxgfr/webindex/tar.gz/d37d93986d1c2d00ccf27ae066e3aef1fb58dd4d",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/exec": "^7.1.0",
     "@semantic-release/git": "^11.0.1",
