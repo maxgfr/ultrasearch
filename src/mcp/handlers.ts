@@ -1,3 +1,5 @@
+import { searchFlights } from "../flights.js";
+import { rankFlightOffers } from "../flight-offers.js";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runBackends } from "../backends/registry.js";
@@ -222,7 +224,14 @@ function templateArg(args: Record<string, unknown>): TemplateName | undefined {
 // lives for a whole session, so the browser is closed after EACH such call —
 // failures included — rather than left open until the server stops: a window
 // nobody is using for minutes is exactly what the rung must never leave behind.
-const PAGE_TOOLS = new Set(["ultrasearch_search", "ultrasearch_gather", "ultrasearch_brainstorm", "ultrasearch_fetch", "ultrasearch_ingest"]);
+const PAGE_TOOLS = new Set([
+  "ultrasearch_flights",
+  "ultrasearch_search",
+  "ultrasearch_gather",
+  "ultrasearch_brainstorm",
+  "ultrasearch_fetch",
+  "ultrasearch_ingest",
+]);
 
 export async function callTool(name: string, args: Record<string, unknown>, defaults: HandlerDefaults = {}): Promise<ToolOutcome> {
   const confined = confineArgs(name, args, defaults.root, defaults.defaultRun);
@@ -255,6 +264,19 @@ async function dispatch(name: string, args: Record<string, unknown>, defaults: H
 
   switch (name) {
     // These three touch no dossier at all.
+    case "ultrasearch_flights":
+      if (args.offers !== undefined) return rankFlightOffers(args.offers);
+      return searchFlights({
+        query: requiredStr(args, "query", "a flight search URL or an IATA route and dates"),
+        lang: str(args.lang),
+        compareLang: str(args.compare_lang),
+        nights: str(args.nights),
+        region: str(args.region),
+        flex: bool(args.flex),
+        adults: args.adults === undefined ? undefined : Number(args.adults),
+        cabin: str(args.cabin),
+        browser: browserArg(args),
+      });
     case "ultrasearch_modes":
       return { modes: listModes() };
     case "ultrasearch_search":

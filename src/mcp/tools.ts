@@ -42,7 +42,7 @@ const modeProp: JsonSchemaProp = {
   type: "string",
   enum: MODE_ENUM,
   description:
-    "Which research profile to use: topic (general), bug (an error — StackOverflow/GitHub/HN), research (scholarly APIs + BibTeX), clinical (PubMed, Europe PMC, ClinicalTrials.gov — a clinical or biomedical question; no arXiv; BibTeX), learn (a lesson), startup (market and competitors), deals (coupons and discount codes for a merchant — pair with lang + region for the country; writes codes.json). Default: topic.",
+    "Which research profile to use: topic (general), bug (an error — StackOverflow/GitHub/HN), research (scholarly APIs + BibTeX), clinical (PubMed, Europe PMC, ClinicalTrials.gov — a clinical or biomedical question; no arXiv; BibTeX), learn (a lesson), startup (market and competitors), deals (coupons and discount codes for a merchant — pair with lang + region for the country; writes codes.json). Use flights for live fare comparisons. Default: topic.",
 };
 const langProp: JsonSchemaProp = { type: "string", description: "Search language, e.g. 'fr'. Default: en." };
 const templateProp: JsonSchemaProp = {
@@ -100,6 +100,40 @@ const browserProp: JsonSchemaProp = {
 const GROUNDING_NOTE = "Returns SOURCES, not an answer — you write the report from them, citing [S#], and prove it with ultrasearch_check.";
 
 export const TOOLS: ToolDecl[] = [
+  {
+    name: "ultrasearch_flights",
+    title: "Compare flight prices",
+    description:
+      "Read live public flight search pages and return timestamped itinerary cards. Pass offers from the same search to rank comparable seller totals and alternatives.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Google Flights search URL, FROM TO YYYY-MM-DD [YYYY-MM-DD], or ORIGIN[,ORIGIN] ANY YYYY-MM for the Ryanair destination and date calendar.",
+        },
+        nights: { type: "string", description: "Stay duration for ANY calendar searches, e.g. 3 or 2-4. Default 2-4 nights." },
+        compare_lang: {
+          type: "string",
+          description: "Also read the exact Google search in this language and repeat in reverse if matching flight prices differ.",
+        },
+        adults: { type: "number", description: "Adult count for route input (1 to 9)." },
+        cabin: { type: "string", enum: ["economy", "premiumeconomy", "business", "first"], description: "Travel cabin for route input." },
+        flex: { type: "boolean", description: "Also search dates up to three days away, preserving stay length." },
+        offers: {
+          type: "array",
+          items: { type: "object" },
+          description:
+            "Rank observations instead of looking up a route. Each has itinerary, seller, conditions, variant, passengers, optional extraTransferEUR and displayed and/or verified quotes. Each quote needs url, observedAt, amountEUR, priceBasis (party or per-person) and whole-party requiredExtrasEUR (null if unknown).",
+        },
+        lang: langProp,
+        region: { type: "string", description: "Market country code, e.g. DE." },
+        browser: browserProp,
+      },
+      required: [],
+    },
+  },
   {
     name: "ultrasearch_search",
     title: "Search one backend, write nothing",
@@ -435,6 +469,7 @@ export const WRITE_TOOLS: ToolDecl[] = [];
 // the caller chose or to the temp root, never over anything a person authored.
 // They are still writes: the caller is told to go open the result.
 export const TOOL_META: Record<string, { write?: boolean; destructive?: boolean; idempotent?: boolean; openWorld?: boolean }> = {
+  ultrasearch_flights: { openWorld: true },
   ultrasearch_search: { openWorld: true },
   ultrasearch_gather: { write: true, destructive: false, idempotent: false, openWorld: true },
   ultrasearch_fetch: { write: true, destructive: false, idempotent: true, openWorld: true },

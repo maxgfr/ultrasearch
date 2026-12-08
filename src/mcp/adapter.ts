@@ -25,6 +25,7 @@ import { toolsFor } from "./tools.js";
  * call — one that names the narrowing argument gets a smaller second call.
  */
 const CAP_ADVICE: Record<string, string> = {
+  ultrasearch_flights: "request individual dates with flex disabled",
   ultrasearch_gather: 'lower `max_sources` or `per_source`, or drop to `depth: "summary"`',
   ultrasearch_search: "lower `max_sources`",
   ultrasearch_merge: "merge fewer `runs`, or read the merged DOSSIER.md instead of inlining it",

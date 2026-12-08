@@ -78,6 +78,7 @@ describe("annotations", () => {
   // Asserted tool by tool: a new tool with no expected row fails here rather
   // than sliding in unannotated.
   const EXPECTED: Record<string, { readOnlyHint: boolean; openWorldHint: boolean; destructiveHint?: boolean; idempotentHint?: boolean }> = {
+    ultrasearch_flights: { readOnlyHint: true, openWorldHint: true },
     ultrasearch_search: { readOnlyHint: true, openWorldHint: true },
     ultrasearch_gather: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ultrasearch_fetch: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -110,7 +111,14 @@ describe("annotations", () => {
     // A client that batches or caches read-only calls must be told which ones
     // depend on the outside world.
     const openWorld = ALL.filter((t) => TOOL_META[t.name]!.openWorld).map((t) => t.name);
-    expect(openWorld.sort()).toEqual(["ultrasearch_fetch", "ultrasearch_gather", "ultrasearch_ingest", "ultrasearch_refcheck", "ultrasearch_search"]);
+    expect(openWorld.sort()).toEqual([
+      "ultrasearch_fetch",
+      "ultrasearch_flights",
+      "ultrasearch_gather",
+      "ultrasearch_ingest",
+      "ultrasearch_refcheck",
+      "ultrasearch_search",
+    ]);
   });
 
   it("declares only drop destructive — it removes sources, and no tool removes a dossier", () => {
@@ -149,6 +157,7 @@ describe("toolsFor", () => {
 describe("declared schemas accept what the handlers expect", () => {
   it("validates a representative call per tool", () => {
     const sample: Record<string, Record<string, unknown>> = {
+      ultrasearch_flights: { query: "HAM CFE 2027-01-30" },
       ultrasearch_search: { query: "rust async", backend: "duckduckgo", max_sources: 5 },
       ultrasearch_gather: {
         question: "rust async",

@@ -1,10 +1,5 @@
 #!/usr/bin/env node
 
-// src/cli.ts
-import { basename as basename4, join as join32, relative as relative4, resolve as resolve7 } from "path";
-import { pathToFileURL as pathToFileURL2, fileURLToPath as fileURLToPath2 } from "url";
-import { realpathSync as realpathSync7, existsSync as existsSync21, statSync as statSync12, readdirSync as readdirSync8, readFileSync as readFileSync22 } from "fs";
-
 // src/vendor/webindex-engine.mjs
 import { tmpdir } from "os";
 import { join } from "path";
@@ -1471,9 +1466,9 @@ function cellTemporals(xml) {
 function serialDate(serial, kind, date1904) {
   const days = date1904 ? serial + 1462 : serial < 60 ? serial + 1 : serial;
   if (!(serial >= 0 && days <= 2958466)) return void 0;
-  const iso2 = new Date(Math.round((EXCEL_EPOCH + days * DAY_MS) / 1e3) * 1e3).toISOString();
-  const time = iso2.slice(11, iso2.endsWith(":00.000Z") ? 16 : 19);
-  return kind === "date" ? iso2.slice(0, 10) : kind === "time" ? time : `${iso2.slice(0, 10)} ${time}`;
+  const iso3 = new Date(Math.round((EXCEL_EPOCH + days * DAY_MS) / 1e3) * 1e3).toISOString();
+  const time = iso3.slice(11, iso3.endsWith(":00.000Z") ? 16 : 19);
+  return kind === "date" ? iso3.slice(0, 10) : kind === "time" ? time : `${iso3.slice(0, 10)} ${time}`;
 }
 function sheetRows(xml, shared, styles, budget) {
   const table = { rows: [] };
@@ -9605,7 +9600,7 @@ function closeBracket(s, open2) {
 }
 function closeDestination(s, open2) {
   let depth = 0;
-  let quote = "";
+  let quote2 = "";
   const stop = Math.min(s.length, open2 + DESTINATION_MAX);
   for (let i = open2; i < stop; i++) {
     const c = s[i];
@@ -9614,12 +9609,12 @@ function closeDestination(s, open2) {
       continue;
     }
     if (c === "\n") return -1;
-    if (quote) {
-      if (c === quote) quote = "";
+    if (quote2) {
+      if (c === quote2) quote2 = "";
       continue;
     }
     if ((c === '"' || c === "'") && /\s/.test(s[i - 1] ?? "")) {
-      quote = c;
+      quote2 = c;
       continue;
     }
     if (c === "(") {
@@ -9807,9 +9802,9 @@ function markdownToText(md) {
     }
     let container = false;
     for (let guard = 0; guard < 8; guard++) {
-      const quote = BLOCKQUOTE.exec(line);
-      if (quote) {
-        line = line.slice(quote[0].length);
+      const quote2 = BLOCKQUOTE.exec(line);
+      if (quote2) {
+        line = line.slice(quote2[0].length);
         container = true;
         continue;
       }
@@ -14356,6 +14351,397 @@ configure({
   contactUrl: "https://github.com/maxgfr/ultrasearch"
 });
 
+// src/flight-calendar.ts
+var DAY = 864e5;
+var iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+function calendarWindows(query, nights = "2-4", today = iso(Date.now())) {
+  const match = /^([a-z]{3}(?:,[a-z]{3})*)\s+ANY\s+(\d{4}-(?:0[1-9]|1[0-2]))$/i.exec(query.trim());
+  if (!match) throw new Error("Use ORIGIN[,ORIGIN] ANY YYYY-MM, e.g. CDG,ORY,BVA ANY 2027-01.");
+  const stay = /^(\d{1,2})(?:-(\d{1,2}))?$/.exec(nights);
+  const minNights = Number(stay?.[1]);
+  const maxNights = Number(stay?.[2] ?? minNights);
+  if (!stay || minNights < 1 || maxNights < minNights || maxNights > 28) throw new Error("Stay must be 1 to 28 nights, e.g. 3 or 2-4.");
+  const origins = [...new Set(match[1].toUpperCase().split(","))];
+  const month = match[2];
+  const end = /* @__PURE__ */ new Date(month + "-01T00:00:00Z");
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  if (iso(end.getTime()) < today) throw new Error("Choose a current or future departure month.");
+  const first = Date.parse([month + "-01", today].sort()[1]);
+  const windows = [];
+  for (let d = first; d <= end.getTime(); d += 7 * DAY) {
+    for (const origin of origins) windows.push({ origin, from: iso(d), to: iso(Math.min(d + 6 * DAY, end.getTime())), minNights, maxNights });
+  }
+  return windows;
+}
+function calendarOffer(fare, w) {
+  const out = fare?.outbound;
+  const back = fare?.inbound;
+  const dest = out?.arrivalAirport?.iataCode;
+  const depart = out?.departureDate?.slice(0, 10);
+  const end = back?.departureDate?.slice(0, 10);
+  const price = fare?.summary?.price;
+  if (!dest || !/^[A-Z]{3}$/.test(dest) || out?.departureAirport?.iataCode !== w.origin || back?.departureAirport?.iataCode !== dest || back.arrivalAirport?.iataCode !== w.origin || !depart || !end || depart < w.from || depart > w.to || price?.currencyCode !== "EUR" || typeof price.value !== "number" || !Number.isFinite(price.value) || price.value <= 0)
+    return;
+  const nights = (Date.parse(end) - Date.parse(depart)) / DAY;
+  if (!Number.isInteger(nights) || nights < w.minNights || nights > w.maxNights) return;
+  const url = new URL("https://www.ryanair.com/fr/fr/trip/flights/select");
+  url.search = new URLSearchParams({ adults: "1", originIata: w.origin, destinationIata: dest, dateOut: depart, dateIn: end, isReturn: "true" }).toString();
+  return {
+    origin: w.origin,
+    destination: dest,
+    airport: out.arrivalAirport?.name,
+    depart,
+    returnDate: end,
+    nights,
+    fareEUR: price.value,
+    outboundFlight: out.flightNumber,
+    inboundFlight: back.flightNumber,
+    bookingUrl: url.href
+  };
+}
+async function searchFlightCalendar(query, nights) {
+  const windows = calendarWindows(query, nights);
+  const reads = await mapLimit(windows, 2, async (w) => {
+    const url = new URL("https://www.ryanair.com/api/farfnd/v4/roundTripFares");
+    url.search = new URLSearchParams({
+      departureAirportIataCode: w.origin,
+      market: "fr-fr",
+      adultPaxCount: "1",
+      currency: "EUR",
+      limit: "10",
+      outboundDepartureDateFrom: w.from,
+      outboundDepartureDateTo: w.to,
+      inboundDepartureDateFrom: iso(Date.parse(w.from) + w.minNights * DAY),
+      inboundDepartureDateTo: iso(Date.parse(w.to) + w.maxNights * DAY),
+      durationFrom: String(w.minNights),
+      durationTo: String(w.maxNights)
+    }).toString();
+    const res = await httpJson("GET", url.href, void 0, { timeoutMs: 1e4, retries: 0 });
+    const rows = res.ok && Array.isArray(res.data?.fares) ? res.data.fares : void 0;
+    const offers2 = (rows ?? []).map((f) => calendarOffer(f, w)).filter((f) => f !== void 0);
+    return {
+      offers: offers2,
+      coverage: {
+        ...w,
+        count: offers2.length,
+        sourceUrl: url.href,
+        observedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        ...rows ? {} : { unavailable: res.error || "HTTP " + res.status }
+      }
+    };
+  });
+  const offers = reads.flatMap((r) => r.offers).sort((a, b) => a.fareEUR - b.fareEUR || a.depart.localeCompare(b.depart) || a.destination.localeCompare(b.destination));
+  return {
+    provider: "Ryanair Fare Finder",
+    basis: "EUR round trip, one adult, optional extras excluded. Up to ten destination offers per weekly departure window and origin.",
+    offers,
+    coverage: reads.map((r) => r.coverage)
+  };
+}
+
+// src/flight-airports.ts
+var DIRECTORY = "https://raw.githubusercontent.com/jpatokal/openflights/master/data/airports.dat";
+function nearbyAirports(csv, codes) {
+  const airports = [];
+  for (const line of csv.split("\n")) {
+    const cells = [...line.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map((m) => (m[1] ?? m[2] ?? "").replaceAll('""', '"'));
+    const [, name, city, country, code, , latitude, longitude] = cells;
+    if (!code || !/^[A-Z]{3}$/.test(code) || !latitude || !longitude || cells[12] !== "airport") continue;
+    const lat = Number(latitude);
+    const lon = Number(longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) airports.push({ code, name, city, country, lat, lon });
+  }
+  const radians = (degrees) => degrees * Math.PI / 180;
+  return codes.map((code) => {
+    const origin = airports.find((a) => a.code === code);
+    if (!origin) return { code, unavailable: "Airport missing from directory" };
+    const nearby = [];
+    for (const a of airports) {
+      if (a.code === code) continue;
+      const h = Math.sin(radians(a.lat - origin.lat) / 2) ** 2 + Math.cos(radians(origin.lat)) * Math.cos(radians(a.lat)) * Math.sin(radians(a.lon - origin.lon) / 2) ** 2;
+      const km = 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
+      const sameCity = Boolean(a.city && a.city === origin.city && a.country === origin.country);
+      if (km <= 100 || sameCity) nearby.push({ code: a.code, name: a.name, city: a.city, sameCity, distanceKm: Math.round(km) });
+    }
+    return { code, nearby: nearby.sort((a, b) => a.distanceKm - b.distanceKm) };
+  });
+}
+async function lookupNearbyAirports(codes) {
+  const result = await httpGet(DIRECTORY, { timeoutMs: 8e3, maxBytes: 2e6, retries: 0 });
+  const source2 = "https://openflights.org/data.php";
+  if (!result.ok || result.truncated) return { source: source2, unavailable: "Airport directory unavailable" };
+  return { source: source2, airports: nearbyAirports(result.body, codes) };
+}
+
+// src/flights.ts
+var GOOGLE = "https://www.google.com/travel/flights/search";
+var DAY2 = 864e5;
+function shiftDate(date, days) {
+  const ms = Date.parse(date + "T00:00:00Z");
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== date) throw new Error("Invalid flight date: " + date);
+  return new Date(ms + days * DAY2).toISOString().slice(0, 10);
+}
+function field(tag2, value) {
+  const bytes = Buffer.from(value);
+  return Buffer.concat([Buffer.from([tag2, bytes.length]), bytes]);
+}
+function leg(from, to, date) {
+  const airport = (iata) => Buffer.concat([Buffer.from([8, 1]), field(18, iata)]);
+  return field(26, Buffer.concat([field(18, date), field(106, airport(from)), field(114, airport(to))]));
+}
+function flightLinks(opts) {
+  const query = opts.query.trim();
+  const offsets = opts.flex ? [0, -3, -2, -1, 1, 2, 3] : [0];
+  if (/^https?:/i.test(query)) {
+    const url = new URL(query);
+    if (url.origin !== new URL(GOOGLE).origin || url.pathname !== new URL(GOOGLE).pathname || url.username || url.password)
+      throw new Error("Use a Google Flights search link or FROM TO YYYY-MM-DD [YYYY-MM-DD].");
+    url.searchParams.set("curr", "EUR");
+    if (opts.lang) url.searchParams.set("hl", opts.lang);
+    if (opts.region) url.searchParams.set("gl", opts.region);
+    if (opts.adults !== void 0 || opts.cabin !== void 0)
+      throw new Error("A shared link already sets passengers and cabin; use route input to change them.");
+    const exact = { offset: 0, google: url.href };
+    if (!opts.flex) return [exact];
+    const payload = Buffer.from(url.searchParams.get("tfs") ?? "", "base64url").toString("latin1");
+    const isoField = /\x12\x0a(\d{4}-\d{2}-\d{2})/g;
+    const dates = [...payload.matchAll(isoField)].map((m) => m[1]);
+    if (!dates.length || dates.length > 2) throw new Error("Cannot identify one or two leg dates; use IATA route input for flexible searches.");
+    return offsets.map((offset) => {
+      const shifted = new URL(url);
+      if (offset) {
+        const updated = payload.replace(isoField, (_, date) => "\n" + shiftDate(date, offset));
+        shifted.searchParams.set("tfs", Buffer.from(updated, "latin1").toString("base64url"));
+      }
+      return { offset, google: shifted.href, date: shiftDate(dates[0], offset), returnDate: dates[1] && shiftDate(dates[1], offset) };
+    });
+  }
+  const adults = opts.adults ?? 1;
+  if (!Number.isInteger(adults) || adults < 1 || adults > 9) throw new Error("Provide 1 to 9 adults.");
+  const cabins = ["economy", "premiumeconomy", "business", "first"];
+  const cabin = opts.cabin ?? "economy";
+  const cabinCode = cabins.indexOf(cabin) + 1;
+  if (!cabinCode) throw new Error("Unknown cabin: " + cabin);
+  const route2 = /^([a-z]{3})\s+([a-z]{3})\s+(\d{4}-\d{2}-\d{2})(?:\s+(\d{4}-\d{2}-\d{2}))?$/i.exec(query);
+  if (!route2) throw new Error("Use FROM TO YYYY-MM-DD [YYYY-MM-DD] or a Google Flights search URL.");
+  const from = route2[1].toUpperCase();
+  const to = route2[2].toUpperCase();
+  const depart = route2[3];
+  const back = route2[4];
+  if (back && back < depart) throw new Error("Return precedes departure.");
+  return offsets.map((offset) => {
+    const date = shiftDate(depart, offset);
+    const end = back && shiftDate(back, offset);
+    const legs = [leg(from, to, date)];
+    if (end) legs.push(leg(to, from, end));
+    const tfs = Buffer.concat([
+      Buffer.from([8, 28, 16, 2]),
+      ...legs,
+      ...Array.from({ length: adults }, () => Buffer.from([64, 1])),
+      // One passenger field per adult.
+      Buffer.from([72, cabinCode]),
+      Buffer.from([152, 1, end ? 1 : 2])
+    ]);
+    const google = new URL(GOOGLE);
+    google.searchParams.set("tfs", tfs.toString("base64url"));
+    google.searchParams.set("curr", "EUR");
+    google.searchParams.set("tfu", "EgoIABAAGAAgAigB");
+    google.searchParams.set("hl", opts.lang ?? "fr");
+    if (opts.region) google.searchParams.set("gl", opts.region);
+    const short = (day) => day.slice(2).replaceAll("-", "");
+    const path = [from.toLowerCase(), to.toLowerCase(), short(date), ...end ? [short(end)] : []].join("/");
+    const sky = new URL("https://www.skyscanner.net/transport/flights/" + path + "/");
+    sky.searchParams.set("adultsv2", String(adults));
+    sky.searchParams.set("cabinclass", cabin);
+    sky.searchParams.set("currency", "EUR");
+    if (opts.region) sky.searchParams.set("market", opts.region);
+    return { offset, date, returnDate: end, google: google.href, skyscanner: sky.href };
+  });
+}
+function flightNumbers(token) {
+  const bytes = Buffer.from(token, "base64");
+  for (let i = bytes.indexOf(18); i >= 0; i = bytes.indexOf(18, i + 1)) {
+    const length = bytes[i + 1];
+    if (!length || length > 127 || i + 2 + length > bytes.length) continue;
+    const value = bytes.toString("latin1", i + 2, i + 2 + length);
+    if (/^[A-Z0-9]{2}\d{1,4}(?:\|[A-Z0-9]{2}\d{1,4})*$/.test(value)) return value;
+  }
+}
+function googleCards(html) {
+  const rows = [];
+  for (const [card] of html.matchAll(/<li\b[^>]*>[\s\S]*?<\/li>/gi)) {
+    const link = card.match(/<[^<>]+\brole="link"[^<>]*>/gi)?.find((tag2) => tag2.includes('aria-label="'));
+    const description = link?.match(/\baria-label="([^"]+)"/i)?.[1];
+    const visible = card.match(/<span\b[^>]*\bdata-gs="[^"]+"[^>]*>([^<>]+)<\/span>/i)?.[1];
+    const raw = visible && decodeEntities(visible).replace(/[\u061c\u200e\u200f]/g, "").replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 1632)).replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 1776)).replaceAll("\u066C", ",").trim().match(/^(?:€\s*([\d.,\s]+)|([\d.,\s]+)\s*€)$/)?.slice(1).find(Boolean);
+    if (!raw || !description) continue;
+    const normalized = raw.trim().replace(/[\s\u00a0\u202f]/g, "");
+    if (!/^\d+$/.test(normalized) && !/^\d{1,3}(?:[.,]\d{3})+$/.test(normalized)) continue;
+    const displayedEUR = Number(normalized.replace(/[.,]/g, ""));
+    const token = card.match(/\bdata-gs="([A-Za-z0-9+/_=-]+)"/)?.[1];
+    const flights = token && flightNumbers(token);
+    rows.push({ displayedEUR, flights, itinerary: decodeEntities(description), details: htmlToText(card).slice(0, 1800) });
+  }
+  return rows.sort((a, b) => a.displayedEUR - b.displayedEUR);
+}
+async function observe(url, source2, browser) {
+  const base3 = { source: source2, url };
+  let reason = "No readable flight offers on this page";
+  const extract = (html) => {
+    const observedAt = (/* @__PURE__ */ new Date()).toISOString();
+    if (source2 === "Google Flights") {
+      const cards = googleCards(html);
+      if (cards.length) return { ...base3, observedAt, cards };
+    } else {
+      const items = [...html.matchAll(/<a\b[^>]*data-testid="itinerary-[^"]*"[^>]*>[\s\S]*?<\/a>/gi)].map(([item]) => htmlToText(item)).filter((item) => /€|EUR/.test(item));
+      if (items.length) return { ...base3, observedAt, itineraries: items };
+    }
+    return void 0;
+  };
+  if (browser !== "always") {
+    const response = await httpGet(url, { userAgent: browserUa(), retries: 0, timeoutMs: 12e3, maxBytes: 6e6 });
+    if (response.ok) {
+      const result = extract(response.body);
+      if (result) return result;
+    } else reason = response.error || "HTTP " + response.status;
+  }
+  if (browser !== "off") {
+    try {
+      const rendered = await readRenderedPage(url, { keepHtml: true, timeoutMs: 18e3 });
+      const result = rendered.status < 400 && extract(rendered.html ?? "");
+      if (result) return result;
+      reason = rendered.note || "No readable itinerary cards in the rendered page";
+    } catch (error) {
+      reason = String(error);
+    }
+  }
+  return { ...base3, observedAt: (/* @__PURE__ */ new Date()).toISOString(), unavailable: reason };
+}
+function pricesByFlight(cards) {
+  const result = /* @__PURE__ */ new Map();
+  for (const card of cards) {
+    if (!card.flights) continue;
+    const prices = result.get(card.flights) ?? /* @__PURE__ */ new Set();
+    prices.add(card.displayedEUR);
+    result.set(card.flights, prices);
+  }
+  return result;
+}
+function matchedPricesDiffer(first, second) {
+  if (!("cards" in first) || !("cards" in second)) return false;
+  const after = pricesByFlight(second.cards);
+  for (const [flight, prices] of pricesByFlight(first.cards)) {
+    const other = after.get(flight);
+    if (other && (other.size !== prices.size || [...prices].some((price) => !other.has(price)))) return true;
+  }
+  return false;
+}
+function searchFlights(opts) {
+  if (/\sANY\s/i.test(opts.query)) {
+    if ((opts.adults ?? 1) !== 1 || (opts.cabin ?? "economy") !== "economy" || opts.flex || opts.compareLang)
+      throw new Error("ANY calendar searches support one adult in economy. Set nights to vary stay length.");
+    return searchFlightCalendar(opts.query, opts.nights);
+  }
+  if (opts.nights !== void 0) throw new Error("Use nights with an ANY calendar query.");
+  return lookupFlights(opts);
+}
+async function lookupFlights(opts, read2 = observe) {
+  const searches = flightLinks(opts);
+  const nearby = opts.flex && searches[0]?.skyscanner ? lookupNearbyAirports(opts.query.trim().toUpperCase().split(/\s+/).slice(0, 2)) : void 0;
+  async function readSource2(url, source2) {
+    try {
+      return await read2(url, source2, opts.browser);
+    } catch (error) {
+      return { url, source: source2, observedAt: (/* @__PURE__ */ new Date()).toISOString(), unavailable: String(error) };
+    }
+  }
+  const pages = await mapLimit(searches, 2, async (search) => {
+    const jobs = [readSource2(search.google, "Google Flights")];
+    if (search.skyscanner) jobs.push(readSource2(search.skyscanner, "Skyscanner"));
+    const observations = await Promise.all(jobs);
+    const localeReads = [];
+    if (!search.offset && opts.compareLang) {
+      const other = new URL(search.google);
+      other.searchParams.set("hl", opts.compareLang);
+      if (other.href !== search.google) {
+        const second = await readSource2(other.href, "Google Flights");
+        localeReads.push(second);
+        if (matchedPricesDiffer(observations[0], second)) {
+          localeReads.push(await readSource2(other.href, "Google Flights"));
+          localeReads.push(await readSource2(search.google, "Google Flights"));
+        }
+      }
+    }
+    return { ...search, observations, ...localeReads.length ? { localeReads } : {} };
+  });
+  return {
+    pages,
+    nearbyAirports: await nearby,
+    next: "Displayed fares are leads. Verify the exact flights, seller, baggage and party total before ranking. For a shared link, confirm the trip on screen and run the matching Skyscanner and flexible searches."
+  };
+}
+
+// src/flight-offers.ts
+function object(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected an offer or quote object.");
+  return value;
+}
+function money(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+function quote(input) {
+  if (input === void 0) return;
+  const { url, observedAt, amountEUR, priceBasis, requiredExtrasEUR } = object(input);
+  if (typeof url !== "string" || !/^https?:$/.test(new URL(url).protocol) || typeof observedAt !== "string" || !Number.isFinite(Date.parse(observedAt)))
+    throw new Error("Every quote needs a source URL and observation time.");
+  if (!money(amountEUR) || amountEUR <= 0 || priceBasis !== "party" && priceBasis !== "per-person" || !(requiredExtrasEUR === null || money(requiredExtrasEUR)))
+    throw new Error("Supply amountEUR, priceBasis and whole-party requiredExtrasEUR (null if unknown).");
+  return { url, observedAt, amountEUR, priceBasis, requiredExtrasEUR };
+}
+function offer(input) {
+  const { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed, verified } = object(input);
+  if (typeof itinerary !== "string" || !itinerary.trim() || typeof seller !== "string" || !seller.trim() || typeof conditions !== "string" || !conditions.trim())
+    throw new Error("Each offer needs its itinerary, named seller and fare conditions.");
+  if (typeof variant !== "boolean" || typeof passengers !== "number" || !Number.isSafeInteger(passengers) || passengers < 1)
+    throw new Error("Specify variant and the positive party size.");
+  if (extraTransferEUR != null && !money(extraTransferEUR)) throw new Error("Invalid extra transfer cost.");
+  if (!verified && !displayed) throw new Error("Missing observed quote.");
+  return { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed: quote(displayed), verified: quote(verified) };
+}
+function latest(a, b) {
+  if (!a || !b) return a ?? b;
+  return Date.parse(b.observedAt) >= Date.parse(a.observedAt) ? b : a;
+}
+function rankFlightOffers(input) {
+  if (!Array.isArray(input)) throw new Error("Expected an array of observed offers.");
+  const offers = /* @__PURE__ */ new Map();
+  let party;
+  for (const row of input) {
+    const item = offer(row);
+    if (party !== void 0 && party !== item.passengers) throw new Error("Compare the same party on every offer.");
+    party = item.passengers;
+    const key = JSON.stringify([item.itinerary, item.seller, item.conditions, item.variant]);
+    const prior = offers.get(key);
+    offers.set(key, { ...item, displayed: latest(prior?.displayed, item.displayed), verified: latest(prior?.verified, item.verified) });
+  }
+  const rows = [...offers.values()].map((item) => {
+    const price = item.verified ?? item.displayed;
+    const fareEUR = price.requiredExtrasEUR === null ? null : (Math.round(price.amountEUR * 100) * (price.priceBasis === "party" ? 1 : item.passengers) + Math.round(price.requiredExtrasEUR * 100)) / 100;
+    const totalEUR = fareEUR === null ? null : Math.round((fareEUR + (item.extraTransferEUR ?? 0)) * 100) / 100;
+    return { ...item, fareEUR, totalEUR, status: item.verified ? "seller" : "comparator", airfareOnly: item.variant && item.extraTransferEUR == null };
+  });
+  const comparable = rows.filter((row) => row.totalEUR !== null).sort((a, b) => a.totalEUR - b.totalEUR || Number(Boolean(b.verified)) - Number(Boolean(a.verified)));
+  const exact = comparable.filter((row) => !row.variant).slice(0, 3);
+  const baseline = exact[0]?.totalEUR;
+  const variants = comparable.filter((row) => row.variant && (baseline == null || row.totalEUR < baseline)).slice(0, 3).map((row) => ({ ...row, savingEUR: baseline == null ? null : Math.round((baseline - row.totalEUR) * 100) / 100 }));
+  return { exact, variants, incomplete: rows.filter((row) => row.totalEUR === null) };
+}
+
+// src/cli.ts
+import { basename as basename4, join as join32, relative as relative4, resolve as resolve7 } from "path";
+import { pathToFileURL as pathToFileURL2, fileURLToPath as fileURLToPath2 } from "url";
+import { realpathSync as realpathSync7, existsSync as existsSync21, statSync as statSync12, readdirSync as readdirSync8, readFileSync as readFileSync22 } from "fs";
+
 // src/types.ts
 var VERSION = "1.51.2";
 var ALL_BACKENDS = [
@@ -14386,7 +14772,7 @@ var ALL_BACKENDS = [
   "host",
   "harness"
 ];
-var ALL_MODES = ["topic", "bug", "research", "clinical", "learn", "startup", "deals"];
+var ALL_MODES = ["topic", "bug", "research", "clinical", "learn", "startup", "deals", "flights"];
 var ALL_TEMPLATES = [...ALL_MODES, "verification"];
 var ALL_DEPTHS = ["summary", "standard", "deep"];
 var DEPTH_CAPS = {
@@ -15024,7 +15410,7 @@ var DATE_NUM = /^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}|\d{2}))?(?!\d)/;
 var DATE_DM = new RegExp(`^(\\d{1,2})(?:er|st|nd|rd|th|\\.)?\\s+(?:de\\s+)?${MONTH_WORD}\\.?(?:,?\\s+(?:de\\s+)?(\\d{4}))?(?![\\p{L}])`, "iu");
 var DATE_MD = new RegExp(`^${MONTH_WORD}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?(?![\\p{L}\\d])`, "iu");
 var EXP_RE = new RegExp(`${BOUNDARY_BEFORE}${EXP_MARKER}\\s*(?:le\\s+|the\\s+|am\\s+|el\\s+|il\\s+|on\\s+)?`, "giu");
-function iso(y, m, d) {
+function iso2(y, m, d) {
   if (m < 1 || m > 12 || d < 1 || d > 31) return void 0;
   const dt = new Date(Date.UTC(y, m - 1, d));
   if (dt.getUTCMonth() !== m - 1) return void 0;
@@ -15035,16 +15421,16 @@ function parseDateAt(s, opts) {
   const year = (y) => !y ? nowYear : y.length === 2 ? 2e3 + Number(y) : Number(y);
   const us = (opts.region ?? "").toLowerCase() === "us" || /-us$/i.test(opts.lang ?? "");
   let m = DATE_ISO.exec(s);
-  if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
+  if (m) return iso2(Number(m[1]), Number(m[2]), Number(m[3]));
   m = DATE_NUM.exec(s);
   if (m) {
     const [a, b] = [Number(m[1]), Number(m[2])];
-    return us ? iso(year(m[3]), a, b) : iso(year(m[3]), b, a);
+    return us ? iso2(year(m[3]), a, b) : iso2(year(m[3]), b, a);
   }
   m = DATE_DM.exec(s);
-  if (m) return iso(year(m[3]), MONTHS[m[2].toLowerCase()] ?? 0, Number(m[1]));
+  if (m) return iso2(year(m[3]), MONTHS[m[2].toLowerCase()] ?? 0, Number(m[1]));
   m = DATE_MD.exec(s);
-  if (m) return iso(year(m[3]), MONTHS[m[1].toLowerCase()] ?? 0, Number(m[2]));
+  if (m) return iso2(year(m[3]), MONTHS[m[1].toLowerCase()] ?? 0, Number(m[2]));
   return void 0;
 }
 function readExpiry(window, opts) {
@@ -15642,6 +16028,34 @@ var dealsMode = {
   ].join("\n")
 };
 
+// src/modes/flights.ts
+var flightsMode = {
+  name: "flights",
+  description: "Live flight prices for an itinerary, seller checks and nearby alternatives. Use the flights command for live observations.",
+  backends: ["duckduckgo", "searxng"],
+  deepOnly: [],
+  extras: [],
+  searchAngles: [
+    "Google Flights exact dates and airports, including the Cheapest tab",
+    "Skyscanner exact itinerary and named booking agents",
+    "the operating airline's direct booking page for the same flights",
+    "seller total for all passengers with required bags, taxes and mandatory fees",
+    "shift both dates by up to three days while keeping the stay length",
+    "airports serving the same city or within 100 km, including ground transfers",
+    "compare interface languages with market, currency, seller and fare conditions fixed",
+    "separate tickets, self transfers, overnight connections and fare restrictions"
+  ],
+  template: [
+    "## Lowest observed exact fare",
+    "Show up to three comparable offers with party total, baggage, times, stops, seller, source link and observation time. Use the latest seller total when available.",
+    "## Flexible alternatives",
+    "Show up to three cheaper alternatives and the saving versus the exact trip. Include transfer costs when known.",
+    "## Open questions and coverage",
+    "List unknown charges, unavailable sources, starting prices and unconfirmed offers separately. Give prefilled links if no comparable total is available.",
+    "## Sources"
+  ].join("\n")
+};
+
 // src/modes/registry.ts
 var MODES = {
   topic: topicMode,
@@ -15650,7 +16064,8 @@ var MODES = {
   clinical: clinicalMode,
   learn: learnMode,
   startup: startupMode,
-  deals: dealsMode
+  deals: dealsMode,
+  flights: flightsMode
 };
 function getMode(name) {
   if (!Object.hasOwn(MODES, name)) throw new Error(`unknown mode "${name}"`);
@@ -18654,6 +19069,7 @@ function hostList(typed) {
   return [...new Set(hosts.filter(Boolean))];
 }
 async function runGather(options) {
+  if (options.mode === "flights") options = { ...options, cache: false };
   const t0 = Date.now();
   const staleReports = options.out && !isNoWrite() ? reportsOverwritten(options.out, options.force, RENUMBERS("gather")) : [];
   const mode2 = getMode(options.mode);
@@ -19936,7 +20352,7 @@ function mdToHtml(md, idPrefix, opts = {}) {
       continue;
     }
     if (/^\s*>/.test(line)) {
-      const quote = [];
+      const quote2 = [];
       let isHint = false;
       while (i < lines.length && /^\s*>/.test(lines[i])) {
         let q = lines[i].replace(/^\s*>\s?/, "");
@@ -19944,10 +20360,10 @@ function mdToHtml(md, idPrefix, opts = {}) {
           isHint = true;
           q = q.replace(/\[model-hint\]\s*/i, "");
         }
-        quote.push(q);
+        quote2.push(q);
         i++;
       }
-      const inner2 = inline(escapeHtml(quote.join(" ").trim()));
+      const inner2 = inline(escapeHtml(quote2.join(" ").trim()));
       if (isHint) {
         out.push(`<blockquote class="model-hint"><span class="mhint-badge">model hint \xB7 unverified</span> ${inner2}</blockquote>`);
       } else {
@@ -22794,10 +23210,10 @@ function diffAuthors(ref, rec) {
   const style = ref.etAl && rec.authors.length > VANCOUVER_AUTHORS && ref.authors.length < VANCOUVER_AUTHORS ? `style: ${ref.authors.length} author(s) before "et al." (Vancouver lists ${VANCOUVER_AUTHORS})` : ref.etAl && rec.authors.length <= VANCOUVER_AUTHORS ? `style: "et al." although the record has only ${rec.authors.length} author(s) (Vancouver lists them all)` : void 0;
   return { field: "authors", status: "match", cited, expected, ...style ? { note: style } : {} };
 }
-function simple(field, cited, expected, same) {
+function simple(field2, cited, expected, same) {
   if (!expected) return void 0;
-  if (!cited) return { field, status: "missing", expected };
-  return same(cited, expected) ? { field, status: "match", cited, expected } : { field, status: "mismatch", cited, expected };
+  if (!cited) return { field: field2, status: "missing", expected };
+  return same(cited, expected) ? { field: field2, status: "match", cited, expected } : { field: field2, status: "mismatch", cited, expected };
 }
 function diffReference(ref, rec) {
   const out = [diffAuthors(ref, rec)];
@@ -23264,8 +23680,8 @@ async function runRefcheck(opts) {
 }
 var cell2 = (s) => (s ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 var MARK = { match: "\u2713", minor: "\u2248", mismatch: "\u2717", missing: "\u2205" };
-function fieldMark(e, field) {
-  const f = e.fields.find((x) => x.field === field);
+function fieldMark(e, field2) {
+  const f = e.fields.find((x) => x.field === field2);
   return f ? MARK[f.status] : "\u2014";
 }
 function renderRefcheckMarkdown(r) {
@@ -23380,7 +23796,7 @@ var questionProp = { type: "string", description: "The topic or question, in nat
 var modeProp = {
   type: "string",
   enum: MODE_ENUM,
-  description: "Which research profile to use: topic (general), bug (an error \u2014 StackOverflow/GitHub/HN), research (scholarly APIs + BibTeX), clinical (PubMed, Europe PMC, ClinicalTrials.gov \u2014 a clinical or biomedical question; no arXiv; BibTeX), learn (a lesson), startup (market and competitors), deals (coupons and discount codes for a merchant \u2014 pair with lang + region for the country; writes codes.json). Default: topic."
+  description: "Which research profile to use: topic (general), bug (an error \u2014 StackOverflow/GitHub/HN), research (scholarly APIs + BibTeX), clinical (PubMed, Europe PMC, ClinicalTrials.gov \u2014 a clinical or biomedical question; no arXiv; BibTeX), learn (a lesson), startup (market and competitors), deals (coupons and discount codes for a merchant \u2014 pair with lang + region for the country; writes codes.json). Use flights for live fare comparisons. Default: topic."
 };
 var langProp = { type: "string", description: "Search language, e.g. 'fr'. Default: en." };
 var templateProp = {
@@ -23415,6 +23831,37 @@ var browserProp = {
 };
 var GROUNDING_NOTE = "Returns SOURCES, not an answer \u2014 you write the report from them, citing [S#], and prove it with ultrasearch_check.";
 var TOOLS = [
+  {
+    name: "ultrasearch_flights",
+    title: "Compare flight prices",
+    description: "Read live public flight search pages and return timestamped itinerary cards. Pass offers from the same search to rank comparable seller totals and alternatives.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Google Flights search URL, FROM TO YYYY-MM-DD [YYYY-MM-DD], or ORIGIN[,ORIGIN] ANY YYYY-MM for the Ryanair destination and date calendar."
+        },
+        nights: { type: "string", description: "Stay duration for ANY calendar searches, e.g. 3 or 2-4. Default 2-4 nights." },
+        compare_lang: {
+          type: "string",
+          description: "Also read the exact Google search in this language and repeat in reverse if matching flight prices differ."
+        },
+        adults: { type: "number", description: "Adult count for route input (1 to 9)." },
+        cabin: { type: "string", enum: ["economy", "premiumeconomy", "business", "first"], description: "Travel cabin for route input." },
+        flex: { type: "boolean", description: "Also search dates up to three days away, preserving stay length." },
+        offers: {
+          type: "array",
+          items: { type: "object" },
+          description: "Rank observations instead of looking up a route. Each has itinerary, seller, conditions, variant, passengers, optional extraTransferEUR and displayed and/or verified quotes. Each quote needs url, observedAt, amountEUR, priceBasis (party or per-person) and whole-party requiredExtrasEUR (null if unknown)."
+        },
+        lang: langProp,
+        region: { type: "string", description: "Market country code, e.g. DE." },
+        browser: browserProp
+      },
+      required: []
+    }
+  },
   {
     name: "ultrasearch_search",
     title: "Search one backend, write nothing",
@@ -23699,6 +24146,7 @@ var TOOLS = [
 ];
 var WRITE_TOOLS = [];
 var TOOL_META = {
+  ultrasearch_flights: { openWorld: true },
   ultrasearch_search: { openWorld: true },
   ultrasearch_gather: { write: true, destructive: false, idempotent: false, openWorld: true },
   ultrasearch_fetch: { write: true, destructive: false, idempotent: true, openWorld: true },
@@ -23937,7 +24385,14 @@ function templateArg(args) {
   const t = str2(args.template);
   return t === void 0 ? void 0 : oneOf(t, ALL_TEMPLATES, "template", "verification");
 }
-var PAGE_TOOLS = /* @__PURE__ */ new Set(["ultrasearch_search", "ultrasearch_gather", "ultrasearch_brainstorm", "ultrasearch_fetch", "ultrasearch_ingest"]);
+var PAGE_TOOLS = /* @__PURE__ */ new Set([
+  "ultrasearch_flights",
+  "ultrasearch_search",
+  "ultrasearch_gather",
+  "ultrasearch_brainstorm",
+  "ultrasearch_fetch",
+  "ultrasearch_ingest"
+]);
 async function callTool(name, args, defaults = {}) {
   const confined = confineArgs(name, args, defaults.root, defaults.defaultRun);
   const run = () => dispatch(name, confined, defaults);
@@ -23961,6 +24416,19 @@ async function dispatch(name, args, defaults) {
   }
   switch (name) {
     // These three touch no dossier at all.
+    case "ultrasearch_flights":
+      if (args.offers !== void 0) return rankFlightOffers(args.offers);
+      return searchFlights({
+        query: requiredStr(args, "query", "a flight search URL or an IATA route and dates"),
+        lang: str2(args.lang),
+        compareLang: str2(args.compare_lang),
+        nights: str2(args.nights),
+        region: str2(args.region),
+        flex: bool(args.flex),
+        adults: args.adults === void 0 ? void 0 : Number(args.adults),
+        cabin: str2(args.cabin),
+        browser: browserArg(args)
+      });
     case "ultrasearch_modes":
       return { modes: listModes() };
     case "ultrasearch_search":
@@ -24505,6 +24973,7 @@ var DECLARED = new Set([...TOOLS, ...WRITE_TOOLS].map((t) => t.name));
 
 // src/mcp/adapter.ts
 var CAP_ADVICE = {
+  ultrasearch_flights: "request individual dates with flex disabled",
   ultrasearch_gather: 'lower `max_sources` or `per_source`, or drop to `depth: "summary"`',
   ultrasearch_search: "lower `max_sources`",
   ultrasearch_merge: "merge fewer `runs`, or read the merged DOSSIER.md instead of inlining it",
@@ -24537,6 +25006,9 @@ fetch + dedupe sources into a dossier, and write a citation-checked, tiered
 report (with self-contained HTML). The web-facing sibling of ultradoc.
 
 Usage:
+  ultrasearch flights (--url <google-flights-search> | --q "HAM CFE 2027-01-30 [return-date]") [--flex] [--adults 1] [--cabin economy|premiumeconomy|business|first] [--lang fr] [--compare-lang de] [--region DE]
+  ultrasearch flights --q "CDG,ORY,BVA ANY 2027-01" [--nights 2-4]
+  ultrasearch flights --offers <json-file|->    Rank observed seller and comparator quotes
   ultrasearch gather --q "<topic/question>" [--mode <m>] [--depth <d>] [--out <dir>] [--force] [options]
   ultrasearch queries --q "<question>" [--mode <m>] [--depth <d>] [--lang <c>] [--json]
   ultrasearch search --backend <kind> --q "<query>" [options]
@@ -24828,6 +25300,7 @@ Grounding:
     ultrasearch check  --run <dir>   # exit\u22600 if a claim is ungrounded
 `;
 var COMMANDS = /* @__PURE__ */ new Set([
+  "flights",
   "gather",
   "queries",
   "search",
@@ -24874,6 +25347,11 @@ var VALUE_FLAGS = /* @__PURE__ */ new Set([
   "firecrawl",
   "browser",
   "web-engine",
+  "adults",
+  "cabin",
+  "nights",
+  "compare-lang",
+  "offers",
   "web-results",
   "search",
   "urls",
@@ -24924,6 +25402,7 @@ var BOOL_FLAGS = /* @__PURE__ */ new Set([
   "no-cache",
   "eco",
   "list",
+  "flex",
   "dry-run",
   "allow-remote",
   "offline",
@@ -25127,7 +25606,7 @@ function browserMode(p) {
   const flag = p.values.browser === void 0 ? void 0 : oneOf2("browser", p.values.browser, ALL_BROWSER_MODES);
   return resolveBrowserRung({ flag }).mode;
 }
-var PAGE_COMMANDS = /* @__PURE__ */ new Set(["gather", "search", "fetch", "add-source", "ingest", "brainstorm", "human"]);
+var PAGE_COMMANDS = /* @__PURE__ */ new Set(["flights", "gather", "search", "fetch", "add-source", "ingest", "brainstorm", "human"]);
 async function exitClosed(code) {
   await closeBrowserReads();
   process.exit(code);
@@ -25261,6 +25740,22 @@ function sayWalled(dir, refused) {
 }
 async function dispatch2(p) {
   switch (p.command) {
+    case "flights": {
+      const v = p.values;
+      const result = v.offers ? rankFlightOffers(JSON.parse(readFileSync22(v.offers === "-" ? 0 : v.offers, "utf8"))) : await searchFlights({
+        query: v.url ?? v.q ?? v.question ?? "",
+        lang: v.lang,
+        compareLang: v["compare-lang"],
+        nights: v.nights,
+        region: v.region,
+        adults: v.adults === void 0 ? void 0 : Number(v.adults),
+        cabin: v.cabin,
+        flex: p.bools.has("flex"),
+        browser: browserMode(p)
+      });
+      process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      return;
+    }
     case "gather": {
       const options = buildGatherOptions(p);
       if (options.search === "max" && !options.json) {

@@ -7,7 +7,9 @@ import { learnMode } from "./learn.js";
 import { startupMode } from "./startup.js";
 import { dealsMode } from "./deals.js";
 
-// Registry of the seven report modes. Each is a backend-priority profile + a
+import { flightsMode } from "./flights.js";
+
+// Registry of the eight report modes. Each is a backend-priority profile + a
 // report template + extra outputs (bibtex / glossary / exercises / codes).
 export const MODES: Record<ModeName, ModeProfile> = {
   topic: topicMode,
@@ -17,6 +19,7 @@ export const MODES: Record<ModeName, ModeProfile> = {
   learn: learnMode,
   startup: startupMode,
   deals: dealsMode,
+  flights: flightsMode,
 };
 
 export function getMode(name: ModeName): ModeProfile {

@@ -82,8 +82,8 @@ export const ALL_BACKENDS: readonly BackendKind[] = [
 
 // The seven report shapes. Each maps to a ModeProfile (backend priority +
 // template + extras) in src/modes.
-export type ModeName = "topic" | "bug" | "research" | "clinical" | "learn" | "startup" | "deals";
-export const ALL_MODES: readonly ModeName[] = ["topic", "bug", "research", "clinical", "learn", "startup", "deals"];
+export type ModeName = "topic" | "bug" | "research" | "clinical" | "learn" | "startup" | "deals" | "flights";
+export const ALL_MODES: readonly ModeName[] = ["topic", "bug", "research", "clinical", "learn", "startup", "deals", "flights"];
 
 // Report templates a dossier can be written to: every mode's own, plus the
 // ones no retrieval profile owns. `verification` is the shape of a reference or

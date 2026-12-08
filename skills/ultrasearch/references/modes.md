@@ -13,6 +13,7 @@ modes`.
 | `clinical` | pubmed, europepmc, clinicaltrials, crossref | openalex, semanticscholar, duckduckgo | `bibtex` (refs.bib) |
 | `learn` | wikipedia, duckduckgo, searxng | standards | `glossary`, `exercises` |
 | `startup` | duckduckgo, searxng, hackernews | wikipedia, reddit | — |
+| `flights` | duckduckgo, searxng + dedicated flights lookup | — | live quotes and seller comparison |
 | `deals` | pepper, reddit, duckduckgo, searxng | — | `codes` (codes.json) |
 
 **`bug` returns outsider-authored text.** GitHub issues, Stack Exchange Q&A,

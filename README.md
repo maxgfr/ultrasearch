@@ -86,6 +86,7 @@ Each mode is a **report template** + a **backend-priority profile**:
 | `clinical` | a clinical / biomedical evidence review | PubMed, Europe PMC, ClinicalTrials.gov, Crossref — no arXiv (+ `refs.bib`) |
 | `learn` | learning a topic from scratch | general web + docs → glossary, lesson, exercises, rich HTML |
 | `startup` | market research for a product/idea | general web → competitors, market sizing, pricing, GTM |
+| `flights` | flight prices, baggage and nearby alternatives | Google Flights, Skyscanner and seller pages |
 | `deals` | coupons & discount codes for a merchant, by country | Dealabs/hotukdeals/mydealz…, Reddit, general web → ranked, UNVERIFIED candidates (+ `codes.json`) |
 
 Every mode carries a report template; `--template <t>` swaps it for another one
@@ -409,13 +410,26 @@ It serves all three MCP primitives, because a skill is three things: the engine
 (**tools**), the method (**prompts**), and the documentation the method refers
 to (**resources**). A client given only the tools has to invent the rest.
 
+### Comparing flight prices
+
+Ask Ultrasearch in conversation, for example “Compare Hambourg–Clermont-Ferrand le 30 janvier, avec un bagage cabine”, or paste a Google Flights search link. The flight workflow checks Google Flights, Skyscanner and seller pages, then reports up to three exact itineraries and cheaper alternatives with the time and source of each observation.
+
+```sh
+ultrasearch flights --q "HAM CFE 2027-01-30" --lang fr --region DE --flex
+```
+
+For open dates and destinations, try `ultrasearch flights --q "CDG,ORY,BVA ANY 2027-01" --nights 2-4`. The calendar compares Ryanair return offers across weekly departure windows. Each result includes both travel dates, the exact airports and a booking link. In conversation, the skill also checks other carriers for the shortlisted dates.
+
+The command returns public search observations as JSON. For a return flight append the return date. The skill handles airport alternatives, seller verification and final ranking. [Flight workflow and quote format](skills/ultrasearch/references/flights.md)
+
 ### Tools
 
-15 tools. `ultrasearch_gather` is the one to reach for first:
+16 tools. `ultrasearch_gather` is the one to reach for first:
 
 | Tool | What it does |
 |------|--------------|
 | `ultrasearch_gather` | Fan out, fetch, dedupe → a dossier on disk; returns its directory |
+| `ultrasearch_flights` | Read live flight offers or rank comparable totals for one party |
 | `ultrasearch_search` | One backend, ranked results, **writes nothing** — the cheap probe |
 | `ultrasearch_ingest` | Add many URLs or web-search hits to a dossier in one call |
 | `ultrasearch_fetch` | Ingest a URL you found yourself into a dossier as a citable `[S#]` |

@@ -1,3 +1,5 @@
+import { searchFlights } from "./flights.js";
+import { rankFlightOffers } from "./flight-offers.js";
 import { basename, join, relative, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { realpathSync, existsSync, statSync, readdirSync, readFileSync } from "node:fs";
@@ -86,6 +88,9 @@ fetch + dedupe sources into a dossier, and write a citation-checked, tiered
 report (with self-contained HTML). The web-facing sibling of ultradoc.
 
 Usage:
+  ultrasearch flights (--url <google-flights-search> | --q "HAM CFE 2027-01-30 [return-date]") [--flex] [--adults 1] [--cabin economy|premiumeconomy|business|first] [--lang fr] [--compare-lang de] [--region DE]
+  ultrasearch flights --q "CDG,ORY,BVA ANY 2027-01" [--nights 2-4]
+  ultrasearch flights --offers <json-file|->    Rank observed seller and comparator quotes
   ultrasearch gather --q "<topic/question>" [--mode <m>] [--depth <d>] [--out <dir>] [--force] [options]
   ultrasearch queries --q "<question>" [--mode <m>] [--depth <d>] [--lang <c>] [--json]
   ultrasearch search --backend <kind> --q "<query>" [options]
@@ -378,6 +383,7 @@ Grounding:
 `;
 
 export const COMMANDS = new Set([
+  "flights",
   "gather",
   "queries",
   "search",
@@ -424,6 +430,11 @@ export const VALUE_FLAGS = new Set([
   "firecrawl",
   "browser",
   "web-engine",
+  "adults",
+  "cabin",
+  "nights",
+  "compare-lang",
+  "offers",
   "web-results",
   "search",
   "urls",
@@ -474,6 +485,7 @@ export const BOOL_FLAGS = new Set([
   "no-cache",
   "eco",
   "list",
+  "flex",
   "dry-run",
   "allow-remote",
   "offline",
@@ -784,7 +796,7 @@ export function browserMode(p: Parsed): BrowserMode {
 // Commands that may read pages, and so may launch the browser rung. Each closes
 // the browser its reads launched on the way out — error and Ctrl-C included —
 // so no window is left behind.
-const PAGE_COMMANDS = new Set(["gather", "search", "fetch", "add-source", "ingest", "brainstorm", "human"]);
+const PAGE_COMMANDS = new Set(["flights", "gather", "search", "fetch", "add-source", "ingest", "brainstorm", "human"]);
 
 // Close what this process's reads launched, then exit: process.exit would
 // otherwise skip the close in main()'s finally.
@@ -981,6 +993,24 @@ function sayWalled(dir: string, refused: HumanCandidate[]): void {
 
 async function dispatch(p: Parsed): Promise<void> {
   switch (p.command) {
+    case "flights": {
+      const v = p.values;
+      const result = v.offers
+        ? rankFlightOffers(JSON.parse(readFileSync(v.offers === "-" ? 0 : v.offers, "utf8")))
+        : await searchFlights({
+            query: v.url ?? v.q ?? v.question ?? "",
+            lang: v.lang,
+            compareLang: v["compare-lang"],
+            nights: v.nights,
+            region: v.region,
+            adults: v.adults === undefined ? undefined : Number(v.adults),
+            cabin: v.cabin,
+            flex: p.bools.has("flex"),
+            browser: browserMode(p),
+          });
+      process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      return;
+    }
     case "gather": {
       const options = buildGatherOptions(p);
       // Preflight for `--search max` ONLY. It promises the whole stack, and a

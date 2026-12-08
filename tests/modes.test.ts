@@ -14,8 +14,8 @@ describe("modes registry", () => {
     }
   });
 
-  it("lists all seven modes", () => {
-    expect(listModes()).toHaveLength(7);
+  it("lists all eight modes", () => {
+    expect(listModes()).toHaveLength(8);
     expect(Object.keys(MODES).sort()).toEqual([...ALL_MODES].sort());
   });
 

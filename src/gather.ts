@@ -478,6 +478,7 @@ export function hostList(typed: string[]): string[] {
 // text for any source that lacks it, then write the dossier. The model writes
 // the tiered reports afterward.
 export async function runGather(options: GatherOptions): Promise<GatherResult> {
+  if (options.mode === "flights") options = { ...options, cache: false };
   const t0 = Date.now();
   // Before a single request: a gather into a directory that holds a report
   // would renumber the sources under it, and learning that after a 15-minute
