@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+# [1.52.0](https://github.com/maxgfr/ultrasearch/compare/v1.51.2...v1.52.0) (2026-12-08)
+
+### Features
+
+* **flights:** compare live fares and flexible travel dates ([9070a5a](https://github.com/maxgfr/ultrasearch/commit/9070a5ae35a366f8c3898a8664bc8fc257704b80))
+
 ## [1.51.2](https://github.com/maxgfr/ultrasearch/compare/v1.51.1...v1.51.2) (2026-12-07)
 
 ### Bug Fixes

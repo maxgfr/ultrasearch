@@ -3,7 +3,7 @@ name: ultrasearch
 description: Research a web topic, brainstorm research angles, and produce an evidence dossier and citation-checked report. Use only when the user explicitly asks for ultrasearch or web research. Flight price comparisons, including Google Flights links, use the live flight workflow.
 license: MIT
 metadata:
-  version: 1.51.2
+  version: 1.52.0
 ---
 
 # ultrasearch — recap the web, grounded not guessed

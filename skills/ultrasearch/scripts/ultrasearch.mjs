@@ -14743,7 +14743,7 @@ import { pathToFileURL as pathToFileURL2, fileURLToPath as fileURLToPath2 } from
 import { realpathSync as realpathSync7, existsSync as existsSync21, statSync as statSync12, readdirSync as readdirSync8, readFileSync as readFileSync22 } from "fs";
 
 // src/types.ts
-var VERSION = "1.51.2";
+var VERSION = "1.52.0";
 var ALL_BACKENDS = [
   "searxng",
   "firecrawl",
