@@ -412,10 +412,10 @@ to (**resources**). A client given only the tools has to invent the rest.
 
 ### Comparing flight prices
 
-Ask Ultrasearch in conversation, for example “Compare Hambourg–Clermont-Ferrand le 30 janvier, avec un bagage cabine”, or paste a Google Flights search link. The flight workflow checks Google Flights, Skyscanner and seller pages, then reports up to three exact itineraries and cheaper alternatives with the time and source of each observation.
+Ask Ultrasearch in conversation, for example “Compare les vols de Paris-CDG à New York-JFK autour du 15 mars 2027”, or paste a Google Flights search link. The flight workflow checks Google Flights, Skyscanner and seller pages, then reports up to three exact itineraries and cheaper alternatives with the time and source of each observation.
 
 ```sh
-ultrasearch flights --q "HAM CFE 2027-01-30" --lang fr --region DE --flex
+ultrasearch flights --q "CDG JFK 2027-03-15" --lang fr --region FR --flex
 ```
 
 For open dates and destinations, try `ultrasearch flights --q "CDG,ORY,BVA ANY 2027-01" --nights 2-4`. The calendar compares Ryanair return offers across weekly departure windows. Each result includes both travel dates, the exact airports and a booking link. In conversation, the skill also checks other carriers for the shortlisted dates.
