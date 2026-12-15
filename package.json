@@ -55,7 +55,7 @@
     "url": "https://github.com/maxgfr/ultrasearch"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.10",
     "@maxgfr/webindex": "https://codeload.github.com/maxgfr/webindex/tar.gz/4805e1d8f7c9a99258ec577a54aa1c6992e87a46",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/exec": "^7.1.0",
