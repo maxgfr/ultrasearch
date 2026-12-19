@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.52.2](https://github.com/maxgfr/ultrasearch/compare/v1.52.1...v1.52.2) (2026-12-19)
+
+### Bug Fixes
+
+* parse isolated Vancouver references and keep reports in the gather directory ([5a74bbb](https://github.com/maxgfr/ultrasearch/commit/5a74bbbb63578caa5e7a27b03157ed626671c5b2))
+
 ## [1.52.1](https://github.com/maxgfr/ultrasearch/compare/v1.52.0...v1.52.1) (2026-12-15)
 
 ### Bug Fixes
