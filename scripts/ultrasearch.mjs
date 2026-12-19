@@ -22770,6 +22770,14 @@ function splitEntries(list) {
     return out;
   }
   const paras = list.replace(/\r\n?/g, "\n").split(new RegExp("\\n\\s*\\n|\\n(?=\\s*\\p{Lu}[\\p{L}'\u2019 -]+ \\p{Lu}{1,4}[,.])", "u")).map((p) => p.replace(/\s+/g, " ").trim()).filter((p) => p.length > 12 && !HEADING.test(p));
+  if (paras.length === 1) {
+    const m = NUMBERED.exec(paras[0]);
+    if (m) {
+      const n = Number(m[1] ?? m[2] ?? m[3]);
+      const raw = m[4].trim();
+      if (raw && (m[1] || n < 1800 && startsWithAuthors(raw))) return [{ n, raw }];
+    }
+  }
   return paras.map((raw, i) => ({ n: i + 1, raw: raw.replace(/^[-*•]\s+/, "") }));
 }
 var DOI_RE2 = /(?:\bdoi:?\s*|https?:\/\/(?:dx\.)?doi\.org\/)(10\.\d{4,9}\/[^\s"<>]+)|\b(10\.\d{4,9}\/[^\s"<>]+)/i;

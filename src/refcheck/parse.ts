@@ -162,6 +162,16 @@ export function splitEntries(list: string): ListEntry[] {
     .split(/\n\s*\n|\n(?=\s*\p{Lu}[\p{L}'’ -]+ \p{Lu}{1,4}[,.])/u)
     .map((p) => p.replace(/\s+/g, " ").trim())
     .filter((p) => p.length > 12 && !HEADING.test(p));
+  // A single reference has no second marker to establish numbering. A
+  // bracket is explicit. Otherwise require authors and preserve year-led titles.
+  if (paras.length === 1) {
+    const m = NUMBERED.exec(paras[0]!);
+    if (m) {
+      const n = Number(m[1] ?? m[2] ?? m[3]);
+      const raw = m[4]!.trim();
+      if (raw && (m[1] || (n < 1800 && startsWithAuthors(raw)))) return [{ n, raw }];
+    }
+  }
   return paras.map((raw, i) => ({ n: i + 1, raw: raw.replace(/^[-*•]\s+/, "") }));
 }
 

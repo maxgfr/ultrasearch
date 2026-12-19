@@ -153,7 +153,7 @@ the mode's angles to cover, and the planner's starting points. Then:
    ```json
    [{"url": "…", "title": "…", "snippet": "…"}, …]
    ```
-   Write it to `<RUN>/websearch.json`. A bare array of URL strings also works.
+   Create a fresh run directory and write it to `<RUN>/websearch.json`. A bare array of URL strings also works.
 3. **Hand it to the engine** with `--web-results <RUN>/websearch.json`.
 
 Your hits get **no special trust** — every page is fetched, cleaned and
@@ -218,7 +218,7 @@ refined question.
 **Route L — the cheap path (one process, ≤10 sources, ~30s).** Two web search
 queries (I0), then:
 ```
-node <skill-dir>/scripts/ultrasearch.mjs gather --q "<precise question>" --mode <m> --depth summary --web-results <RUN>/websearch.json
+node <skill-dir>/scripts/ultrasearch.mjs gather --q "<precise question>" --mode <m> --depth summary --web-results <RUN>/websearch.json --out <RUN>
 ```
 Read `DOSSIER.md`, write a short `REPORT.md` (the answer, every sentence cited)
 plus a two-line `SUMMARY.md`, then `check`. `check` requires a `REPORT.md` even
@@ -241,7 +241,7 @@ write no dossier. Every "Writes" below is what happens **without** `--stdout`
 
 ```
 node <skill-dir>/scripts/ultrasearch.mjs queries --q "<question>" --mode <m> --depth <d>
-node <skill-dir>/scripts/ultrasearch.mjs gather --q "<question>" --mode <m> --depth <d> --web-results <RUN>/websearch.json [--out <dir>]
+node <skill-dir>/scripts/ultrasearch.mjs gather --q "<question>" --mode <m> --depth <d> --web-results <RUN>/websearch.json --out <RUN>
 node <skill-dir>/scripts/ultrasearch.mjs ingest --run <dir> --web-results <more.json>
 node <skill-dir>/scripts/ultrasearch.mjs fetch --url "<url>" --out <dir>
 node <skill-dir>/scripts/ultrasearch.mjs render --run <dir>
@@ -288,7 +288,7 @@ not hand control back mid-retrieval.
    angle, pool the hits — then one process, unless the ask has ≥2 independent
    facets:
    ```
-   node <skill-dir>/scripts/ultrasearch.mjs gather --q "<precise question>" --mode <m> --depth <d> --web-results <RUN>/websearch.json
+   node <skill-dir>/scripts/ultrasearch.mjs gather --q "<precise question>" --mode <m> --depth <d> --web-results <RUN>/websearch.json --out <RUN>
    ```
    It prints the dossier path and, on the `websearch:` line, how many of your
    hits survived. A local Firecrawl (`http://localhost:3002`) is picked up
@@ -551,7 +551,7 @@ first-citation order, and every figure a citing passage states, looked up in
 the cited abstract.
 
 Read `REFCHECK.md` (verdict, one row per reference, discrepancies, figures,
-not verifiable). The run dir is also a dossier in which **source `S<n>` is
+not verifiable). Only when at least one reference resolves online, the output directory (`<RUN>/refcheck` above) is also a dossier in which **source `S<n>` is
 reference `n`** (its record + abstract), written to the `verification`
 template: write your `REPORT.md` from it, citing `[S#]`, and `check` it like any
 report. A figure missing from an abstract is a lead, not a verdict — it may sit
@@ -559,7 +559,7 @@ in the full text: `fetch --url` the article's full text before calling it
 wrong. A figure the abstract spells out ("Two hundred thirty-four eyes") counts
 as found, and so does one found in the abstract of a reference cited in the
 same call (`[26,27]`). A title that differs by a word or two is `≈ minor`, not
-a mismatch. `--offline` parses and checks the citing text without any lookup;
+a mismatch. `--offline` parses and checks the citing text without any lookup. In offline mode report only structural checks and skip the dossier gate.
 `refcheck` never opens a browser (`--browser` is accepted and ignored). Into an
 `--out` that already holds a `REPORT.md`/`SUMMARY.md` it refuses unless
 `--force` — the old report would be checked against the new sources.

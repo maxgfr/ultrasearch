@@ -153,6 +153,15 @@ describe("refcheck — parsing a bibliography", () => {
     expect(vancouverName("Plato")).toBe("Plato");
   });
 
+  it("keeps a lone reference number out of author and title fields", () => {
+    for (const prefix of ["7.", "[7]", "7)", "7"]) {
+      expect(parseReferences(`${prefix} Smith J. Example publication. J Test. 2020.`)).toMatchObject([
+        { n: 7, authors: ["Smith J"], title: "Example publication" },
+      ]);
+    }
+    expect(splitEntries("2020 Annual Report. Paris. 2021.")).toEqual([{ n: 1, raw: "2020 Annual Report. Paris. 2021." }]);
+  });
+
   it("finds the list under its heading, keeps the body as the citing text, and renumbers an unnumbered list", () => {
     const doc = [...BODY, "", "# Références", "", ...REFS, "", "# Annexes", "Annex text."].join("\n");
     const split = splitDocument(doc);

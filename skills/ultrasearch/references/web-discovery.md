@@ -12,7 +12,7 @@ that tool lives in your harness — so you run it and hand the hits over:
 ```
 node <skill-dir>/scripts/ultrasearch.mjs queries --q "<question>" --mode <m> --depth <d>
 # → run your web search once per angle, pool every hit into one JSON array
-node <skill-dir>/scripts/ultrasearch.mjs gather --q "<question>" --web-results <RUN>/websearch.json
+node <skill-dir>/scripts/ultrasearch.mjs gather --q "<question>" --web-results <RUN>/websearch.json --out <RUN>
 ```
 
 `queries` sizes the sweep (2 · 4 · 8 distinct queries by depth) and names the
