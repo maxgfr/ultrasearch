@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.55.2](https://github.com/maxgfr/ultrasearch/compare/v1.55.1...v1.55.2) (2026-12-22)
+
+### Bug Fixes
+
+* keep distinct papers, French clinical runs and yes/no answers right ([465317c](https://github.com/maxgfr/ultrasearch/commit/465317c96034d6c8a12f97c1d195e8b53cdf176f))
+* read "599€24 mois" as a count, keep commas in --urls, check claims of no evidence ([fd3bca3](https://github.com/maxgfr/ultrasearch/commit/fd3bca31aef02dbcd8dfb7bdf04e8ea073bacb5f))
+
 ## [1.55.1](https://github.com/maxgfr/ultrasearch/compare/v1.55.0...v1.55.1) (2026-12-22)
 
 ### Bug Fixes
