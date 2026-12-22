@@ -21032,7 +21032,8 @@ var MONTH_FIRST = new RegExp("(?<!\\p{L})(\\p{L}{3,10})\\.?\\s+(\\d{1,2})(?:st|n
 var NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
 var key = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : void 0;
 var lettersOnly = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-var pointDecimals = (s) => s.replace(/(?<=\d)[\u2009\u2008\u2007](?=\d{3}(?!\d))/g, "\u202F").replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(/(?<=\d)€(\d\d)(?![\d€]|[.,]\d)/g, ".$1 \u20AC").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
+var COUNT_AFTER_PRICE = /(?<=\d)€(\d\d)(?=[^\S\n]*(?:%|(?:mois|months?|monate?n?|meses|mesi|jours?|days?|tagen?|tage|días|giorni|semaines?|weeks?|wochen|semanas|settimane|ans|années|years?|jahren?|jahre|años|anni|h|heures?|hours?|stunden|horas|min|minutes?|pièces|stück|go|gb|cm|mm|kg)(?![\p{L}\p{N}])))/giu;
+var pointDecimals = (s) => s.replace(/(?<=\d)[\u2009\u2008\u2007](?=\d{3}(?!\d))/g, "\u202F").replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(COUNT_AFTER_PRICE, " \u20AC $1").replace(/(?<=\d)€(\d\d)(?![\d€]|[.,]\d)/g, ".$1 \u20AC").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
 var recordTitle = (s) => {
   const year = s.meta?.year;
   return year && !s.title.includes(String(year)) ? `${s.title} (${year})` : s.title;
@@ -21476,10 +21477,14 @@ var GAP = [
   /^(?:je n['’](?:ai|y ai)|nous n['’]avons) pas (?:pu|trouvé|lu|ouvert|vérifié|confirmé|réussi)/i
 ];
 var RIDER = /["“”«»;:]|\d|\b(?:because|since|as|so|but|which|who|although|though|while|and|that|car|parce|puisque|mais|donc|qui|que|dont|alors|et)\b/i;
+var ABOUT_EVIDENCE = [
+  /\b(?:find|found)\b.*?\b(?:evidence|proof|signs?|indications?|(?:links?|relationships?)(?= between| with)|associations?|correlations?|differences?|(?:side[- ]|adverse )?effects?|benefits?|harms?|risks?|dangers?|toxicity|(?:increase|reduction|improvement)s?(?= (?:in|of)\b))(?=[.!]?$| (?:of|for|in|between|with|to|from|on|against|or|among)\b)/i,
+  new RegExp("\\btrouv\xE9(?!\\p{L}).*?(?<!\\p{L})(?:preuves?|signes?|indices?|liens?(?= entre| avec)|associations?|corr\xE9lations?|diff\xE9rences?|effets?|b\xE9n\xE9fices?|risques?|dangers?|toxicit\xE9)(?!\\p{L})", "iu")
+];
 var LAST_NAME = new RegExp("\\s(?:and|or|et|ou)\\s+(?!I\\b)(?:\\p{Lu}[\\p{L}\\p{N}-]*|[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)+)(?=[.!]?$)", "u");
 function isPlainGap(sentence) {
   const s = stripInlineCode(sentence).replace(/[*_]/g, "").trim().replace(LAST_NAME, "");
-  return GAP.some((g) => g.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
+  return GAP.some((g) => g.test(s)) && !ABOUT_EVIDENCE.some((e) => e.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
 }
 var LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
 var BOLD_LINE = /^\s*\*\*([^*]+)\*\*\s*:?\s*$/;
@@ -26148,6 +26153,9 @@ function parseCli(argv) {
 function parseList(s) {
   return s.split(",").map((x) => x.trim()).filter(Boolean);
 }
+function parseUrls(s) {
+  return s.split(/,\s*(?=https?:\/\/)|,\s+|\s+/i).flatMap((x) => /^https?:\/\//i.test(x) ? [x.replace(/,+$/, "")] : parseList(x)).filter(Boolean);
+}
 function resolveApplyPaths(spec) {
   if (spec.includes(",")) return parseList(spec).map((x) => resolve7(x));
   const abs = resolve7(spec);
@@ -26558,7 +26566,7 @@ async function dispatch2(p) {
     case "lookup": {
       const question = p.values.q ?? p.values.question;
       if (!question) fail('missing --q "<question>"');
-      const hits = p.values.urls ? parseList(p.values.urls) : [];
+      const hits = p.values.urls ? parseUrls(p.values.urls) : [];
       if (p.values.url) hits.push(p.values.url);
       if (p.values["web-results"]) {
         const parsed = parseWebResults(readWebResultsPayload(p.values["web-results"]));
@@ -26891,7 +26899,7 @@ ${formatServices(rows)}
       const dir = p.values.run ?? p.values.out;
       if (!dir) fail("missing --run <dossier-dir>");
       const spec = p.values["web-results"];
-      const listed = p.values.urls ? parseList(p.values.urls) : [];
+      const listed = p.values.urls ? parseUrls(p.values.urls) : [];
       const files = p.values.files ? parseList(p.values.files) : [];
       if (p.values.text !== void 0 || p.values.as !== void 0) {
         await ingestHostRead(p, resolve7(dir));
@@ -27302,6 +27310,7 @@ export {
   main,
   parseCli,
   parseShardArgs,
+  parseUrls,
   readWebResultsPayload,
   resolveApplyPaths
 };

@@ -606,6 +606,17 @@ function parseList(s: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * The addresses of `--urls`. An address may hold a comma ("/doc,42.html"), so
+ * only one that a new address or a space follows separates two of them.
+ */
+export function parseUrls(s: string): string[] {
+  return s
+    .split(/,\s*(?=https?:\/\/)|,\s+|\s+/i)
+    .flatMap((x) => (/^https?:\/\//i.test(x) ? [x.replace(/,+$/, "")] : parseList(x)))
+    .filter(Boolean);
+}
+
 // Resolve the `--apply` spec into a list of verdict files: a comma-separated
 // list, or a directory (its `*verdict*.json` files, sorted — which naturally
 // excludes VERIFY.todo.*.json / VERIFY.json), or a single file. Exported for tests.
@@ -1187,8 +1198,7 @@ async function dispatch(p: Parsed): Promise<void> {
     case "lookup": {
       const question = p.values.q ?? p.values.question;
       if (!question) fail('missing --q "<question>"');
-      const hits: (string | WebSearchHit)[] = p.values.urls ? parseList(p.values.urls) : [];
-      // One address that may hold a comma, which --urls would split.
+      const hits: (string | WebSearchHit)[] = p.values.urls ? parseUrls(p.values.urls) : [];
       if (p.values.url) hits.push(p.values.url);
       if (p.values["web-results"]) {
         const parsed = parseWebResults(readWebResultsPayload(p.values["web-results"]));
@@ -1553,13 +1563,12 @@ async function dispatch(p: Parsed): Promise<void> {
       const dir = p.values.run ?? p.values.out;
       if (!dir) fail("missing --run <dossier-dir>");
       const spec = p.values["web-results"];
-      const listed = p.values.urls ? parseList(p.values.urls) : [];
+      const listed = p.values.urls ? parseUrls(p.values.urls) : [];
       const files = p.values.files ? parseList(p.values.files) : [];
       if (p.values.text !== undefined || p.values.as !== undefined) {
         await ingestHostRead(p, resolve(dir));
         return;
       }
-      // One address that may hold a comma, which --urls would split.
       if (p.values.url) listed.push(p.values.url);
       // --template switches the report template the dossier asks for; alone, it
       // is all this ingest does.

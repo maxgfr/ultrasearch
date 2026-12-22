@@ -193,6 +193,8 @@ describe("isPlainGap", () => {
       "I didn't find a published vote.",
       "Je n'ai pas trouvé de second marchand français.",
       "I could not open Farnell, Mouser and DigiKey.",
+      "I could not open the evidence review.",
+      "Je n'ai pas pu lire la preuve de paiement.",
       "Je n'ai pas pu ouvrir Légifrance et economie.gouv.fr.",
     ])
       expect(isPlainGap(s), s).toBe(true);
@@ -204,6 +206,14 @@ describe("isPlainGap", () => {
       "The page could not be opened by most readers.",
       "Je n'ai pas trouvé le prix, qui a baissé depuis.",
       "I could not find it because the maker stopped selling it.",
+      // What the sources show, said as if it were something not found.
+      "I did not find evidence of harm from the vaccine.",
+      "We didn't find any link between coffee and cancer.",
+      "I could not find a significant difference in mortality.",
+      "I was not able to find signs of toxicity.",
+      "Je n'ai pas trouvé de preuve d'un risque pour le foie.",
+      "Je n'ai pas trouvé d'effet indésirable grave.",
+      "Nous n'avons pas trouvé de lien avec le cancer.",
     ])
       expect(isPlainGap(s), s).toBe(false);
   });

@@ -50,6 +50,10 @@ const lettersOnly = (s: string): string =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
+// The unit that makes the two digits after "€" a count, not cents.
+const COUNT_AFTER_PRICE =
+  /(?<=\d)€(\d\d)(?=[^\S\n]*(?:%|(?:mois|months?|monate?n?|meses|mesi|jours?|days?|tagen?|tage|días|giorni|semaines?|weeks?|wochen|semanas|settimane|ans|années|years?|jahren?|jahre|años|anni|h|heures?|hours?|stunden|horas|min|minutes?|pièces|stück|go|gb|cm|mm|kg)(?![\p{L}\p{N}])))/giu;
+
 /**
  * Medical journals print a decimal with a middle dot ("0·94") or without its
  * zero (".86"), and set thousands apart with a thin space: the same figures as
@@ -59,6 +63,8 @@ const pointDecimals = (s: string): string =>
   s
     .replace(/(?<=\d)[\u2009\u2008\u2007](?=\d{3}(?!\d))/g, "\u202F")
     .replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2")
+    // "599€24 mois" is a price and a number of months, run together by the page.
+    .replace(COUNT_AFTER_PRICE, " € $1")
     // "599€95", as French shops print a price.
     .replace(/(?<=\d)€(\d\d)(?![\d€]|[.,]\d)/g, ".$1 €")
     .replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");

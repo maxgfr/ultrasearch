@@ -5,7 +5,17 @@ import { tmpdir } from "node:os";
 // `parseCli` is what `parseArgs` used to be: the tables and the exit policy
 // are still this repo's, only the validating loop moved into the engine with
 // webindex v1.15.0. Aliased so every assertion below reads unchanged.
-import { gatherReport, parseCli as parseArgs, buildGatherOptions, parseShardArgs, resolveApplyPaths, HELP, VALUE_FLAGS, BOOL_FLAGS } from "../src/cli.js";
+import {
+  gatherReport,
+  parseCli as parseArgs,
+  buildGatherOptions,
+  parseShardArgs,
+  parseUrls,
+  resolveApplyPaths,
+  HELP,
+  VALUE_FLAGS,
+  BOOL_FLAGS,
+} from "../src/cli.js";
 import { helpCoversFlag } from "../scripts/drift-rules.mjs";
 
 // parseArgs calls process.exit on help/version/errors; make it throw so we can
@@ -204,6 +214,14 @@ describe("parseShardArgs (verify --shards/--shard validation)", () => {
     expect((parseShardArgs("0", "0") as any).error).toMatch(/invalid --shards/);
     expect((parseShardArgs("2", "-1") as any).error).toMatch(/invalid --shard/);
     expect((parseShardArgs("2.5", "0") as any).error).toMatch(/invalid --shards/);
+  });
+});
+
+describe("--urls", () => {
+  it("keeps a comma that belongs to an address", () => {
+    expect(parseUrls("https://lemonde.fr/a,42.html,https://b.test/x?ll=48.8,2.3")).toEqual(["https://lemonde.fr/a,42.html", "https://b.test/x?ll=48.8,2.3"]);
+    expect(parseUrls("https://a.test/1, https://b.test/2 ,http://c.test/3,")).toEqual(["https://a.test/1", "https://b.test/2", "http://c.test/3"]);
+    expect(parseUrls("a.test/1,b.test/2")).toEqual(["a.test/1", "b.test/2"]);
   });
 });
 

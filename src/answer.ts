@@ -43,17 +43,25 @@ const GAP = [
 // What would let a fact ride along with "I did not find…".
 const RIDER = /["“”«»;:]|\d|\b(?:because|since|as|so|but|which|who|although|though|while|and|that|car|parce|puisque|mais|donc|qui|que|dont|alors|et)\b/i;
 
+// "I did not find evidence of harm": what the sources show, told as a search
+// that failed. It is a claim about the subject, and needs its source.
+const ABOUT_EVIDENCE = [
+  /\b(?:find|found)\b.*?\b(?:evidence|proof|signs?|indications?|(?:links?|relationships?)(?= between| with)|associations?|correlations?|differences?|(?:side[- ]|adverse )?effects?|benefits?|harms?|risks?|dangers?|toxicity|(?:increase|reduction|improvement)s?(?= (?:in|of)\b))(?=[.!]?$| (?:of|for|in|between|with|to|from|on|against|or|among)\b)/i,
+  /\btrouvé(?!\p{L}).*?(?<!\p{L})(?:preuves?|signes?|indices?|liens?(?= entre| avec)|associations?|corrélations?|différences?|effets?|bénéfices?|risques?|dangers?|toxicité)(?!\p{L})/iu,
+];
+
 /** The end of a list of names: "Farnell, Mouser and DigiKey". Names only, so nothing is said of them. */
 const LAST_NAME = /\s(?:and|or|et|ou)\s+(?!I\b)(?:\p{Lu}[\p{L}\p{N}-]*|[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+)(?=[.!]?$)/u;
 
 /**
  * "I could not open the reichelt page.": what the agent did not manage, in one
  * short clause. It says nothing of the subject, so it needs no source. A figure,
- * a quotation or a second clause does, and is not let through.
+ * a quotation, a second clause or what the evidence shows does, and is not let
+ * through.
  */
 export function isPlainGap(sentence: string): boolean {
   const s = stripInlineCode(sentence).replace(/[*_]/g, "").trim().replace(LAST_NAME, "");
-  return GAP.some((g) => g.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
+  return GAP.some((g) => g.test(s)) && !ABOUT_EVIDENCE.some((e) => e.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
 }
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/;

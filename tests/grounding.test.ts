@@ -165,6 +165,17 @@ describe("the middle-dot decimal of medical journals", () => {
     expect(absentFigures("La carte coûte 599,95 € et l'autre 609,95 € [S1].", [evidenceOf("16 Go\nRupture\n599€95")])).toEqual(["609.95"]);
   });
 
+  it("does not take the number of months after a price for its cents", () => {
+    for (const page of ["Pack 599€24 mois de garantie", "599€24mois", "Laufzeit: 599€24 Monate", "599€24 h chrono"]) {
+      expect(absentFigures("The pack costs 599.24 € [S1].", [evidenceOf(page)]), page).toEqual(["599.24"]);
+      expect(absentFigures("The pack costs 599 €, with 24 of them [S1].", [evidenceOf(page)]), page).toEqual([]);
+    }
+    for (const page of ["599€95 TTC", "599€95 l'unité", "599€95\nMois sans intérêt", "19€99/mois", "19€99 par mois"]) {
+      const price = page.startsWith("19") ? "19.99" : "599.95";
+      expect(absentFigures(`It costs ${price} € [S1].`, [evidenceOf(page)]), page).toEqual([]);
+    }
+  });
+
   it("still finds the figure the paper does not carry", () => {
     expect(absentFigures("The pooled odds ratio was 0.88, or 0.82 in children, with 57 trials [S1].", [LANCET])).toEqual(["0.82", "57"]);
   });
