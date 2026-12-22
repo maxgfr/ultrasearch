@@ -321,6 +321,13 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
     );
     out.push("");
   }
+  if (manifest.unanswered?.length) {
+    out.push(
+      `> ⚠ **No answer from** ${manifest.unanswered.map((u) => u.backend).join(", ")} — ${manifest.unanswered.map((u) => u.why).join(" ")} ` +
+        `What they hold on this question is UNKNOWN: never report it as "nothing found".`,
+    );
+    out.push("");
+  }
   // Sources gather judged unrelated to the question, named up front so they are
   // cleared before anyone reads 40 extracts to find them.
   const offTopic = sources.filter((s) => s.offTopic).map((s) => s.id);

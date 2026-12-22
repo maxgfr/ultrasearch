@@ -191,6 +191,12 @@ describe("gather --rounds 2: a Wayback rescue is folded into the hydrate cache",
             "SUMMARY.md",
             "REPORT.md",
           ],
+          "unanswered": [
+            {
+              "backend": "standards",
+              "why": "Standards backends (IETF datatracker + MDN) were unreachable.",
+            },
+          ],
           "webSearch": {
             "kept": 0,
             "rejected": 0,

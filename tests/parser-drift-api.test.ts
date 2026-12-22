@@ -15,7 +15,6 @@ import { europepmcBackend } from "../src/backends/europepmc.js";
 import { clinicaltrialsBackend } from "../src/backends/clinicaltrials.js";
 import { pubmedBackend } from "../src/backends/pubmed.js";
 import { hackernewsBackend } from "../src/backends/hackernews.js";
-import { redditBackend } from "../src/backends/reddit.js";
 import type { Backend, RawSource } from "../src/types.js";
 import { installFetchMock, routes } from "./fetchmock.js";
 import { makeCtx } from "./ctx.js";
@@ -73,7 +72,6 @@ const CANARIES: Canary[] = [
   // Saved 2026-10-10 from the ClinicalTrials.gov API v2 (three PRP / knee OA studies).
   { name: "clinicaltrials", backend: clinicaltrialsBackend, fixtures: [["clinicaltrials.gov/api/v2", "clinicaltrials.json"]], min: 3 },
   { name: "hackernews", backend: hackernewsBackend, fixtures: [["hn.algolia.com", "hackernews.json"]], min: 2 },
-  { name: "reddit", backend: redditBackend, fixtures: [["reddit.com/search.rss", "reddit-search.atom"]], min: 3 },
   {
     name: "pubmed",
     backend: pubmedBackend,

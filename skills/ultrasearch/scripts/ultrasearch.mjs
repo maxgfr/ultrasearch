@@ -930,8 +930,8 @@ function enginesFromEnv(name, known) {
   const unknown = asked.filter((s) => !known.includes(s));
   if (unknown.length && !warnedEngineValues.has(`${name}=${raw}`)) {
     warnedEngineValues.add(`${name}=${raw}`);
-    const fallback2 = picked.length ? "" : " \u2014 using the full ladder";
-    process.emitWarning(`${envName(name)}: ignoring unknown rung ${unknown.map((u) => `"${u}"`).join(", ")} (known: ${known.join(", ")}, or none)${fallback2}`);
+    const fallback = picked.length ? "" : " \u2014 using the full ladder";
+    process.emitWarning(`${envName(name)}: ignoring unknown rung ${unknown.map((u) => `"${u}"`).join(", ")} (known: ${known.join(", ")}, or none)${fallback}`);
   }
   return picked.length ? picked : void 0;
 }
@@ -1336,7 +1336,7 @@ function wordText(xml, budget, styles) {
   const paragraphs = [];
   const tables = [];
   let inText = 0;
-  let fallback2 = 0;
+  let fallback = 0;
   let tabStops = 0;
   let moved = 0;
   const add2 = (p, s) => {
@@ -1350,9 +1350,9 @@ function wordText(xml, budget, styles) {
   walkXml(xml, {
     open(name, attrs) {
       const n = local(name);
-      if (n === "Fallback") fallback2++;
+      if (n === "Fallback") fallback++;
       else if (n === "tabs") tabStops++;
-      if (fallback2) return;
+      if (fallback) return;
       const p = paragraphs[paragraphs.length - 1];
       const table = tables[tables.length - 1];
       if (n === "moveFrom") moved++;
@@ -1373,11 +1373,11 @@ function wordText(xml, budget, styles) {
     close(name) {
       const n = local(name);
       if (n === "Fallback") {
-        fallback2 = Math.max(0, fallback2 - 1);
+        fallback = Math.max(0, fallback - 1);
         return;
       }
       if (n === "tabs") tabStops = Math.max(0, tabStops - 1);
-      if (fallback2) return;
+      if (fallback) return;
       const table = tables[tables.length - 1];
       if (n === "moveFrom") moved = Math.max(0, moved - 1);
       else if (n === "t") inText = Math.max(0, inText - 1);
@@ -1396,7 +1396,7 @@ function wordText(xml, budget, styles) {
       }
     },
     text(s) {
-      if (!fallback2 && inText) add2(paragraphs[paragraphs.length - 1], s);
+      if (!fallback && inText) add2(paragraphs[paragraphs.length - 1], s);
     }
   });
   return joinBlocks(blocks2);
@@ -1552,7 +1552,7 @@ function drawingText(xml, budget, onlyBody = false) {
   const tables = [];
   let para;
   let inText = 0;
-  let fallback2 = 0;
+  let fallback = 0;
   const add2 = (s) => {
     if (para !== void 0 && budget.take(s.length)) para += s;
   };
@@ -1565,8 +1565,8 @@ function drawingText(xml, budget, onlyBody = false) {
   walkXml(xml, {
     open(name, attrs) {
       const n = local(name);
-      if (n === "Fallback") fallback2++;
-      if (fallback2) return;
+      if (n === "Fallback") fallback++;
+      if (fallback) return;
       const table = tables[tables.length - 1];
       if (n === "sp") shapes.push({ kind: "other", lines: [] });
       else if (n === "ph" && shapes.length) {
@@ -1582,10 +1582,10 @@ function drawingText(xml, budget, onlyBody = false) {
     close(name) {
       const n = local(name);
       if (n === "Fallback") {
-        fallback2 = Math.max(0, fallback2 - 1);
+        fallback = Math.max(0, fallback - 1);
         return;
       }
-      if (fallback2) return;
+      if (fallback) return;
       const table = tables[tables.length - 1];
       if (n === "t") inText = Math.max(0, inText - 1);
       else if (n === "p" && name.startsWith("a:") && para !== void 0) {
@@ -1611,7 +1611,7 @@ ${markdownTable(done.rows, budget)}
       }
     },
     text(s) {
-      if (!fallback2 && inText) add2(s);
+      if (!fallback && inText) add2(s);
     }
   });
   return { title: titles.join(" ").trim(), text: lines.join("\n").trim() };
@@ -7841,13 +7841,13 @@ function readAnyCopy(url, acceptLanguage, variant) {
   return readAnyNamespace(read3, WRITTEN_NAMESPACES, [variant]) ?? readAnyNamespace(read3, WRITTEN_NAMESPACES, sameFormat(variant));
 }
 function ttlMs() {
-  const fallback2 = brand().cacheTtlMs ?? DEFAULT_TTL_MS;
+  const fallback = brand().cacheTtlMs ?? DEFAULT_TTL_MS;
   const hours = env("CACHE_TTL_HOURS");
   if (hours !== void 0) {
     const h = Number(hours);
-    return Number.isFinite(h) ? Math.round(Math.max(0, h) * 36e5) : fallback2;
+    return Number.isFinite(h) ? Math.round(Math.max(0, h) * 36e5) : fallback;
   }
-  return envInt("CACHE_TTL_MS", fallback2);
+  return envInt("CACHE_TTL_MS", fallback);
 }
 function isCacheFresh(entry, now = Date.now()) {
   return typeof entry.cachedAt === "number" && now - entry.cachedAt < ttlMs();
@@ -7967,15 +7967,15 @@ async function cachedFetchAndExtract(url, opts = {}, enabled = false, now = Date
     return { text: "", finalUrl: url, status: 0, note: `Offline: ${url} is not in the cache (drop --offline, or warm it with a normal run).` };
   }
   const { ns, rescue } = await currentExtractor(opts, url);
-  const fallback2 = browserFetchModeFor(opts) === "fallback";
+  const fallback = browserFetchModeFor(opts) === "fallback";
   const store = (result, unconditional2 = false) => {
     const target = namespaceFor(result, ns);
     let entry = ns === "firecrawl" && target === "native" ? { ...result, fallbackFrom: "firecrawl" } : ns === "native" && target === "firecrawl" ? { ...result, fallbackFrom: "native" } : result;
-    if (unconditional2 && fallback2 && wouldRender(entry)) entry = { ...entry, browserTried: true };
+    if (unconditional2 && fallback && wouldRender(entry)) entry = { ...entry, browserTried: true };
     if (unconditional2 && rescue && wouldRescue(entry)) entry = { ...entry, firecrawlTried: true };
     writeCache(url, entry, now, lang, target, variant);
   };
-  const hit = refresh ? void 0 : lookup(url, lang, ns, variant, fallback2, rescue);
+  const hit = refresh ? void 0 : lookup(url, lang, ns, variant, fallback, rescue);
   if (hit && isCacheFresh(hit, now)) return served(hit);
   let res;
   const revalidate = hit ? revalidationHeaders(hit) : {};
@@ -8018,8 +8018,8 @@ function lookupOwn(read3, ns, variant) {
   const best = readAnyNamespace(read3, [.../* @__PURE__ */ new Set([ns, ...DOCUMENT_NAMESPACES])], [variant]);
   if (ns === VIDEO_CACHE_NS && !best) return read3.entry("native", variant);
   if (ns !== "firecrawl") return best;
-  const fallback2 = read3.entry("native", variant);
-  return fallback2?.fallbackFrom === "firecrawl" && (!best || fallback2.cachedAt > best.cachedAt) ? fallback2 : best;
+  const fallback = read3.entry("native", variant);
+  return fallback?.fallbackFrom === "firecrawl" && (!best || fallback.cachedAt > best.cachedAt) ? fallback : best;
 }
 var DEFAULT_TTL_MS;
 var namedCacheDir;
@@ -12727,232 +12727,7 @@ init_html();
 init_charset();
 init_fetch();
 init_html();
-var OPENERS = /* @__PURE__ */ new Map();
-function openerRe(name) {
-  let re = OPENERS.get(name);
-  if (!re) OPENERS.set(name, re = new RegExp(`<${name}(?=[\\s/>])`, "gi"));
-  return re;
-}
-var withoutBom = (s) => s.charCodeAt(0) === 65279 ? s.slice(1) : s;
-function markupOnly(xml) {
-  if (!xml.includes("<![CDATA[") && !xml.includes("<!--")) return xml;
-  const re = /<!\[CDATA\[|<!--/g;
-  let out = "";
-  let pos = 0;
-  let m;
-  while (m = re.exec(xml)) {
-    const close = xml.indexOf(m[0] === "<!--" ? "-->" : "]]>", m.index + m[0].length);
-    const end = close < 0 ? xml.length : close + 3;
-    out += xml.slice(pos, m.index) + " ".repeat(end - m.index);
-    pos = re.lastIndex = end;
-  }
-  return out + xml.slice(pos);
-}
-function elements(xml, name, limit = Number.POSITIVE_INFINITY) {
-  const scan = markupOnly(xml);
-  const open2 = openerRe(name);
-  const close = closeTagRe(name);
-  const out = [];
-  open2.lastIndex = 0;
-  let m;
-  while (out.length < limit && (m = open2.exec(scan))) {
-    const tagEnd = scan.indexOf(">", open2.lastIndex);
-    if (tagEnd < 0) break;
-    const attrs = xml.slice(open2.lastIndex, tagEnd);
-    if (attrs.endsWith("/")) {
-      out.push({ attrs: attrs.slice(0, -1), inner: "", from: m.index, to: tagEnd + 1 });
-      open2.lastIndex = tagEnd + 1;
-      continue;
-    }
-    close.lastIndex = tagEnd + 1;
-    const c = close.exec(scan);
-    if (!c) break;
-    out.push({ attrs, inner: xml.slice(tagEnd + 1, c.index), from: m.index, to: c.index + c[0].length });
-    open2.lastIndex = c.index + c[0].length;
-  }
-  return out;
-}
-var OPEN_TAGS = /* @__PURE__ */ new Map();
-function openTags(html, name) {
-  let re = OPEN_TAGS.get(name);
-  if (!re) OPEN_TAGS.set(name, re = new RegExp(`<${name}(?=[\\s/>])[^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>`, "gi"));
-  return [...markupOnly(html).matchAll(re)].map((m) => m[0]);
-}
-function xmlText(raw) {
-  const re = /<!\[CDATA\[|<!--/g;
-  let out = "";
-  let pos = 0;
-  let m;
-  while (m = re.exec(raw)) {
-    const cdata = m[0] !== "<!--";
-    const close = raw.indexOf(cdata ? "]]>" : "-->", m.index + m[0].length);
-    if (close < 0) break;
-    out += decodeEntities(raw.slice(pos, m.index)) + (cdata ? raw.slice(m.index + 9, close) : "");
-    pos = re.lastIndex = close + 3;
-  }
-  return out + decodeEntities(raw.slice(pos));
-}
-function fragmentText2(html) {
-  const stripped = dropElements(html, ["script", "style"], RAW_TEXT_ELEMENTS).replace(TAG_RE, (tag2) => INLINE_TAGS.has(tagName(tag2)) ? "" : " ").replace(LOOSE_TAG_RE, " ");
-  return decodeEntities(stripped).replace(/\s+/g, " ").trim();
-}
-var collapse2 = (s) => s.replace(/\s+/g, " ").trim();
-function tagText(block, ...names) {
-  for (const name of names) {
-    const el = elements(block, name, 1)[0];
-    const text = el && collapse2(xmlText(el.inner));
-    if (text) return text;
-  }
-  return void 0;
-}
 var HTML_ELEMENTS = /* @__PURE__ */ new Set([...BLOCK_TAGS, ...INLINE_TAGS, "br", "hr", "img", "h1", "h2", "h3", "h4", "h5", "h6"]);
-function looksLikeHtml(text) {
-  if (!/<\/[A-Za-z]\w*>/.test(text) && !/&#?\w+;/.test(text)) return false;
-  for (const m of text.matchAll(/<\/?([A-Za-z]\w*)/g)) if (!HTML_ELEMENTS.has(m[1].toLowerCase())) return false;
-  return true;
-}
-function proseText(block, atom, ...names) {
-  for (const name of names) {
-    const el = elements(block, name, 1)[0];
-    if (!el) continue;
-    const declared = htmlAttributes(el.attrs).get("type")?.toLowerCase();
-    const decoded = declared === "xhtml" ? "" : xmlText(el.inner);
-    const type = declared ?? (atom ? "text" : name === "title" && !looksLikeHtml(decoded) ? "text" : "html");
-    const text = type === "xhtml" ? fragmentText2(el.inner) : type === "text" || type === "text/plain" ? collapse2(decoded) : fragmentText2(decoded);
-    if (text) return text;
-  }
-  return void 0;
-}
-var SUMMARY_MAX = 500;
-function clip2(s) {
-  return s && s.length > SUMMARY_MAX ? `${s.slice(0, SUMMARY_MAX).trimEnd()}\u2026` : s;
-}
-function resolveUrl2(href, base3) {
-  if (!base3) return href;
-  try {
-    return new URL(href, base3).href;
-  } catch {
-    return href;
-  }
-}
-function rootElement(xml) {
-  let i = xml.charCodeAt(0) === 65279 ? 1 : 0;
-  for (; ; ) {
-    while (i < xml.length && /\s/.test(xml[i])) i++;
-    if (xml.startsWith("<?", i)) {
-      const end = xml.indexOf("?>", i + 2);
-      if (end < 0) return void 0;
-      i = end + 2;
-    } else if (xml.startsWith("<!--", i)) {
-      const end = xml.indexOf("-->", i + 4);
-      if (end < 0) return void 0;
-      i = end + 3;
-    } else if (xml.startsWith("<!", i)) {
-      let end = xml.indexOf(">", i);
-      const subset = xml.indexOf("[", i);
-      if (subset >= 0 && subset < end) {
-        const closed = xml.indexOf("]", subset);
-        end = closed < 0 ? -1 : xml.indexOf(">", closed);
-      }
-      if (end < 0) return void 0;
-      if (/^<!doctype\s+html\b/i.test(xml.slice(i, end))) return "html";
-      i = end + 1;
-    } else {
-      return /^<([A-Za-z_][\w.:-]*)/.exec(xml.slice(i, i + 256))?.[1]?.toLowerCase();
-    }
-  }
-}
-var NOT_THE_PAGE = /* @__PURE__ */ new Set(["self", "edit", "replies", "enclosure", "via", "related", "license"]);
-function itemUrl(block, base3, link = "link") {
-  const links = openTags(block, link).map(htmlAttributes);
-  const hrefOf = (attrs) => {
-    const href2 = attrs.get("href");
-    return href2 ? decodeEntities(href2).trim() : void 0;
-  };
-  const rels = (attrs) => attrs.get("rel")?.toLowerCase().split(/\s+/) ?? [];
-  const pick2 = links.find((a) => hrefOf(a) && (rels(a).length === 0 || rels(a).includes("alternate"))) ?? links.find((a) => hrefOf(a) && !rels(a).some((r) => NOT_THE_PAGE.has(r))) ?? links.find((a) => hrefOf(a));
-  const href = pick2 && hrefOf(pick2);
-  if (href) return resolveUrl2(href, base3);
-  const text = tagText(block, link);
-  if (text) return resolveUrl2(text, base3);
-  const guid = elements(block, "guid", 1)[0];
-  if (!guid || htmlAttributes(guid.attrs).get("ispermalink")?.toLowerCase() === "false") return void 0;
-  const value = collapse2(xmlText(guid.inner));
-  return /^https?:\/\//i.test(value) ? value : void 0;
-}
-function xmlBase(attrs, above) {
-  const declared = htmlAttributes(attrs).get("xml:base");
-  return declared ? resolveUrl2(decodeEntities(declared).trim(), above) : above;
-}
-function parseFeed(xml, baseUrl) {
-  if (withoutBom(xml).trimStart().startsWith("{")) return parseJsonFeed(xml, baseUrl);
-  const root = rootElement(xml);
-  if (!root) return void 0;
-  const kind = root === "rss" || /(^|:)rdf$/.test(root) ? "rss" : /(^|:)feed$/.test(root) ? "atom" : void 0;
-  if (!kind) return void 0;
-  const atom = kind === "atom";
-  const a = (name) => atom ? root.slice(0, root.lastIndexOf(":") + 1) + name : name;
-  const rootTag = atom ? openTags(xml, root)[0] : void 0;
-  const feedBase = rootTag ? xmlBase(rootTag, baseUrl) : baseUrl;
-  const blocks2 = elements(xml, atom ? a("entry") : "item");
-  const items = [];
-  for (const block of blocks2) {
-    const inner2 = block.inner;
-    const it = {};
-    const title2 = proseText(inner2, atom, a("title"));
-    if (title2) it.title = title2;
-    const url = itemUrl(inner2, atom ? xmlBase(block.attrs, feedBase) : feedBase, a("link"));
-    if (url) it.url = url;
-    const published = tagText(inner2, "pubDate", a("published"), a("updated"), "dc:date");
-    if (published) it.published = published;
-    const summary = proseText(inner2, atom, "description", a("summary")) ?? clip2(proseText(inner2, atom, a("content"), "content:encoded"));
-    if (summary) it.summary = summary;
-    const id = tagText(inner2, "guid", a("id"));
-    if (id) it.id = id;
-    if (it.title || it.url) items.push(it);
-  }
-  let head = "";
-  let last = 0;
-  for (const b of blocks2) {
-    head += xml.slice(last, b.from);
-    last = b.to;
-  }
-  head += xml.slice(last);
-  const title = proseText(head, atom, a("title"));
-  return { kind, items, ...title ? { title } : {} };
-}
-function parseJsonFeed(text, baseUrl) {
-  let doc;
-  try {
-    doc = JSON.parse(withoutBom(text));
-  } catch {
-    return void 0;
-  }
-  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return void 0;
-  const feed = doc;
-  if (typeof feed.version !== "string" || !feed.version.startsWith("https://jsonfeed.org/version/")) return void 0;
-  const str5 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
-  const items = [];
-  for (const raw of Array.isArray(feed.items) ? feed.items : []) {
-    if (!raw || typeof raw !== "object") continue;
-    const entry = raw;
-    const it = {};
-    const id = typeof entry.id === "number" ? String(entry.id) : str5(entry.id);
-    if (id) it.id = id;
-    const url = str5(entry.url) ?? str5(entry.external_url);
-    if (url) it.url = resolveUrl2(url, baseUrl);
-    const title2 = str5(entry.title);
-    if (title2) it.title = title2;
-    const published = str5(entry.date_published) ?? str5(entry.date_modified);
-    if (published) it.published = published;
-    const html = str5(entry.content_html);
-    const summary = str5(entry.summary) ?? clip2(str5(entry.content_text) ?? (html ? fragmentText2(html) : void 0));
-    if (summary) it.summary = summary;
-    if (it.title || it.url) items.push(it);
-  }
-  const title = str5(feed.title);
-  return { kind: "json", items, ...title ? { title } : {} };
-}
 var SITEMAP_MAX_BYTES = 50 * 1024 * 1024;
 var gunzipAsync = promisify(gunzip);
 init_brand();
@@ -16221,6 +15996,11 @@ var duckduckgoBackend = async (ctx) => {
   for (let p = 0; p < pages; p++) {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(ctx.question)}&kl=${encodeURIComponent(kl)}` + (p > 0 ? `&s=${p * 30}` : "");
     const r = await httpGet(url, { accept: "text/html", acceptLanguage, timeoutMs: 12e3 });
+    if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
+      if (p === 0)
+        return { backend: "duckduckgo", items: [], notes: [`DuckDuckGo blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      break;
+    }
     if (!r.ok || !r.body) {
       if (p === 0) {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status}) \u2014 consider your own web search` : `unreachable (status ${r.status})`;
@@ -16278,6 +16058,11 @@ var ddgliteBackend = async (ctx) => {
   for (let p = 0; p < pages; p++) {
     const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(ctx.question)}&kl=${encodeURIComponent(kl)}` + (p > 0 ? `&s=${p * 30}` : "");
     const r = await httpGet(url, { accept: "text/html", acceptLanguage, timeoutMs: 12e3 });
+    if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
+      if (p === 0)
+        return { backend: "ddglite", items: [], notes: [`DuckDuckGo Lite blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      break;
+    }
     if (!r.ok || !r.body) {
       if (p === 0) {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status})`;
@@ -16335,6 +16120,10 @@ var mojeekBackend = async (ctx) => {
   for (let p = 0; p < pages; p++) {
     const url = `https://www.mojeek.com/search?q=${encodeURIComponent(ctx.question)}` + (p > 0 ? `&s=${p * 10 + 1}` : "");
     const r = await httpGet(url, { accept: "text/html", acceptLanguage, timeoutMs: 12e3 });
+    if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
+      if (p === 0) return { backend: "mojeek", items: [], notes: [`Mojeek blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      break;
+    }
     if (!r.ok || !r.body) {
       if (p === 0) {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status})`;
@@ -16369,9 +16158,9 @@ var mojeekBackend = async (ctx) => {
 
 // src/backends/marginalia.ts
 var marginaliaBackend = async (ctx) => {
-  const url = `https://api.marginalia-search.com/public/search/${encodeURIComponent(ctx.question)}?count=${ctx.options.perSource * 2}`;
+  const url = `https://api2.marginalia-search.com/search?query=${encodeURIComponent(ctx.question)}&count=${Math.min(100, ctx.options.perSource * 2)}`;
   const acceptLanguage = acceptLanguageHeader(ctx.options.lang, ctx.options.region);
-  const r = await httpJson("GET", url, void 0, { timeoutMs: 12e3, acceptLanguage });
+  const r = await httpJson("GET", url, void 0, { timeoutMs: 12e3, acceptLanguage, headers: { "API-Key": "public" } });
   if (!r.ok) {
     const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status || 0})`;
     return { backend: "marginalia", items: [], notes: [`Marginalia ${why}.`] };
@@ -16404,7 +16193,7 @@ function readSummary(run, url) {
   if (!memo) summaries.set(run, memo = /* @__PURE__ */ new Map());
   const known = memo.get(url);
   if (known) return known;
-  const read2 = httpJson("GET", url, void 0, { timeoutMs: 1e4 });
+  const read2 = httpJson("GET", url, void 0, { timeoutMs: 1e4, userAgent: contactUa() });
   memo.set(url, read2);
   const forget2 = memo;
   void read2.then((r) => {
@@ -16418,7 +16207,7 @@ var wikipediaBackend = async (ctx) => {
   const host = `https://${lang}.wikipedia.org`;
   const limit = Math.max(3, Math.min(10, ctx.options.perSource));
   const searchUrl = `${host}/w/rest.php/v1/search/page?q=${encodeURIComponent(ctx.question)}&limit=${limit}`;
-  const sr = await httpJson("GET", searchUrl, void 0, { timeoutMs: 1e4 });
+  const sr = await httpJson("GET", searchUrl, void 0, { timeoutMs: 1e4, userAgent: contactUa() });
   if (!sr.ok || !Array.isArray(sr.data?.pages)) {
     return { backend: "wikipedia", items: [], notes: [`Wikipedia search failed (status ${sr.status}).`] };
   }
@@ -16946,6 +16735,8 @@ function apiFailure(label, r, query) {
   if (r.rateLimited || r.status === 429 || r.status === 503) {
     return `${label} rate-limited (HTTP ${r.status}${r.attempts > 1 ? ` after ${r.attempts} attempts` : ""}).`;
   }
+  if (typeof r.data === "string" && r.data.trim() && r.status >= 200 && r.status < 300)
+    return `${label} failed: it answered with something other than its JSON (HTTP ${r.status}).`;
   if (r.status >= 200 && r.status < 300) return `${label} returned nothing${query ? ` for "${query}"` : ""}.`;
   return `${label} failed (status ${r.status || "no response"}).`;
 }
@@ -17436,84 +17227,13 @@ var standardsBackend = async (ctx) => {
 };
 
 // src/backends/reddit.ts
-var SEARCH_URL = "https://www.reddit.com/search.rss";
-var COMMENT_THREADS = 3;
-var COMMENTS_PER_THREAD = 5;
-var THREAD_RE = /^https:\/\/(?:www\.|old\.)?reddit\.com\/r\/([^/]+)\/comments\/[a-z0-9]+\//i;
-function redditWindow(since, nowMs = Date.now()) {
-  const secs = sinceEpochSeconds(since);
-  if (secs === null) return "all";
-  const days = (nowMs / 1e3 - secs) / 86400;
-  if (days <= 1) return "day";
-  if (days <= 7) return "week";
-  if (days <= 31) return "month";
-  if (days <= 366) return "year";
-  return "all";
-}
-var SITE_RE = /\b(?:https?:\/\/)?(?:www\.)?([a-z0-9][a-z0-9-]*)\.(?:co\.uk|com\.au|com|net|org|fr|de|at|ch|be|nl|es|it|pl|pt|eu|uk|us|ca|ie|se|dk|no|fi)(?:\/\S*)?(?![\w.])/gi;
-function redditQuery(question) {
-  return question.replace(SITE_RE, (_m, name) => `"${name}"`);
-}
-async function readFeed(url) {
-  await awaitHostSlot(url);
-  const r = await httpGet(url, { accept: "application/atom+xml", userAgent: browserUa(), retries: 0, timeoutMs: 12e3 });
-  if (!r.ok || !r.body) return { why: throttleReason(r.status, r.error).why };
-  const feed = parseFeed(r.body, url);
-  if (!feed) return { why: "answered with a page that is not a feed (a login or challenge wall)" };
-  return { feed };
-}
-function postText(summary) {
-  return (summary ?? "").replace(/\s*submitted by\s+\/u\/\S+[\s\S]*$/i, "").trim();
-}
-function fallback(q) {
-  return `Search it with your own web search instead \u2014 \`site:reddit.com ${q}\` \u2014 and ingest the threads that matter.`;
-}
-var redditBackend = async (ctx) => {
-  const n = Math.max(3, Math.min(15, ctx.options.perSource));
-  const q = ctx.question;
-  const url = `${SEARCH_URL}?q=${encodeURIComponent(redditQuery(q))}&sort=relevance&t=${redditWindow(ctx.options.since)}&limit=${Math.min(25, n * 2)}`;
-  const { feed, why } = await readFeed(url);
-  if (!feed) return { backend: "reddit", items: [], notes: [`Reddit search ${why}. ${fallback(q)}`] };
-  const threads = feed.items.filter((it) => it.url && THREAD_RE.test(it.url)).slice(0, n);
-  const items = threads.map((it, i) => {
-    const title = it.title ?? it.url;
-    const body = postText(it.summary);
-    const published = it.published ? new Date(it.published) : void 0;
-    const valid = published && !Number.isNaN(published.getTime());
-    return {
-      url: it.url,
-      title,
-      backend: "reddit",
-      score: threads.length - i,
-      snippet: (body || title).slice(0, 360),
-      text: body ? `${title}
-
-${body}` : title,
-      meta: {
-        subreddit: THREAD_RE.exec(it.url)[1],
-        ...valid ? { published: published.toISOString(), year: published.getUTCFullYear() } : {}
-      }
-    };
-  });
-  const notes = [items.length ? `Reddit returned ${items.length} thread(s).` : "Reddit returned no threads."];
-  if (ctx.options.depth === "deep" && items.length) notes.push(await readComments(items.slice(0, COMMENT_THREADS)));
-  return { backend: "reddit", items, notes };
-};
-async function readComments(threads) {
-  let read2 = 0;
-  for (const [i, t] of threads.entries()) {
-    if (i > 0 && politeDelayMs()) await sleep(politeDelayMs());
-    const { feed, why } = await readFeed(`${t.url.replace(/\/?$/, "/")}.rss`);
-    if (!feed) return `Reddit comments: read ${read2} of ${threads.length} thread(s), then the feed ${why} \u2014 stopped there. ${fallback(t.title)}`;
-    const comments = feed.items.filter((c) => c.url && c.url.replace(/\/$/, "") !== t.url.replace(/\/$/, "") && c.summary).slice(0, COMMENTS_PER_THREAD).map((c) => `- ${postText(c.summary).replace(/\s+/g, " ").slice(0, 400)}`);
-    if (comments.length) t.text = `${t.text}
-
-Top comments:
-${comments.join("\n")}`;
-    read2++;
-  }
-  return `Reddit comments: read the top comments of ${read2} thread(s).`;
-}
+var redditBackend = async (ctx) => ({
+  backend: "reddit",
+  items: [],
+  notes: [
+    `Reddit is not reachable without an account: it closed its public feeds in November 2026. Search it with your own web search \u2014 \`site:reddit.com ${ctx.question}\` \u2014 and ingest the threads that matter.`
+  ]
+});
 
 // src/backends/pepper.ts
 var PEPPER_SITES = {
@@ -17932,6 +17652,21 @@ async function runBackends(kinds, ctx) {
   });
   return Promise.all(tasks);
 }
+var NO_ANSWER = /rate-limited|unreachable|not reachable|\bfailed\b|blocked this client|refusing automated|throttling this instance|not return JSON|not its JSON|not a feed|challenge page|markup changed|\bwall\b/i;
+var NOT_ASKED = /not running at|disabled \(/i;
+function unanswered(results) {
+  const answered2 = new Set(results.filter((r) => r.items.length).map((r) => r.backend));
+  const out = /* @__PURE__ */ new Map();
+  for (const r of results) {
+    if (answered2.has(r.backend) || out.has(r.backend)) continue;
+    const why = r.notes.find((note) => {
+      const said = note.replace(/"[^"]*"|`[^`]*`/g, "");
+      return NO_ANSWER.test(said) && !NOT_ASKED.test(said);
+    });
+    if (why) out.set(r.backend, why);
+  }
+  return [...out].map(([backend, why]) => ({ backend, why }));
+}
 
 // src/dossier.ts
 import { existsSync as existsSync4, readdirSync as readdirSync4, readFileSync as readFileSync6, unlinkSync as unlinkSync3 } from "fs";
@@ -18284,6 +18019,12 @@ function renderDossierMarkdown(sources, manifest, template, extraBlocks = []) {
     const ws = manifest.webSearch;
     out.push(
       ws.supplied ? `**Web-search lane:** ${ws.supplied} agent-supplied hit(s) \u2192 ${ws.kept} kept` + (ws.rejected ? ` (${ws.rejected} rejected as unusable)` : "") : `> \u{1F50E} **No web-search lane** \u2014 discovery ran on the keyless engines alone, and those are best-effort. If you have a web search tool, search yourself and fold the hits in with \`ingest --run <dir> --web-results <f.json>\`; next time, pass them to \`gather --web-results\` from the start.`
+    );
+    out.push("");
+  }
+  if (manifest.unanswered?.length) {
+    out.push(
+      `> \u26A0 **No answer from** ${manifest.unanswered.map((u) => u.backend).join(", ")} \u2014 ${manifest.unanswered.map((u) => u.why).join(" ")} What they hold on this question is UNKNOWN: never report it as "nothing found".`
     );
     out.push("");
   }
@@ -19481,6 +19222,7 @@ ${text}` : text;
   }
   const merged = r.merged;
   const backendsUsed = [...new Set(results.filter((res) => res.items.length > 0).map((res) => res.backend))];
+  const silent = unanswered(results);
   const enginesFused = [...new Set(backendsUsed.filter((b) => DISCOVERY.includes(b) || b === "host" || b === "firecrawl"))];
   const timings = {};
   for (const res of results) if (res.ms !== void 0) timings[res.backend] = (timings[res.backend] ?? 0) + res.ms;
@@ -19601,6 +19343,7 @@ ${text}` : text;
     pages: effPages,
     backends,
     backendsUsed,
+    ...silent.length ? { unanswered: silent } : {},
     ...enginesFused.length ? { enginesFused } : {},
     webSearch,
     searchProfile: profile,
@@ -22456,14 +22199,14 @@ async function runHuman(dir, chosen, opts = {}) {
   };
   if (!chosen.length) return results;
   const { manifest } = readDossier(dir);
-  let unanswered;
+  let unanswered2;
   for (const c of chosen) {
     if (opts.noWindow) {
       done({ ...c, outcome: "skipped", note: opts.noWindow });
       continue;
     }
-    if (unanswered) {
-      done({ ...c, outcome: "skipped", note: `nobody got past ${unanswered} in time \u2014 left for \`ultrasearch human --run ${dir}\`` });
+    if (unanswered2) {
+      done({ ...c, outcome: "skipped", note: `nobody got past ${unanswered2} in time \u2014 left for \`ultrasearch human --run ${dir}\`` });
       continue;
     }
     opts.onStart?.(c);
@@ -22478,7 +22221,7 @@ async function runHuman(dir, chosen, opts = {}) {
     const r = got.results[0];
     const outcome2 = r?.repaired ? "repaired" : r?.added ? "added" : r?.handoff === "timeout" ? "timed out" : r?.handoff === "no-window" ? "skipped" : "still walled";
     done({ ...c, ...r?.added && r.id ? { id: r.id } : {}, outcome: outcome2, ...r?.note ? { note: r.note } : {} });
-    if (outcome2 === "timed out" && opts.stopAfterTimeout) unanswered = c.url;
+    if (outcome2 === "timed out" && opts.stopAfterTimeout) unanswered2 = c.url;
   }
   return results;
 }
@@ -24313,8 +24056,8 @@ function requiredStr(args, key, hint) {
   if (!v) throw new ToolError(`\`${key}\` is required \u2014 ${hint}`);
   return v;
 }
-function oneOf(value, allowed, key, fallback2) {
-  if (value === void 0) return fallback2;
+function oneOf(value, allowed, key, fallback) {
+  if (value === void 0) return fallback;
   if (!allowed.includes(value)) {
     throw new ToolError(`\`${key}\` must be one of: ${allowed.join(", ")} (got "${value}")`);
   }
@@ -25546,8 +25289,8 @@ function emitArtifacts(dir, asJson, extra = {}) {
 ${a.content.endsWith("\n") ? a.content : a.content + "\n"}`);
   if (out.length) process.stdout.write(out.join(""));
 }
-function num4(name, raw, fallback2) {
-  if (raw === void 0) return fallback2;
+function num4(name, raw, fallback) {
+  if (raw === void 0) return fallback;
   const n = Math.floor(Number(raw));
   if (!Number.isFinite(n) || n < 1) fail(`invalid --${name} "${raw}"`);
   return n;
@@ -25561,13 +25304,15 @@ function gatherReport(r, options) {
     // Never advertise a directory that --stdout deliberately did not create.
     options.stdout ? `  dossier:  --stdout \u2014 nothing written; the dossier is on stdout` : `  dossier:  ${r.dir}`
   ];
+  const silent = (r.manifest.unanswered ?? []).map((u) => `  no answer: ${u.why}`);
   if (r.sources.length === 0) {
     const noLane = !options.webResults?.length;
     return {
       exitCode: 1,
       lines: [
         ...head,
-        `  EMPTY DOSSIER \u2014 retrieval returned nothing usable. Do NOT write tiers over this. Recover it:`,
+        ...silent,
+        `  EMPTY DOSSIER \u2014 retrieval returned nothing usable. Do NOT write tiers over this${silent.length ? ", nor conclude that nothing exists: the engines above never answered" : ""}. Recover it:`,
         noLane ? `    1. run YOUR OWN web search and feed it back: ultrasearch gather --q "\u2026" --web-results <hits.json>` : `    1. widen the lane: more/other web search queries \u2192 a bigger --web-results, or --search full to fuse the keyless engines`,
         options.stdout ? `    2. or read the pages your web search found directly \u2014 \`fetch\`/\`ingest\` need a dossier on disk.` : `    2. or pin what you found: ultrasearch ingest --run ${r.dir} --web-results <hits.json>`,
         `    3. stop after two empty attempts \u2014 report the gap; NEVER invent sources.`
@@ -25589,6 +25334,7 @@ function gatherReport(r, options) {
       ...r.manifest.searchProfile ? [`  search:   ${r.manifest.searchProfile}`] : [],
       laneLine,
       ...fused.length ? [`  engines:  ${fused.join(", ")} (fused)`] : [],
+      ...silent,
       ...ignored.length ? [`  IGNORED:  ${ignored.join(", ")} \u2014 --backends bypasses the cascade, seed-domain and gap rounds`] : [],
       ...under.length ? [`  weak:     ${under.slice(0, 6).join(", ")} \u2014 enrich these before ${options.stdout ? "answering" : "writing"}`] : [],
       // Named here as well as in DOSSIER.md: a 42-source dossier whose six arXiv

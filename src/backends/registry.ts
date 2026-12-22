@@ -1,4 +1,4 @@
-import type { Backend, BackendKind, BackendResult, RawSource, RunContext } from "../types.js";
+import type { Backend, BackendKind, BackendResult, RawSource, RunContext, Unanswered } from "../types.js";
 import { rrf, canonicalizeUrl } from "../util.js";
 import { sleep, politeDelayMs } from "./fetch.js";
 import { searxngBackend } from "./searxng.js";
@@ -65,9 +65,8 @@ const HANDLERS: Partial<Record<BackendKind, Backend>> = {
 // Backends that should be queried only ONCE per run regardless of how many
 // query variants are planned: rate-limited APIs (one shot to respect anon
 // quotas) and query-independent backends (fixture/generic). The rest fan out
-// across the variants and have their per-variant lists fused. reddit answers a
-// second rapid request with a 429, so it gets exactly one; pepper searches by
-// merchant, which every variant shares.
+// across the variants and have their per-variant lists fused. pepper searches
+// by merchant, which every variant shares; reddit only has a note to give.
 const SINGLE_QUERY = new Set<BackendKind>([
   "github",
   "stackexchange",
@@ -156,4 +155,31 @@ export async function runBackends(kinds: BackendKind[], ctx: RunContext): Promis
     }
   });
   return Promise.all(tasks);
+}
+
+// The ways this repo's own backends word a request that got no answer. Kept
+// next to the handlers, and pinned by tests/unanswered.test.ts.
+const NO_ANSWER =
+  /rate-limited|unreachable|not reachable|\bfailed\b|blocked this client|refusing automated|throttling this instance|not return JSON|not its JSON|not a feed|challenge page|markup changed|\bwall\b/i;
+// An optional helper that is off or not installed was not asked anything.
+const NOT_ASKED = /not running at|disabled \(/i;
+
+/**
+ * The backends of a run that did not answer. An engine that blocked the request
+ * says nothing about the question, so a run must not present its silence as an
+ * absence of results.
+ */
+export function unanswered(results: BackendResult[]): Unanswered[] {
+  const answered = new Set(results.filter((r) => r.items.length).map((r) => r.backend));
+  const out = new Map<BackendKind, string>();
+  for (const r of results) {
+    if (answered.has(r.backend) || out.has(r.backend)) continue;
+    const why = r.notes.find((note) => {
+      // A note may quote the query, whose words ("failed", "blocked") are not a verdict.
+      const said = note.replace(/"[^"]*"|`[^`]*`/g, "");
+      return NO_ANSWER.test(said) && !NOT_ASKED.test(said);
+    });
+    if (why) out.set(r.backend, why);
+  }
+  return [...out].map(([backend, why]) => ({ backend, why }));
 }

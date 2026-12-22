@@ -10,9 +10,11 @@ import { acceptLanguageHeader } from "../locale.js";
 // the public API exposes no reliable page offset, so it stays single-page; we
 // still send Accept-Language so a localized result is preferred where available.
 export const marginaliaBackend: Backend = async (ctx): Promise<BackendResult> => {
-  const url = `https://api.marginalia-search.com/public/search/${encodeURIComponent(ctx.question)}?count=${ctx.options.perSource * 2}`;
+  // api2 with the shared `public` key; the older api.marginalia-search.com/public
+  // is deprecated and hung until the timeout.
+  const url = `https://api2.marginalia-search.com/search?query=${encodeURIComponent(ctx.question)}&count=${Math.min(100, ctx.options.perSource * 2)}`;
   const acceptLanguage = acceptLanguageHeader(ctx.options.lang, ctx.options.region);
-  const r = await httpJson("GET", url, undefined, { timeoutMs: 12000, acceptLanguage });
+  const r = await httpJson("GET", url, undefined, { timeoutMs: 12000, acceptLanguage, headers: { "API-Key": "public" } });
   if (!r.ok) {
     const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status || 0})`;
     return { backend: "marginalia", items: [], notes: [`Marginalia ${why}.`] };

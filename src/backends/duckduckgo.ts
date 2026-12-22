@@ -8,7 +8,7 @@ import { ddgRegion, acceptLanguageHeader } from "../locale.js";
 // construct and in ultradoc. `realUrl` is the engine's ddgRedirectTarget under
 // this repo's existing name, so no call site changes.
 export { stripTags, ddgRedirectTarget as realUrl } from "../engine.js";
-import { stripTags, ddgRedirectTarget as realUrl } from "../engine.js";
+import { looksLikeChallenge, stripTags, ddgRedirectTarget as realUrl } from "../engine.js";
 
 // Discovery by scraping the keyless DuckDuckGo HTML endpoint (no Docker, no
 // key). HTML attribute order is arbitrary, so we match the whole result anchor
@@ -49,6 +49,13 @@ export const duckduckgoBackend: Backend = async (ctx): Promise<BackendResult> =>
   for (let p = 0; p < pages; p++) {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(ctx.question)}&kl=${encodeURIComponent(kl)}` + (p > 0 ? `&s=${p * 30}` : "");
     const r = await httpGet(url, { accept: "text/html", acceptLanguage, timeoutMs: 12000 });
+    // A blocked search is not an empty one: an anti-bot page can come with a
+    // success status (HTTP 202 from DuckDuckGo), and parsed as "no results".
+    if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
+      if (p === 0)
+        return { backend: "duckduckgo", items: [], notes: [`DuckDuckGo blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      break;
+    }
     if (!r.ok || !r.body) {
       if (p === 0) {
         const why =

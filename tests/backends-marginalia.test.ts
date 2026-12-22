@@ -15,7 +15,8 @@ describe("marginaliaBackend", () => {
     });
     const spy = installFetchMock(() => ({ body, contentType: "application/json" }));
     const r = await marginaliaBackend(makeCtx("alpha beta"));
-    expect(String(spy.mock.calls[0]![0])).toContain("api.marginalia-search.com/public/search/");
+    expect(String(spy.mock.calls[0]![0])).toContain("https://api2.marginalia-search.com/search?query=alpha%20beta&count=");
+    expect((spy.mock.calls[0]![1] as RequestInit).headers).toMatchObject({ "api-key": "public" });
     expect(r.items.map((i) => i.url)).toEqual(["https://real.test/a", "https://real.test/b"]);
     expect(r.items[0]!.title).toBe("Alpha");
     expect(r.items[0]!.snippet).toContain("alpha");

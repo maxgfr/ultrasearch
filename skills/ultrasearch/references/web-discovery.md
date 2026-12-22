@@ -130,7 +130,7 @@ which engines were tried/fused, so you can see where results came from.
 4. **Mojeek.** Scrapes `mojeek.com/search`. An independent crawler/index (not a
    Bing/Google reseller), so it surfaces pages the DDG family misses.
 5. **Marginalia.** Queries the free public JSON API
-   (`api.marginalia-search.com`). Indexes the non-commercial, text-first
+   (`api2.marginalia-search.com`). Indexes the non-commercial, text-first
    long-tail web the big engines under-surface — broad-recall final fallback.
 
 These are scrapers and free APIs: they rate-limit, they go empty, and their
@@ -138,8 +138,8 @@ markup shifts under them. The engine records each failure honestly in the notes
 rather than hiding it. That is why they amplify lane 1 instead of replacing it.
 
 `reddit` and `pepper` (the `deals` mode's deal communities) are **content
-backends, not part of this cascade**: they return threads that already carry
-text, `--web-engine` and `--search light` leave them alone, and they are never
+backends, not part of this cascade**: Pepper returns threads that already carry
+text, Reddit only a reminder to search it yourself; `--web-engine` and `--search light` leave them alone, and they are never
 fused as discovery engines.
 
 ## Topping up an existing dossier

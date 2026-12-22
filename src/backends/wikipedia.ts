@@ -1,6 +1,6 @@
 import type { Backend, BackendResult, RawSource } from "../types.js";
 import { mapLimit } from "../util.js";
-import { httpJson, decodeEntities } from "./fetch.js";
+import { httpJson, decodeEntities, contactUa } from "./fetch.js";
 
 // One summary read per page per RUN. A question's query variants ("rate
 // limiting", "rate limiting algorithms", …) surface mostly the same pages, and
@@ -16,7 +16,7 @@ function readSummary(run: object, url: string): SummaryRead {
   if (!memo) summaries.set(run, (memo = new Map()));
   const known = memo.get(url);
   if (known) return known;
-  const read = httpJson("GET", url, undefined, { timeoutMs: 10000 });
+  const read = httpJson("GET", url, undefined, { timeoutMs: 10000, userAgent: contactUa() });
   memo.set(url, read);
   // A failed read is not remembered: a later variant asks again, as before.
   const forget = memo;
@@ -37,7 +37,9 @@ export const wikipediaBackend: Backend = async (ctx): Promise<BackendResult> => 
   const host = `https://${lang}.wikipedia.org`;
   const limit = Math.max(3, Math.min(10, ctx.options.perSource));
   const searchUrl = `${host}/w/rest.php/v1/search/page?q=${encodeURIComponent(ctx.question)}&limit=${limit}`;
-  const sr = await httpJson("GET", searchUrl, undefined, { timeoutMs: 10000 });
+  // Wikimedia answers 429 to a browser User-Agent sent by a script, on the first
+  // request; its policy asks tools to name themselves, and then it answers.
+  const sr = await httpJson("GET", searchUrl, undefined, { timeoutMs: 10000, userAgent: contactUa() });
   if (!sr.ok || !Array.isArray(sr.data?.pages)) {
     return { backend: "wikipedia", items: [], notes: [`Wikipedia search failed (status ${sr.status}).`] };
   }

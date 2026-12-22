@@ -175,10 +175,12 @@ export async function apiGet(
  * never as "failed" — and an answer that came back fine but empty says so,
  * instead of "failed or empty (status 200)".
  */
-export function apiFailure(label: string, r: Pick<ApiJson, "status" | "rateLimited" | "attempts">, query?: string): string {
+export function apiFailure(label: string, r: Pick<ApiJson, "status" | "rateLimited" | "attempts"> & { data?: unknown }, query?: string): string {
   if (r.rateLimited || r.status === 429 || r.status === 503) {
     return `${label} rate-limited (HTTP ${r.status}${r.attempts > 1 ? ` after ${r.attempts} attempts` : ""}).`;
   }
+  if (typeof r.data === "string" && r.data.trim() && r.status >= 200 && r.status < 300)
+    return `${label} failed: it answered with something other than its JSON (HTTP ${r.status}).`;
   if (r.status >= 200 && r.status < 300) return `${label} returned nothing${query ? ` for "${query}"` : ""}.`;
   return `${label} failed (status ${r.status || "no response"}).`;
 }

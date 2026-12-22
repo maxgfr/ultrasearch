@@ -21,7 +21,7 @@ E-utilities is also **paced**: one call every 350 ms at most (NCBI allows
 | `duckduckgo` | `GET https://html.duckduckgo.com/html/?q=…` | HTML scrape; decodes the real URL from the `uddg` redirector param. Fragile if DDG changes markup and can rate-limit — the web search bridge is the real workhorse. |
 | `ddglite` | `GET https://lite.duckduckgo.com/lite/?q=…` | HTML scrape of DDG's flat "lite" results table; simpler/sturdier markup than the main endpoint. First cascade fallback for `duckduckgo`. |
 | `mojeek` | `GET https://www.mojeek.com/search?q=…` | HTML scrape of an independent crawler/index (not a Bing/Google reseller). Direct result URLs (no redirector). Widens recall; cascade fallback. |
-| `marginalia` | `GET https://api.marginalia-search.com/public/search/{q}` | Free public JSON API, no key. Indexes the non-commercial, text-first long-tail web. Broad-recall final cascade fallback; best-effort. |
+| `marginalia` | `GET https://api2.marginalia-search.com/search?query={q}` (`API-Key: public`, shared and often rate-limited) | Free public JSON API, no key. Indexes the non-commercial, text-first long-tail web. Broad-recall final cascade fallback; best-effort. |
 | `wikipedia` | `…/w/rest.php/v1/search/page` + `…/api/rest_v1/page/summary/{title}` | Language-aware via `--lang`. Returns the summary extract as text. |
 | `stackexchange` | `GET https://api.stackexchange.com/2.3/search/advanced?site=<site>&filter=withbody` | Fans out across `stackoverflow, serverfault, superuser, askubuntu, unix.stackexchange` (one small page each). Reads `quota_remaining`/`backoff` into a note. Body HTML → text. |
 | `hackernews` | `GET https://hn.algolia.com/api/v1/search?tags=story` | Generous. Ask-HN posts have no `url` → falls back to the discussion link. |
@@ -35,7 +35,7 @@ E-utilities is also **paced**: one call every 350 ms at most (NCBI allows
 | `clinicaltrials` | `GET https://clinicaltrials.gov/api/v2/studies?query.term=…&format=json` (`--since` → `filter.advanced=AREA[StartDate]RANGE[…,MAX]`) | The trial registry of record (clinical mode). Content backend: each study's status, design, phase, enrollment, conditions, interventions, primary outcomes and summaries become the text. Cites `clinicaltrials.gov/study/<NCT id>`, never the API; the sponsor is kept apart from the authors. |
 | `dblp` | `GET https://dblp.org/search/publ/api?q=…&format=json` (`--since` keeps the records from that year on, client-side: dblp's search has no date filter) | Computer-science bibliography (research deep). Metadata-only → the gatherer hydrates the `ee`/DOI landing page; DOI/author metadata dedupes it against Crossref/OpenAlex and feeds `refs.bib`. |
 | `zenodo` | `GET https://zenodo.org/api/records?q=…&type=publication&size=N` (`--since` → `(…) AND publication_date:[YYYY-MM-DD TO *]` inside `q`) | Zenodo publications only (research deep): `type=publication` keeps articles, preprints, reports, conference papers, books — never datasets or software (`resource_type.type=` and `f=` are silently ignored). Abstract = the HTML description; cited by the record page (`links.self_html`), DOI = Zenodo's own `10.5281/zenodo.N` or the publisher's. Venue = `journal.title` only, never the resource type (refs.bib would print `journal = {Report}`). Its search ORs the words, so the query's Elasticsearch syntax (`/`, `:`, brackets, quotes, `AND`/`OR`/`NOT`) is neutralised and its records go through the homonym filter like arXiv's and Crossref's. Anonymous limit **30 requests/min**; needs the contact UA (a browser UA gets a 403). |
-| `reddit` | `GET https://www.reddit.com/search.rss?q=…&sort=relevance&t=<window>` | Keyless Atom feed (`search.json` is a 403). `t` comes from `--since` (day/week/month/year, else all). **One request per run, never retried** — a second rapid request is a 429. At `--depth deep` it also reads the top 3 threads' comment feeds (`<thread>/.rss`) one at a time and stops at the first refusal: 4 requests at most. Communities in the results are skipped; failures become a note suggesting `site:reddit.com` in your web search. Thread posting date feeds the recency score. |
+| `reddit` | none | Reddit closed its public feeds in November 2026 (every `.rss` answers 404, `search.json` 403), so this makes no request and leaves a note: search `site:reddit.com …` with your web search and ingest the threads that matter. |
 | `pepper` | `GET https://<host>/search?q=<merchant>`; deep: `GET https://<host>/<vouchers>/<slug>` | The Pepper deal network, picked by `--region` (else the `--lang` region subtag, else the language) — see the table below. Thread cards carry the voucher code as a JSON field (`data-vue3`), read structurally, with a regex window as fallback; the voucher page's Next.js payload lists active and expired codes with terms and end dates. Threads about other merchants are dropped. Cites the thread page — **never** the `/visit/` affiliate links. A region outside the table makes no request. One search + one voucher page per run. |
 | `standards` | `GET https://datatracker.ietf.org/api/v1/doc/document/?format=json&name=rfc<n>` (or `&title__icontains=…`) + `GET https://developer.mozilla.org/api/v1/search?q=…&locale=en-US` | Defining specs for standards-backed topics (topic/bug standard, learn deep). An explicit "RFC 6585" resolves directly; else a title search kept to real RFC numbers with a word-boundary relevance re-check (drops the "RFC 2429 shares digits" false friend). RFC abstract is the text; the source URL is `rfc-editor.org/rfc/rfc<n>` (clean full text on hydration). MDN hits are discovery (url + summary). |
 
@@ -258,9 +258,9 @@ any of this can still be brought up to standard.
 
 - `--per-source` caps results per backend; `--depth` scales it.
 - Rate-limited backends (GitHub, StackExchange, Semantic Scholar, PubMed,
-  Reddit, Pepper) are queried with a **single** query variant per run (no
-  variant fan-out). Reddit and Pepper also skip the transient retry below
-  (`retries: 0`) and wait for their host's polite slot before every request.
+  Pepper) are queried with a **single** query variant per run (no variant
+  fan-out). Pepper also skips the transient retry below (`retries: 0`) and waits
+  for its host's polite slot before every request.
 - The polite scholarly APIs that DO fan out across variants (arXiv, Crossref,
   OpenAlex, Europe PMC, dblp, Zenodo) run their per-variant calls **sequentially** with a
   small gap (`ULTRASEARCH_POLITE_DELAY_MS`, default 400ms) rather than all at
@@ -291,6 +291,6 @@ because nobody had added whatwg.org to it.
 
 So `trust` does not tell you whether a page is any good. That judgment is yours,
 made from the extract, helped by the three measured facts each source carries
-(external sources cited · engines that surfaced it · whether it declares a
+(external sources its extract links to · engines that surfaced it · whether it declares a
 persistent identity). Prefer the primary source when a claim is contested, and
 say so in the report when only a weak source carries one.

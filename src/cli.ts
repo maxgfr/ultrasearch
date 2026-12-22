@@ -711,6 +711,7 @@ export function gatherReport(r: GatherResult, options: GatherOptions): { lines: 
     // Never advertise a directory that --stdout deliberately did not create.
     options.stdout ? `  dossier:  --stdout — nothing written; the dossier is on stdout` : `  dossier:  ${r.dir}`,
   ];
+  const silent = (r.manifest.unanswered ?? []).map((u) => `  no answer: ${u.why}`);
   if (r.sources.length === 0) {
     // The recovery order follows the engine hierarchy: the agent's own web search
     // first (strongest index, no infra), the keyless engines second. Telling an
@@ -721,7 +722,8 @@ export function gatherReport(r: GatherResult, options: GatherOptions): { lines: 
       exitCode: 1,
       lines: [
         ...head,
-        `  EMPTY DOSSIER — retrieval returned nothing usable. Do NOT write tiers over this. Recover it:`,
+        ...silent,
+        `  EMPTY DOSSIER — retrieval returned nothing usable. Do NOT write tiers over this${silent.length ? ", nor conclude that nothing exists: the engines above never answered" : ""}. Recover it:`,
         noLane
           ? `    1. run YOUR OWN web search and feed it back: ultrasearch gather --q "…" --web-results <hits.json>`
           : `    1. widen the lane: more/other web search queries → a bigger --web-results, or --search full to fuse the keyless engines`,
@@ -758,6 +760,7 @@ export function gatherReport(r: GatherResult, options: GatherOptions): { lines: 
       ...(r.manifest.searchProfile ? [`  search:   ${r.manifest.searchProfile}`] : []),
       laneLine,
       ...(fused.length ? [`  engines:  ${fused.join(", ")} (fused)`] : []),
+      ...silent,
       ...(ignored.length ? [`  IGNORED:  ${ignored.join(", ")} — --backends bypasses the cascade, seed-domain and gap rounds`] : []),
       ...(under.length ? [`  weak:     ${under.slice(0, 6).join(", ")} — enrich these before ${options.stdout ? "answering" : "writing"}`] : []),
       // Named here as well as in DOSSIER.md: a 42-source dossier whose six arXiv

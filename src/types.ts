@@ -314,7 +314,6 @@ export interface SourceMeta {
   rank?: { rrf: number; content: number; trust: number; recency: number; namedMiss?: number };
   provenance?: Provenance[]; // which sub-question(s) surfaced this source (set by `merge`)
   published?: string; // ISO timestamp the item was posted (feeds, forum threads)
-  subreddit?: string; // reddit: the community a thread was posted in
   codes?: CodeMention[]; // discount codes the source mentions (the `codes` extra, src/codes.ts)
   [k: string]: unknown;
 }
@@ -380,6 +379,12 @@ export interface BackendResult {
   items: RawSource[];
   notes: string[];
   ms?: number;
+}
+
+/** A backend that was asked and gave no answer: refused, throttled, unreachable. Unknown, never "nothing found". */
+export interface Unanswered {
+  backend: BackendKind;
+  why: string;
 }
 
 export type Backend = (ctx: RunContext) => Promise<BackendResult>;
@@ -496,6 +501,7 @@ export interface Manifest {
   pages?: number; // result pages fetched per web engine this run
   backends: BackendKind[]; // requested
   backendsUsed: BackendKind[]; // returned at least one source
+  unanswered?: Unanswered[]; // asked, and blocked, throttled or unreachable: their silence is unknown, not empty
   enginesFused?: BackendKind[]; // discovery lanes whose results were fused this run (incl. "host", the host-search lane)
   // What the harness web-search lane contributed. `supplied: 0` on a run that
   // could have had one is the signal that the best engine available was not

@@ -158,7 +158,7 @@ describe("JSON web backends — empty-string title fallback", () => {
 
   it("marginalia falls back to the URL when a result title is empty", async () => {
     const body = JSON.stringify({ results: [{ url: "https://b.test/1", title: "", description: "d" }] });
-    installFetchMock(routes([["api.marginalia-search.com", { body, contentType: "application/json" }]]));
+    installFetchMock(routes([["api2.marginalia-search.com", { body, contentType: "application/json" }]]));
     const r = await marginaliaBackend(makeCtx("q"));
     expect(r.items[0]!.title).toBe("https://b.test/1");
   });

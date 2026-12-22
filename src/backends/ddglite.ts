@@ -1,6 +1,7 @@
 import type { Backend, BackendResult, RawSource } from "../types.js";
 import { httpGet, sleep, pageDelayMs } from "./fetch.js";
 import { realUrl, stripTags } from "./duckduckgo.js";
+import { looksLikeChallenge } from "../engine.js";
 import { canonicalizeUrl } from "../util.js";
 import { ddgRegion, acceptLanguageHeader } from "../locale.js";
 
@@ -40,6 +41,13 @@ export const ddgliteBackend: Backend = async (ctx): Promise<BackendResult> => {
   for (let p = 0; p < pages; p++) {
     const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(ctx.question)}&kl=${encodeURIComponent(kl)}` + (p > 0 ? `&s=${p * 30}` : "");
     const r = await httpGet(url, { accept: "text/html", acceptLanguage, timeoutMs: 12000 });
+    // A blocked search is not an empty one: an anti-bot page can come with a
+    // success status (HTTP 202 from DuckDuckGo), and parsed as "no results".
+    if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
+      if (p === 0)
+        return { backend: "ddglite", items: [], notes: [`DuckDuckGo Lite blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      break;
+    }
     if (!r.ok || !r.body) {
       if (p === 0) {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status})`;

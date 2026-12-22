@@ -17,7 +17,7 @@ import type {
   Source,
 } from "./types.js";
 import { getMode } from "./modes/registry.js";
-import { runBackends } from "./backends/registry.js";
+import { runBackends, unanswered } from "./backends/registry.js";
 import { bestExcerpt, rescueViaWayback, DEAD_LINK_STATUS, type ExtractResult } from "./backends/fetch.js";
 import { scrapeViaFirecrawl } from "./backends/firecrawl.js";
 import { templateFor } from "./templates.js";
@@ -1203,6 +1203,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // the "engines" line: the web-search lane, and Firecrawl's /search once
   // `--search max` puts it to work. Reporting 10 Firecrawl hits under a line
   // that names only marginalia is how a lane goes unnoticed.
+  const silent = unanswered(results);
   const enginesFused = [...new Set(backendsUsed.filter((b) => DISCOVERY.includes(b) || b === "host" || b === "firecrawl"))];
   const timings: Record<string, number> = {};
   for (const res of results) if (res.ms !== undefined) timings[res.backend] = (timings[res.backend] ?? 0) + res.ms;
@@ -1404,6 +1405,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
     pages: effPages,
     backends,
     backendsUsed,
+    ...(silent.length ? { unanswered: silent } : {}),
     ...(enginesFused.length ? { enginesFused } : {}),
     webSearch,
     searchProfile: profile,

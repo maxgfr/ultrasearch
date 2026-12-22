@@ -268,8 +268,8 @@ extracts, so it costs no extra retrieval. See
   `rate-limited`, never `failed`, and an empty 2xx `returned nothing`.
 - `backends/clinicaltrials.ts` — ClinicalTrials.gov API v2 (`studyText` turns a
   study record into the cited text; the page cited is `/study/<NCT id>`).
-- `backends/reddit.ts` — the keyless `search.rss` feed: one request, never
-  retried, deep-only comment feeds read sequentially up to the first refusal.
+- `backends/reddit.ts` — no request since Reddit closed its public feeds: a
+  note that hands `site:reddit.com …` to the agent's web search.
 - `backends/pepper.ts` — the Pepper deal network (`PEPPER_SITES`, region →
   host): `parsePepperThreads` deep-walks every embedded JSON blob for thread
   objects (regex window as fallback), `parsePepperVouchers` reads a voucher
