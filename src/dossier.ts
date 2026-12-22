@@ -7,6 +7,7 @@ import { sharedText, sourceSignals } from "./authority.js";
 import { ensureDir, isNoWrite, writeArtifact } from "./no-write.js";
 import { annotateExtras, writeExtras } from "./extras.js";
 import { focusedSnippet } from "./backends/fetch.js";
+import { localizedOutline, outlineLanguage } from "./outline.js";
 import { addPassages, selectSourcePassages } from "./passages.js";
 
 // The grounding contract, inlined into DOSSIER.md so the model writing the
@@ -382,7 +383,7 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
       ? `> Nothing was written — every source's full extract follows this brief on stdout. ` +
           `Answer from them, not from memory, and say what stays open or contradictory. ` +
           `The template below is a guide.`
-      : `> Write \`REPORT.md\` (the answer, with an "Open questions / contradictions" section) and \`SUMMARY.md\` ` +
+      : `> Write \`REPORT.md\` (the answer, with an "${localizedOutline("Open questions / contradictions", outlineLanguage(manifest))}" section) and \`SUMMARY.md\` ` +
           `(a few lines) from these sources, not from memory. The template below is a guide: drop the headings ` +
           `that do not serve the question. Then run \`render\` and \`check\`.`,
   );

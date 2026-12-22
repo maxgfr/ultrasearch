@@ -3,6 +3,7 @@ import { ALL_DEPTHS, VERSION } from "./types.js";
 import { readDossier, readSourceText, RENUMBERS, reportsOverwritten, staleReportNote, writeDossier } from "./dossier.js";
 import { fuseSources, defaultRunDir } from "./gather.js";
 import { dedupeNearDuplicates, identityKey, slugify, RUN_SLUG } from "./util.js";
+import { templateFor } from "./templates.js";
 import { getMode } from "./modes/registry.js";
 
 export interface MergeOptions {
@@ -135,6 +136,6 @@ export function runMerge(options: MergeOptions): MergeResult {
   };
 
   const dir = options.master ?? defaultRunDir(modeName, question);
-  const { sources } = writeDossier(dir, merged, manifest, mode.template);
+  const { sources } = writeDossier(dir, merged, manifest, templateFor(manifest));
   return { dir, sources, manifest: { ...manifest, sourceCount: sources.length } };
 }

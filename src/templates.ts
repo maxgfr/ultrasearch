@@ -1,5 +1,6 @@
 import type { Manifest, TemplateName } from "./types.js";
 import { getMode } from "./modes/registry.js";
+import { localizedOutline, outlineLanguage } from "./outline.js";
 import { readDossier, writeDossierIndex } from "./dossier.js";
 
 // Report templates that belong to no retrieval mode. A template is guidance,
@@ -23,11 +24,12 @@ export const EXTRA_TEMPLATES: Record<Exclude<TemplateName, Manifest["mode"]>, { 
   },
 };
 
-/** The template text a dossier asks for: its own `template`, else its mode's. */
-export function templateFor(manifest: Pick<Manifest, "mode" | "template">): string {
+/** The template text a dossier asks for: its own `template`, else its mode's, with the headings in the question's language. */
+export function templateFor(manifest: Pick<Manifest, "mode" | "template"> & Partial<Pick<Manifest, "question" | "lang">>): string {
   const t = manifest.template;
-  if (t && Object.hasOwn(EXTRA_TEMPLATES, t)) return EXTRA_TEMPLATES[t as keyof typeof EXTRA_TEMPLATES].template;
-  return getMode(t && t !== manifest.mode ? (t as Manifest["mode"]) : manifest.mode).template;
+  const own = t && Object.hasOwn(EXTRA_TEMPLATES, t) ? EXTRA_TEMPLATES[t as keyof typeof EXTRA_TEMPLATES] : undefined;
+  const { template } = own ?? getMode(t && t !== manifest.mode ? (t as Manifest["mode"]) : manifest.mode);
+  return localizedOutline(template, outlineLanguage(manifest));
 }
 
 /** Switch an existing dossier to another report template and rewrite its brief (DOSSIER.md). */
