@@ -19354,7 +19354,10 @@ ${text}` : text;
       for (const it of kept) {
         const matched = (matchedByUrl.get(it.url) ?? []).filter((t) => new RegExp("\\p{L}", "u").test(t));
         const content = it.meta?.rank?.content ?? 0;
-        const off = !namesTheMerchant.has(it.url) && (isDisambiguation(it) || matched.length === 0 || alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT);
+        const titled = new Set(bm25Tokenize(it.title ?? ""));
+        const inTitle = alphaTerms.filter((t) => titled.has(t)).length;
+        const names = inTitle >= (it.backend === "host" ? 1 : 2);
+        const off = !namesTheMerchant.has(it.url) && (isDisambiguation(it) || matched.length === 0 || !names && alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT);
         if (off) it.offTopic = true;
         else delete it.offTopic;
       }

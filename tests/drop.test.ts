@@ -265,6 +265,34 @@ describe("gather — off-topic flag", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  // Recorded: on "Does vitamin D supplementation prevent colds and flu (acute respiratory
+  // infections)?", the NHS and NIH pages on vitamin D were flagged and then cited.
+  it("does not flag a page the agent picked whose title names the subject", async () => {
+    const dir = scratch();
+    const trial = (n: number) =>
+      `<title>Trial ${n}</title><article><p>${"Vitamin supplementation to prevent acute respiratory infections: colds and flu were counted, and supplementation did not prevent infections. ".repeat(6)}</p></article>`;
+    const nhs = `<title>Vitamin D - NHS</title><article><p>${"Everyone should consider a daily tablet in autumn and winter, because sunlight is too weak to make enough of it. Bones, teeth and muscles need this vitamin. ".repeat(8)}</p></article>`;
+    installFetchMock(
+      routes([
+        ["t-a.test", { body: trial(1) }],
+        ["t-b.test", { body: trial(2) }],
+        ["t-c.test", { body: trial(3) }],
+        ["nhs.test", { body: nhs }],
+      ]),
+    );
+    const r = await runGather(
+      opts({
+        question: "Does vitamin D supplementation prevent colds and flu (acute respiratory infections)?",
+        backends: ["host"],
+        webResults: ["t-a", "t-b", "t-c", "nhs"].map((h) => ({ url: `https://${h}.test/` })),
+        out: dir,
+      }),
+    );
+    expect(r.sources.map((s) => s.url)).toContain("https://nhs.test/");
+    expect(r.sources.filter((s) => s.offTopic)).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("weights the shared terms by IDF: a page with only the question's common words is flagged", async () => {
     const dir = scratch();
     const forecast = (n: number) =>

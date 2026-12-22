@@ -1121,11 +1121,18 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       for (const it of kept) {
         const matched = (matchedByUrl.get(it.url) ?? []).filter((t) => /\p{L}/u.test(t));
         const content = it.meta?.rank?.content ?? 0;
+        // A title that names the subject settles it: one term on a page the agent
+        // chose itself after reading its search result, two on any other. A real
+        // run on vitamin D flagged the NHS and NIH pages called "Vitamin D", and
+        // `drop --where offtopic` offered to delete four sources the report cites.
+        const titled = new Set(bm25Tokenize(it.title ?? ""));
+        const inTitle = alphaTerms.filter((t) => titled.has(t)).length;
+        const names = inTitle >= (it.backend === "host" ? 1 : 2);
         const off =
           !namesTheMerchant.has(it.url) &&
           (isDisambiguation(it) ||
             matched.length === 0 ||
-            (alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT));
+            (!names && alphaTerms.length >= 3 && idfShare(matched, shareTerms, bm25.idf) < OFF_TOPIC_TERM_SHARE && content < OFF_TOPIC_CONTENT));
         if (off) it.offTopic = true;
         else delete it.offTopic;
       }
