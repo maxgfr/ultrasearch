@@ -242,6 +242,41 @@ export function extractIdentifiers(question: string): string[] {
   return [...out];
 }
 
+// "vitamin D", "hepatitis B", "type 2", "Pi 5": the engine's keyword reader drops
+// one-character words, and the rest names another subject — a run on vitamin D
+// ranked papers on vitamins A and C.
+const QUALIFIED = /(?<![\p{L}\p{N}])(\p{L}{2,})[ -]([\p{Lu}\d])(?![\p{L}\p{N}'’%.-])/gu;
+
+/** Put the one-character qualifier back behind the keyword it belongs to. */
+function qualified(question: string, words: string[]): string[] {
+  const whole = new Map<string, string>();
+  for (const m of question.matchAll(QUALIFIED)) if (m[2] !== "I") whole.set(m[1]!.toLowerCase(), m[0]);
+  return words.map((w) => whole.get(w.toLowerCase()) ?? w);
+}
+
+/**
+ * The query to fall back on when an API that requires EVERY word of the query
+ * found nothing: the first two content terms, and at least one of the others.
+ * Undefined when the question is too short to loosen.
+ */
+export function relaxedQuery(question: string): string | undefined {
+  const terms = qualified(question, keywords(question)).map((t) => (/[\s-]/.test(t) ? `"${t}"` : t));
+  if (terms.length < 4) return undefined;
+  return `${terms[0]} AND ${terms[1]} AND (${terms.slice(2).join(" OR ")})`;
+}
+
+/** The first two or three content words that follow each other in the question, as it words them. */
+function leadPhrase(question: string): string | undefined {
+  const words = qualified(question, keywords(question));
+  for (let i = 0; i + 1 < words.length; i++) {
+    for (const n of [3, 2]) {
+      const phrase = words.slice(i, i + n).join(" ");
+      if (i + n <= words.length && question.includes(phrase)) return phrase;
+    }
+  }
+  return undefined;
+}
+
 // Plan the query variants a run searches with. variant[0] is the full question
 // (good for discovery/semantic backends); then a distinctive-keyword query
 // (recall for keyword APIs that otherwise choke on stopwords); then an
@@ -250,15 +285,17 @@ export function extractIdentifiers(question: string): string[] {
 export function planVariants(question: string, depth: Depth): string[] {
   const base = question.trim();
   const variants: string[] = base ? [base] : [];
-  const kw = rankedKeywords(question).slice(0, 8).join(" ");
+  const kw = qualified(question, rankedKeywords(question)).slice(0, 8).join(" ");
   if (kw && kw.toLowerCase() !== base.toLowerCase()) variants.push(kw);
   const idents = extractIdentifiers(question);
   if (idents.length) variants.push(idents.join(" "));
   // Lower-priority candidates (only reached at deeper depths / when earlier ones
-  // are absent, so pinned counts stay 1/2/3): a quoted exact-phrase of the lead
-  // content words (phrase recall), and a head-noun + identifiers query.
+  // are absent, so pinned counts stay 1/2/3): a quoted exact-phrase the question
+  // really contains (words brought together over a dropped one match no page),
+  // and a head-noun + identifiers query.
+  const phrase = leadPhrase(question);
+  if (phrase) variants.push(`"${phrase}"`);
   const ordered = keywords(question);
-  if (ordered.length >= 2) variants.push(`"${ordered.slice(0, 4).join(" ")}"`);
   if (idents.length && ordered.length) variants.push([ordered[0], ...idents].join(" "));
   const seen = new Set<string>();
   const uniq: string[] = [];

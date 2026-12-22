@@ -14825,15 +14825,37 @@ function extractIdentifiers(question) {
   add2(/"([^"\n]{3,})"/g, 1);
   return [...out];
 }
+var QUALIFIED = new RegExp("(?<![\\p{L}\\p{N}])(\\p{L}{2,})[ -]([\\p{Lu}\\d])(?![\\p{L}\\p{N}'\u2019%.-])", "gu");
+function qualified(question, words) {
+  const whole = /* @__PURE__ */ new Map();
+  for (const m of question.matchAll(QUALIFIED)) if (m[2] !== "I") whole.set(m[1].toLowerCase(), m[0]);
+  return words.map((w) => whole.get(w.toLowerCase()) ?? w);
+}
+function relaxedQuery(question) {
+  const terms = qualified(question, keywords(question)).map((t) => /[\s-]/.test(t) ? `"${t}"` : t);
+  if (terms.length < 4) return void 0;
+  return `${terms[0]} AND ${terms[1]} AND (${terms.slice(2).join(" OR ")})`;
+}
+function leadPhrase(question) {
+  const words = qualified(question, keywords(question));
+  for (let i = 0; i + 1 < words.length; i++) {
+    for (const n of [3, 2]) {
+      const phrase = words.slice(i, i + n).join(" ");
+      if (i + n <= words.length && question.includes(phrase)) return phrase;
+    }
+  }
+  return void 0;
+}
 function planVariants(question, depth) {
   const base3 = question.trim();
   const variants = base3 ? [base3] : [];
-  const kw = rankedKeywords(question).slice(0, 8).join(" ");
+  const kw = qualified(question, rankedKeywords(question)).slice(0, 8).join(" ");
   if (kw && kw.toLowerCase() !== base3.toLowerCase()) variants.push(kw);
   const idents = extractIdentifiers(question);
   if (idents.length) variants.push(idents.join(" "));
+  const phrase = leadPhrase(question);
+  if (phrase) variants.push(`"${phrase}"`);
   const ordered = keywords(question);
-  if (ordered.length >= 2) variants.push(`"${ordered.slice(0, 4).join(" ")}"`);
   if (idents.length && ordered.length) variants.push([ordered[0], ...idents].join(" "));
   const seen = /* @__PURE__ */ new Set();
   const uniq = [];
@@ -17472,9 +17494,15 @@ var pubmedBackend = async (ctx) => {
   const base3 = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
   const since = sinceDate(ctx.options.since);
   const window = since ? `&datetype=pdat&mindate=${since.replace(/-/g, "/")}&maxdate=3000` : "";
-  const esearch2 = `${base3}/esearch.fcgi?db=pubmed&retmode=json&retmax=${n}&tool=ultrasearch&term=${encodeURIComponent(ctx.question)}${window}`;
-  const sr = await apiGet(esearch2);
-  const ids = sr.ok && Array.isArray(sr.data?.esearchresult?.idlist) ? sr.data.esearchresult.idlist : [];
+  const search = (term) => apiGet(`${base3}/esearch.fcgi?db=pubmed&retmode=json&retmax=${n}&sort=relevance&tool=ultrasearch&term=${encodeURIComponent(term)}${window}`);
+  const idsOf = (r) => r.ok && Array.isArray(r.data?.esearchresult?.idlist) ? r.data.esearchresult.idlist : [];
+  let sr = await search(ctx.question);
+  let ids = idsOf(sr);
+  const relaxed = relaxedQuery(ctx.question);
+  if (sr.ok && !ids.length && relaxed) {
+    sr = await search(relaxed);
+    ids = idsOf(sr);
+  }
   if (!sr.ok || !ids.length) {
     return { backend: "pubmed", items: [], notes: [apiFailure("PubMed esearch", sr, ctx.question)] };
   }
@@ -17559,9 +17587,17 @@ function studyText(study) {
 var clinicaltrialsBackend = async (ctx) => {
   const n = Math.max(3, Math.min(15, ctx.options.perSource));
   const since = sinceDate(ctx.options.since);
-  const url = `${API}?query.term=${encodeURIComponent(ctx.question)}&pageSize=${n}&format=json` + (since ? `&filter.advanced=${encodeURIComponent(`AREA[StartDate]RANGE[${since},MAX]`)}` : "");
-  const r = await apiGet(url);
-  const studies = r.ok && Array.isArray(r.data?.studies) ? r.data.studies : [];
+  const search = (term) => apiGet(
+    `${API}?query.term=${encodeURIComponent(term)}&pageSize=${n}&format=json` + (since ? `&filter.advanced=${encodeURIComponent(`AREA[StartDate]RANGE[${since},MAX]`)}` : "")
+  );
+  const studiesOf = (r2) => r2.ok && Array.isArray(r2.data?.studies) ? r2.data.studies : [];
+  let r = await search(ctx.question);
+  let studies = studiesOf(r);
+  const relaxed = relaxedQuery(ctx.question);
+  if (r.ok && !studies.length && relaxed) {
+    r = await search(relaxed);
+    studies = studiesOf(r);
+  }
   if (!r.ok || !studies.length) {
     return { backend: "clinicaltrials", items: [], notes: [apiFailure("ClinicalTrials.gov search", r, ctx.question)] };
   }

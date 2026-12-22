@@ -1,7 +1,7 @@
 import type { Backend, BackendResult, RawSource } from "../types.js";
 import { cleanInline } from "./fetch.js";
 import { apiFailure, apiGet } from "./backoff.js";
-import { sinceDate } from "../util.js";
+import { relaxedQuery, sinceDate } from "../util.js";
 
 // PubMed via the keyless NCBI E-utilities: esearch → idlist, then esummary →
 // metadata (two-call pattern, like wikipedia). esummary has no abstract, so we
@@ -15,9 +15,19 @@ export const pubmedBackend: Backend = async (ctx): Promise<BackendResult> => {
   // The far end is open: an issue dated ahead of today is still recent.
   const since = sinceDate(ctx.options.since);
   const window = since ? `&datetype=pdat&mindate=${since.replace(/-/g, "/")}&maxdate=3000` : "";
-  const esearch = `${base}/esearch.fcgi?db=pubmed&retmode=json&retmax=${n}&tool=ultrasearch&term=${encodeURIComponent(ctx.question)}${window}`;
-  const sr = await apiGet(esearch);
-  const ids: string[] = sr.ok && Array.isArray(sr.data?.esearchresult?.idlist) ? sr.data.esearchresult.idlist : [];
+  // Best match, not E-utilities' default of newest first: a question on vitamin D
+  // and colds came back with this month's papers on glaucoma and sarcopenia.
+  const search = (term: string) =>
+    apiGet(`${base}/esearch.fcgi?db=pubmed&retmode=json&retmax=${n}&sort=relevance&tool=ultrasearch&term=${encodeURIComponent(term)}${window}`);
+  const idsOf = (r: Awaited<ReturnType<typeof search>>): string[] => (r.ok && Array.isArray(r.data?.esearchresult?.idlist) ? r.data.esearchresult.idlist : []);
+  let sr = await search(ctx.question);
+  let ids = idsOf(sr);
+  // Every word is required, so a whole question often matches no record at all.
+  const relaxed = relaxedQuery(ctx.question);
+  if (sr.ok && !ids.length && relaxed) {
+    sr = await search(relaxed);
+    ids = idsOf(sr);
+  }
   if (!sr.ok || !ids.length) {
     return { backend: "pubmed", items: [], notes: [apiFailure("PubMed esearch", sr, ctx.question)] };
   }

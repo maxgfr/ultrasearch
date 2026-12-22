@@ -1,7 +1,7 @@
 import type { Backend, BackendResult, RawSource } from "../types.js";
 import { cleanInline } from "./fetch.js";
 import { apiFailure, apiGet } from "./backoff.js";
-import { sinceDate } from "../util.js";
+import { relaxedQuery, sinceDate } from "../util.js";
 
 // ClinicalTrials.gov via its keyless REST API v2 — the registry of record for
 // clinical trials, and the only place an ongoing or unpublished trial shows up.
@@ -71,11 +71,20 @@ export function studyText(study: any): { title: string; text: string; nctId?: st
 export const clinicaltrialsBackend: Backend = async (ctx): Promise<BackendResult> => {
   const n = Math.max(3, Math.min(15, ctx.options.perSource));
   const since = sinceDate(ctx.options.since);
-  const url =
-    `${API}?query.term=${encodeURIComponent(ctx.question)}&pageSize=${n}&format=json` +
-    (since ? `&filter.advanced=${encodeURIComponent(`AREA[StartDate]RANGE[${since},MAX]`)}` : "");
-  const r = await apiGet(url);
-  const studies: any[] = r.ok && Array.isArray(r.data?.studies) ? r.data.studies : [];
+  const search = (term: string) =>
+    apiGet(
+      `${API}?query.term=${encodeURIComponent(term)}&pageSize=${n}&format=json` +
+        (since ? `&filter.advanced=${encodeURIComponent(`AREA[StartDate]RANGE[${since},MAX]`)}` : ""),
+    );
+  const studiesOf = (r: Awaited<ReturnType<typeof search>>): any[] => (r.ok && Array.isArray(r.data?.studies) ? r.data.studies : []);
+  let r = await search(ctx.question);
+  let studies = studiesOf(r);
+  // Every word is required, so a whole question often matches no study at all.
+  const relaxed = relaxedQuery(ctx.question);
+  if (r.ok && !studies.length && relaxed) {
+    r = await search(relaxed);
+    studies = studiesOf(r);
+  }
   if (!r.ok || !studies.length) {
     return { backend: "clinicaltrials", items: [], notes: [apiFailure("ClinicalTrials.gov search", r, ctx.question)] };
   }

@@ -54,6 +54,26 @@ describe("planVariants", () => {
   });
 });
 
+// Recorded: "vitamin D" was searched as "vitamin", and papers on vitamins A and C
+// outranked the ones on the subject.
+describe("planVariants keeps a one-character qualifier on its word", () => {
+  it("in the keyword query and in the quoted phrase", () => {
+    const [, kw, phrase] = planVariants("Does vitamin D supplementation prevent colds and flu?", "deep");
+    expect(kw).toMatch(/\bvitamin D\b/);
+    expect(phrase).toBe('"vitamin D supplementation prevent"');
+    expect(planVariants("is hepatitis B screening covered in type 2 diabetes", "standard")[1]).toMatch(/hepatitis B.*type 2|type 2.*hepatitis B/);
+  });
+
+  it("not a pronoun, nor the start of a longer number", () => {
+    expect(planVariants("which tools I need for a Raspberry Pi 512 cluster", "standard")[1]).not.toMatch(/tools I|Pi 5\b/);
+  });
+
+  it("only quotes words the question holds side by side", () => {
+    const q = "what is rate limiting and how do token buckets work in practice";
+    for (const v of planVariants(q, "deep").filter((v) => v.startsWith('"'))) expect(q).toContain(v.slice(1, -1));
+  });
+});
+
 describe("extractIdentifiers", () => {
   it("pulls versions, codes, camelCase and snake_case", () => {
     const ids = extractIdentifiers("crash 429 in retryBackoff and max_retries v2.0.1");

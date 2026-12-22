@@ -222,3 +222,50 @@ describe("scholarly backends label a 429 as rate-limited, never as failed", () =
     expect(r.items).toHaveLength(1);
   });
 });
+
+// Recorded from a real clinical run: both APIs require every word of the query,
+// so the whole question matched nothing and neither lane brought a source. The
+// review that settles it was one looser query away.
+describe("a whole question that matches no record", () => {
+  const QUESTION = "Does vitamin D supplementation prevent colds and flu (acute respiratory infections)?";
+  const RELAXED = '"vitamin D" AND supplementation AND (prevent OR colds OR flu OR acute OR respiratory OR infections)';
+
+  it("PubMed: asks again with the subject required and one of the other terms, best match first", async () => {
+    const terms: string[] = [];
+    installFetchMock((url) => {
+      const u = new URL(url);
+      if (url.includes("esearch.fcgi")) {
+        terms.push(u.searchParams.get("term")!);
+        expect(u.searchParams.get("sort")).toBe("relevance");
+        return { body: JSON.stringify({ esearchresult: { idlist: terms.at(-1) === RELAXED ? ["39993397"] : [] } }), contentType: "application/json" };
+      }
+      if (url.includes("esummary.fcgi"))
+        return { body: JSON.stringify({ result: { "39993397": { title: "Vitamin D to prevent ARI.", pubdate: "2025" } } }), contentType: "application/json" };
+      return undefined;
+    });
+    const r = await pubmedBackend(makeCtx(QUESTION));
+    expect(terms).toEqual([QUESTION, RELAXED]);
+    expect(r.items.map((i) => i.title)).toEqual(["Vitamin D to prevent ARI"]);
+  });
+
+  it("ClinicalTrials.gov: the same", async () => {
+    const terms: string[] = [];
+    installFetchMock((url) => {
+      terms.push(new URL(url).searchParams.get("query.term")!);
+      return { body: JSON.stringify({ studies: terms.length > 1 ? [STUDY] : [] }), contentType: "application/json" };
+    });
+    const r = await clinicaltrialsBackend(makeCtx(QUESTION));
+    expect(terms).toEqual([QUESTION, RELAXED]);
+    expect(r.items).toHaveLength(1);
+  });
+
+  it("asks once when the question matched, or is too short to loosen", async () => {
+    let calls = 0;
+    installFetchMock((url) => {
+      if (url.includes("esearch.fcgi")) calls++;
+      return { body: JSON.stringify({ esearchresult: { idlist: [] } }), contentType: "application/json" };
+    });
+    await pubmedBackend(makeCtx("metformin elderly"));
+    expect(calls).toBe(1);
+  });
+});
