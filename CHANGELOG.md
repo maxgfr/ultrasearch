@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.55.3](https://github.com/maxgfr/ultrasearch/compare/v1.55.2...v1.55.3) (2026-12-22)
+
+### Bug Fixes
+
+* **flights:** let the freshest observation of an offer decide, in any order ([c728c9a](https://github.com/maxgfr/ultrasearch/commit/c728c9a2c3653907f38ac74a561c9a9992ad2a3d))
+* refuse unsupported claims, keep earlier evidence, strip credentials from links ([d3cd072](https://github.com/maxgfr/ultrasearch/commit/d3cd072a1006955a3b2b5e7baa13bc9e7c0a5e3d))
+
 ## [1.55.2](https://github.com/maxgfr/ultrasearch/compare/v1.55.1...v1.55.2) (2026-12-22)
 
 ### Bug Fixes
