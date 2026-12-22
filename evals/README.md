@@ -4,7 +4,7 @@ Two suites exercise the committed bundle (`scripts/ultrasearch.mjs`):
 
 ```bash
 pnpm run eval           # offline — deterministic, gates CI
-pnpm run eval:network   # network — hits real keyless backends, report-only
+pnpm run eval:network   # network — hits the real upstreams, weekly
 ```
 
 ## offline (`--suite offline`)
@@ -28,7 +28,20 @@ committed bundle:
 
 ## network (`--suite network`)
 
-Runs `cases/network/*.json` against real backends (Wikipedia, arXiv, Hacker
-News, …) and prints how many sources each returned. It **never fails** — the live
-web drifts and rate-limits — so it's run on a schedule / manual dispatch, not on
-every PR.
+Runs `cases/network/*.json` against the real backends (Wikipedia, arXiv, Hacker
+News, …) plus one live Google Flights read, checks that no raw HTML entity leaks
+into a title, and drives the deep pipeline once end to end. It runs weekly and on
+manual dispatch, never on a PR.
+
+`evals/canary.mjs` decides what an empty case means, from what the run recorded:
+
+| Verdict | Meaning | The run |
+|---|---|---|
+| `ok` | at least one result | green |
+| `drift` | the upstream answered twice and nothing was read from it, or answered in another shape or with a 404/410 | red at once |
+| `silent` | it refused, throttled or did not answer | red after three runs in a row |
+
+A case with `"mayBlock": true` turns CI addresses away by policy (scraped search
+engines, shared public keys): its silence is printed as "not verified" and never
+turns the run red. The count of silent runs lives in the `canary-state` artifact
+(`--state <file>`).

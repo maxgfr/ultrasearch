@@ -1,12 +1,18 @@
 name: Evals (network)
 
-# The network eval suite hits real keyless backends (Wikipedia, arXiv, Hacker
-# News, …). The live web drifts and rate-limits, so this is report-only and
-# never gates a PR — it runs weekly and on manual dispatch to surface drift.
+# The network eval suite hits the real upstreams (Wikipedia, arXiv, Hacker News,
+# Google Flights, …), weekly and on manual dispatch. It never gates a PR: an
+# outage elsewhere is not a defect here. It does go red when an upstream answered
+# and nothing was read from it, or has been silent for three runs in a row
+# (evals/canary.mjs) — a run that is green whatever happens tells nobody.
 on:
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
   workflow_dispatch:
+
+permissions:
+  actions: read # the previous run's canary-state artifact
+  contents: read
 
 jobs:
   network-evals:
@@ -22,8 +28,30 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build the bundle
         run: pnpm run build
-      - name: Network evals (report-only)
-        run: pnpm run eval:network
+      - name: Fetch what the previous run left
+        # Best effort: with no state, the counts of silent runs start again.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for run in $(gh run list --workflow evals.yml --branch main --status completed --limit 5 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" --name canary-state --dir "$RUNNER_TEMP/canary"; then echo "state from run $run"; exit 0; fi
+          done
+          echo "no previous state"
+
+      - name: Network evals
+        run: |
+          mkdir -p "$RUNNER_TEMP/canary"
+          node evals/run.mjs --suite network --state "$RUNNER_TEMP/canary/state.json"
+
+      - name: Keep the state for the next run
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: canary-state
+          path: ${{ runner.temp }}/canary/state.json
+          if-no-files-found: ignore
+          retention-days: 90
 
       - name: Publish the report to the run summary
         if: always()

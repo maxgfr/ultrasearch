@@ -2,7 +2,7 @@
 // Evaluation harness for ultrasearch.
 //
 //   node evals/run.mjs --suite offline   # deterministic, offline; FAILS CI on regression
-//   node evals/run.mjs --suite network   # hits real keyless backends; report-only (exit 0)
+//   node evals/run.mjs --suite network [--state <file>]   # hits the real upstreams; fails on drift, or on a silence that lasts
 //
 // Offline cases use the built-in `fixture` backend (no network) plus two
 // structural checks: the committed example dossier must pass `check`, and it
@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync, readdirSync, existsSync, mkdtempSync, rmSy
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { fold, judge } from "./canary.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = join(ROOT, "scripts", "ultrasearch.mjs");
@@ -19,6 +20,11 @@ const BUNDLE = join(ROOT, "scripts", "ultrasearch.mjs");
 const suite = (() => {
   const i = process.argv.indexOf("--suite");
   return i !== -1 ? process.argv[i + 1] : "offline";
+})();
+// Where the network suite keeps how many runs in a row each upstream was silent.
+const stateFile = (() => {
+  const i = process.argv.indexOf("--state");
+  return i !== -1 ? process.argv[i + 1] : undefined;
 })();
 
 function run(args) {
@@ -233,34 +239,52 @@ function retrievalSignalsProbe() {
 // before emitting. This is an invariant (not web drift), so a leak is a real bug.
 const RAW_ENTITY = /&(amp|lt|gt|quot|apos|nbsp|#0?39|#x27|#\d+);/i;
 
+// One case, once: how many sources, and what the run recorded about silence.
+function runCase(c) {
+  const out = mkdtempSync(join(tmpdir(), "us-eval-net-"));
+  try {
+    const r = run(["gather", "--q", c.question, "--mode", c.mode, "--backends", (c.backends || []).join(","), ...localeArgs(c), "--no-cache", "--out", out]);
+    const file = (name) => (existsSync(join(out, name)) ? JSON.parse(readFileSync(join(out, name), "utf8")) : undefined);
+    const count = file("sources.json")?.length ?? 0;
+    const verdict = judge(count, file("manifest.json"));
+    if (verdict.verdict === "drift" && r.stderr && !existsSync(join(out, "manifest.json"))) verdict.why += ` — ${r.stderr.trim().split("\n").pop()}`;
+    return { count, ...verdict };
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+// The Google Flights card reader parses a page nobody promised to keep, and no
+// backend case reaches it.
+function flightCase() {
+  const date = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
+  const r = run(["flights", "--q", `CDG JFK ${date}`, "--lang", "en", "--region", "FR", "--browser", "off"]);
+  if (r.status !== 0) return { count: 0, verdict: "drift", why: r.stderr.trim().split("\n").pop() };
+  const google = JSON.parse(r.stdout).pages[0].observations.find((o) => o.source === "Google Flights");
+  if (google.cards?.length) return { count: google.cards.length, verdict: "ok" };
+  return { count: 0, verdict: /^No readable/.test(google.unavailable) ? "drift" : "silent", why: google.unavailable };
+}
+
 function network() {
-  console.log("ultrasearch evals — network (report-only)\n");
+  console.log("ultrasearch evals — network\n");
   const recall = [];
   const hygieneRows = [];
   let deep = null;
 
-  // 1. Per-backend recall: each keyless backend returns something (or is openly
-  //    rate-limited). Report-only — the live web drifts and throttles.
-  console.log("backend recall:");
-  for (const c of loadCases("network")) {
-    const out = mkdtempSync(join(tmpdir(), "us-eval-net-"));
+  // 1. Each upstream returns something, or says why not. A case that answered
+  //    with nothing is asked again before it is called drift.
+  console.log("upstreams:");
+  const cases = [...loadCases("network").map((c) => ({ ...c, probe: () => runCase(c) })), { id: "google-flights", backends: ["flights"], mayBlock: true, probe: flightCase }];
+  for (const c of cases) {
+    let r;
     try {
-      const r = run(["gather", "--q", c.question, "--mode", c.mode, "--backends", (c.backends || []).join(","), ...localeArgs(c), "--out", out]);
-      if (r.status !== 0) {
-        console.log(`  · [${c.id}] gather exited ${r.status} (network)`);
-        recall.push({ id: c.id, backends: (c.backends || []).join(","), count: null, note: `gather exited ${r.status}` });
-        continue;
-      }
-      const sources = JSON.parse(readFileSync(join(out, "sources.json"), "utf8"));
-      const mark = sources.length ? "·" : "○"; // ○ = empty (often rate-limited; expected)
-      console.log(`  ${mark} [${c.id}] ${sources.length} sources via ${(c.backends || []).join(",")}`);
-      recall.push({ id: c.id, backends: (c.backends || []).join(","), count: sources.length, note: "" });
+      r = c.probe();
+      if (r.verdict === "drift") r = c.probe();
     } catch (e) {
-      console.log(`  · [${c.id}] ${e.message}`);
-      recall.push({ id: c.id, backends: (c.backends || []).join(","), count: null, note: e.message });
-    } finally {
-      rmSync(out, { recursive: true, force: true });
+      r = { count: 0, verdict: "drift", why: e.message };
     }
+    console.log(`  ${r.verdict === "ok" ? "✓" : r.verdict === "silent" ? "○" : "✗"} [${c.id}] ${r.verdict === "ok" ? `${r.count} result(s)` : `${r.verdict}: ${r.why}`}`);
+    recall.push({ id: c.id, backends: c.backends.join(","), mayBlock: !!c.mayBlock, ...r });
   }
 
   // 2. Entity hygiene: no raw HTML entity may leak into a title/snippet (catches
@@ -295,26 +319,35 @@ function network() {
   console.log("\ndeep-tier end-to-end (real web):");
   deep = deepSmoke();
 
-  writeNetworkReport({ recall, hygiene: hygieneRows, deep });
-  console.log("\nnetwork evals: report-only (does not gate CI) — wrote eval-network-report.md");
+  const state = fold(stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : undefined, recall);
+  if (stateFile) writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  writeNetworkReport({ recall, hygiene: hygieneRows, deep, findings: state.findings });
+  console.log("\nnetwork evals: wrote eval-network-report.md");
+  for (const f of state.findings) console.error(`  ✗ ${f}`);
+  // `failures` are this repo's own invariants: a raw entity, a broken pipeline.
+  if (state.red || failures) {
+    console.error(`network evals: ${state.findings.length + failures} finding(s)`);
+    process.exit(1);
+  }
 }
 
 // Write a human-readable markdown report + a machine summary next to the run, so
 // the weekly workflow can surface drift ($GITHUB_STEP_SUMMARY + an artifact)
-// instead of it scrolling past in the log. `○` recall means a backend returned
-// nothing — often a transient rate-limit, but a persistent one is real drift.
-function writeNetworkReport({ recall, hygiene, deep }) {
-  const dead = recall.filter((r) => r.count === 0).map((r) => r.id);
+// instead of it scrolling past in the log.
+function writeNetworkReport({ recall, hygiene, deep, findings }) {
+  const dead = recall.filter((r) => r.verdict !== "ok").map((r) => r.id);
   const md = [];
   md.push("# ultrasearch — network eval report");
   md.push("");
-  md.push("_Report-only: the live web drifts and rate-limits, so this never gates CI. A backend that returns nothing across every run is likely real drift, not a transient throttle._");
+  md.push("_`drift`: the upstream answered and nothing was read from it — red at once. `silent`: it refused, throttled or did not answer — red after three runs in a row, never for an upstream that blocks CI addresses by policy._");
+  md.push("");
+  md.push(findings.length ? findings.map((f) => `- ✗ ${f}`).join("\n") : "No finding.");
   md.push("");
   md.push("## Backend recall");
   md.push("");
-  md.push("| case | backends | sources |");
-  md.push("| --- | --- | --- |");
-  for (const r of recall) md.push(`| ${r.id} | ${r.backends} | ${r.count === null ? "· " + r.note : r.count === 0 ? "○ 0 (empty)" : r.count} |`);
+  md.push("| case | backends | results | verdict |");
+  md.push("| --- | --- | --- | --- |");
+  for (const r of recall) md.push(`| ${r.id} | ${r.backends} | ${r.count} | ${r.verdict}${r.why ? `: ${r.why.replaceAll("|", "\\|")}` : ""}${r.mayBlock && r.verdict === "silent" ? " (blocks CI addresses: not verified)" : ""} |`);
   md.push("");
   md.push("## Entity hygiene");
   md.push("");
@@ -326,10 +359,9 @@ function writeNetworkReport({ recall, hygiene, deep }) {
   md.push("");
   md.push(deep ? `${deep.ok ? "✓" : "✗"} ${deep.stages.join(" · ")}` : "○ skipped (network thin)");
   md.push("");
-  if (dead.length) md.push(`> ⚠ ${dead.length} backend(s) returned nothing: **${dead.join(", ")}** — check for upstream drift.`);
   const summary = {
     deadBackends: dead,
-    recall: recall.map((r) => ({ id: r.id, count: r.count })),
+    recall: recall.map((r) => ({ id: r.id, count: r.count, verdict: r.verdict })),
     hygiene: hygiene.map((h) => ({ id: h.id, leaks: h.leaks })),
     deep: deep ? { ok: deep.ok } : null,
   };
@@ -347,7 +379,7 @@ function deepSmoke() {
   try {
     const q = "how do token bucket and leaky bucket rate limiting differ";
     const planR = run(["plan", "--q", q, "--mode", "topic", "--run-root", join(root, "deep")]);
-    if (planR.status !== 0) return skip("plan failed (skipped)");
+    if (planR.status !== 0) return fail("plan failed — it uses no network"), { ok: false, stages: ["plan failed"] };
     const subs = JSON.parse(planR.stdout).subQuestions.slice(0, 2);
     for (const s of subs) {
       run(["gather", "--q", s.question, "--queries", (s.queries || []).join("|"), "--mode", "topic", "--depth", "deep", "--out", s.out]);

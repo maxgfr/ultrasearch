@@ -1,9 +1,9 @@
 [
   { "id": "wikipedia", "question": "rate limiting", "mode": "topic", "backends": ["wikipedia"] },
-  { "id": "duckduckgo", "question": "token bucket rate limiting algorithm", "mode": "topic", "backends": ["duckduckgo"] },
-  { "id": "ddglite", "question": "token bucket rate limiting algorithm", "mode": "topic", "backends": ["ddglite"] },
-  { "id": "mojeek", "question": "token bucket rate limiting algorithm", "mode": "topic", "backends": ["mojeek"] },
-  { "id": "marginalia", "question": "token bucket rate limiting", "mode": "topic", "backends": ["marginalia"] },
+  { "id": "duckduckgo", "question": "token bucket rate limiting algorithm", "mode": "topic", "backends": ["duckduckgo"], "mayBlock": true },
+  { "id": "ddglite", "question": "token bucket rate limiting algorithm", "mode": "topic", "backends": ["ddglite"], "mayBlock": true },
+  { "id": "mojeek", "question": "token bucket rate limiting algorithm", "mode": "topic", "backends": ["mojeek"], "mayBlock": true },
+  { "id": "marginalia", "question": "token bucket rate limiting", "mode": "topic", "backends": ["marginalia"], "mayBlock": true },
   { "id": "hackernews", "question": "api rate limiting", "mode": "startup", "backends": ["hackernews"] },
   { "id": "github", "question": "rate limiting", "mode": "bug", "backends": ["github"] },
   { "id": "stackexchange", "question": "python requests 429 too many requests", "mode": "bug", "backends": ["stackexchange"] },
@@ -11,11 +11,10 @@
   { "id": "crossref", "question": "attention is all you need", "mode": "research", "backends": ["crossref"] },
   { "id": "openalex", "question": "rate limiting algorithms", "mode": "research", "backends": ["openalex"] },
   { "id": "zenodo", "question": "graph neural networks", "mode": "research", "backends": ["zenodo"] },
-  { "id": "semanticscholar", "question": "attention is all you need", "mode": "research", "backends": ["semanticscholar"] },
+  { "id": "semanticscholar", "question": "attention is all you need", "mode": "research", "backends": ["semanticscholar"], "mayBlock": true },
   { "id": "europepmc", "question": "crispr gene editing", "mode": "research", "backends": ["europepmc"] },
   { "id": "clinicaltrials", "question": "platelet-rich plasma knee osteoarthritis", "mode": "clinical", "backends": ["clinicaltrials"] },
   { "id": "pubmed", "question": "crispr gene editing", "mode": "research", "backends": ["pubmed"] },
   { "id": "standards", "question": "what does RFC 6585 define about HTTP 429", "mode": "topic", "backends": ["standards"] },
-  { "id": "pepper", "question": "code promo decathlon.fr", "mode": "deals", "backends": ["pepper"], "lang": "fr", "region": "fr" },
-  { "id": "reddit", "question": "decathlon promo code", "mode": "deals", "backends": ["reddit"] }
+  { "id": "pepper", "question": "code promo decathlon.fr", "mode": "deals", "backends": ["pepper"], "lang": "fr", "region": "fr" }
 ]

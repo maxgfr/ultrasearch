@@ -312,7 +312,7 @@ extractor with a note.
   with a coverage ratchet, an offline smoke run, the offline evals (incl. a
   RED/GREEN semantic-gate probe), and a Node-18 floor job that runs the committed
   bundle with no devDeps. Saved-response canaries (`tests/fixtures/api/`) catch
-  scholarly-API schema drift; a weekly network eval reports live-backend recall.
+  scholarly-API schema drift; a weekly network eval goes red when an upstream drifts or stays silent.
 
 ## Grounding model
 
