@@ -38,11 +38,20 @@ export function windowEnd(text: string, start: number): number {
   return /[\uD800-\uDBFF]/.test(text[end - 1]!) ? end - 1 : end;
 }
 
-// Rank bounded, contiguous windows of the complete fetched text. The source
-// slices stay verbatim; offsets refer to the original extract, not this digest.
-export function selectSourcePassages(text: string, question: string, depth: Manifest["depth"]): string {
-  const cap = depth === "deep" ? Infinity : depth === "standard" ? 8000 : 4000;
-  if (text.length <= cap || !question.trim()) return capExtract(text, depth);
+/** Below this, what is left between two passages is a fragment. */
+const MIN_PASSAGE = 120;
+
+interface Passage {
+  start: number;
+  end: number;
+}
+
+const capOf = (depth: Manifest["depth"]): number => (depth === "deep" ? Infinity : depth === "standard" ? 8000 : 4000);
+
+// Rank bounded, contiguous windows of the complete fetched text, clear of the
+// ones in `held`. The source slices stay verbatim; offsets refer to the original
+// extract, not this digest.
+function rankPassages(text: string, question: string, depth: Manifest["depth"], held: Passage[] = []): Passage[] {
   const matcher = buildMatcher(question);
   const candidates: { start: number; end: number; score: number }[] = [];
   for (let start = 0; start < text.length; ) {
@@ -59,23 +68,57 @@ export function selectSourcePassages(text: string, question: string, depth: Mani
     }
     start = end;
   }
-  if (!candidates.length) return capExtract(text, depth);
   candidates.sort((a, b) => b.score - a.score || a.start - b.start);
-  const selected: { start: number; end: number }[] = [];
+  const selected: Passage[] = [];
   const maxPassages = depth === "summary" ? 3 : 6;
-  let remaining = cap - 800; // source-position labels and the omission notice
-  for (const candidate of candidates) {
+  let remaining = capOf(depth) - 800; // source-position labels and the omission notice
+  for (const { score: _, ...candidate } of candidates) {
     if (selected.length >= maxPassages) break;
-    if (selected.some((w) => candidate.start < w.end && candidate.end > w.start)) continue;
+    // The part of a held neighbour this window shares is dropped, not the window.
+    for (const w of held) {
+      if (candidate.start >= w.start && candidate.start < w.end) candidate.start = w.end;
+      if (candidate.end > w.start && candidate.end <= w.end) candidate.end = w.start;
+    }
+    if (candidate.end - candidate.start < MIN_PASSAGE) continue;
+    if ([...held, ...selected].some((w) => candidate.start < w.end && candidate.end > w.start)) continue;
     const length = candidate.end - candidate.start;
     if (length > remaining) continue;
     selected.push(candidate);
     remaining -= length;
   }
+  return selected.sort((a, b) => a.start - b.start);
+}
+
+const printPassage = (text: string, w: Passage): string =>
+  `[Source passage: characters ${w.start + 1}-${w.end} of ${text.length}]\n${text.slice(w.start, w.end)}`;
+
+export function selectSourcePassages(text: string, question: string, depth: Manifest["depth"]): string {
+  if (text.length <= capOf(depth) || !question.trim()) return capExtract(text, depth);
+  const selected = rankPassages(text, question, depth);
   if (!selected.length) return capExtract(text, depth);
-  selected.sort((a, b) => a.start - b.start);
-  return (
-    selected.map((w) => `[Source passage: characters ${w.start + 1}-${w.end} of ${text.length}]\n${text.slice(w.start, w.end)}`).join("\n\n") +
-    `\n\n${OMISSION_NOTICE}`
-  );
+  return `${selected.map((w) => printPassage(text, w)).join("\n\n")}\n\n${OMISSION_NOTICE}`;
+}
+
+const CUT_MARK = /\n\n… \[truncated\]\s*$/;
+
+/** Whether a stored extract holds only part of its page. */
+export function isPartialExtract(extract: string): boolean {
+  return extract.trimEnd().endsWith(OMISSION_NOTICE) || CUT_MARK.test(extract);
+}
+
+/**
+ * A partial extract with the passages of `text` that answer another question
+ * added after what it holds. Nothing held is removed: the report may already
+ * quote it. Undefined when the page has no other passage on that question.
+ */
+export function addPassages(extract: string, text: string, question: string, depth: Manifest["depth"]): { extract: string; added: number } | undefined {
+  const body = extract.trimEnd().endsWith(OMISSION_NOTICE) ? extract.trimEnd().slice(0, -OMISSION_NOTICE.length).trimEnd() : extract.replace(CUT_MARK, "");
+  // Positions mean the same text only while the page has not changed.
+  const held: Passage[] = [...body.matchAll(/^\[Source passage: characters (\d+)-(\d+) of (\d+)\]$/gm)]
+    .filter((m) => Number(m[3]) === text.length)
+    .map((m) => ({ start: Number(m[1]) - 1, end: Number(m[2]) }));
+  if (!held.length && CUT_MARK.test(extract)) held.push({ start: 0, end: body.trim().length });
+  const more = rankPassages(text, question, depth, held).filter((w) => !body.includes(text.slice(w.start, w.end).trim()));
+  if (!more.length) return undefined;
+  return { extract: `${[body, ...more.map((w) => printPassage(text, w))].join("\n\n")}\n\n${OMISSION_NOTICE}`, added: more.length };
 }

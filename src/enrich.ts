@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isPartialExtract } from "./passages.js";
 import type { BackendKind, BrowserMode, Manifest, RawSource, ReadAs, Source, SourceMeta, WebSearchHit } from "./types.js";
-import { readDossier, readSourceText, buildSource, writeSourceExtract, writeDossierIndex, maxSourceId } from "./dossier.js";
+import { readDossier, readSourceText, buildSource, extendSourceExtract, writeSourceExtract, writeDossierIndex, maxSourceId } from "./dossier.js";
 import { templateFor } from "./templates.js";
 import { annotateExtras } from "./extras.js";
 import { bestExcerpt, rescueViaWayback, looksLikePdfUrl, extractMainHtml, htmlToText, DEAD_LINK_STATUS } from "./backends/fetch.js";
@@ -28,6 +29,8 @@ export interface EnrichResult {
   added: boolean;
   /** An existing wall or snippet-only source got its text, under its own id. */
   repaired?: true;
+  /** The source was held in part: how many passages on the new question its extract gained. */
+  extended?: number;
   note?: string;
   /** Only on a read that handed its page to a human (`human`): how that went, when it did not end in a text. */
   handoff?: BrowserHumanOutcome;
@@ -80,6 +83,8 @@ interface Prepared {
   note?: string;
   /** The weak source (a wall, a snippet) this read repairs, in place, under its own id. */
   replaces?: Source;
+  /** The partly held source this read adds passages to (`fetch --q` on another aspect). */
+  extends?: Source;
 }
 type PrepareResult = Prepared | { ok: false; result: EnrichResult };
 
@@ -129,6 +134,7 @@ function remember(state: IngestState, s: Source, text: string): void {
 // batch recoverable, and it is not the cost the batching removed.
 function commit(dir: string, state: IngestState, p: Prepared): EnrichResult {
   if (p.replaces) return repair(dir, state, p, p.replaces);
+  if (p.extends) return extend(dir, state, p, p.extends);
   const id = `S${++state.maxId}`; // shares the S<n> scheme the grounding contract depends on
   // Annotated now, while the full page text is in hand: the extract on disk is
   // capped, and the extras (src/extras.ts) re-aggregate from meta at flush.
@@ -196,6 +202,21 @@ function repair(dir: string, state: IngestState, p: Prepared, old: Source): Enri
   for (const [k, v] of state.byIdentity) if (v === old) state.byIdentity.set(k, s);
   remember(state, s, p.text);
   return { id: old.id, added: false, repaired: true, ...(p.note ? { note: p.note } : {}) };
+}
+
+// Add to a source cut to its passages the ones that answer another question.
+// Its id, its record and what it already holds stay as they are.
+function extend(dir: string, state: IngestState, p: Prepared, old: Source): EnrichResult {
+  const n = extendSourceExtract(dir, old, p.text, state.manifest.depth, p.question);
+  return n
+    ? { id: old.id, added: false, extended: n, note: `${old.id}: added ${n} passage(s) of the page on "${p.question}" to its extract` }
+    : { id: old.id, added: false, note: `${old.id} is already in the dossier, and its page has no other passage on "${p.question}"` };
+}
+
+/** Whether `fetch --q` may look for more in a source: another question, and an extract that is only part of a page this can read again. */
+function heldInPart(state: IngestState, s: Source, question: string, more: boolean | undefined): boolean {
+  if (!more || s.meta?.relayed || question.trim() === state.manifest.question.trim()) return false;
+  return isPartialExtract(readSourceText(state.dir, s));
 }
 
 // Persist the three index files — sources.json, manifest.json, DOSSIER.md —
@@ -452,7 +473,8 @@ export async function addSource(
   } = {},
 ): Promise<EnrichResult> {
   const state = loadState(dir);
-  const p = await prepareSource(() => state, url, { ...opts, harnessBudget: { left: 1 } });
+  const p = await prepareSource(() => state, url, { ...opts, more: !!opts.question, harnessBudget: { left: 1 } });
+  if (p.ok && p.extends) return commit(dir, state, p);
   if (!p.ok) {
     if (noteCheck(state, url, p.result.note)) flushIndex(dir, state);
     return p.result;
@@ -494,6 +516,8 @@ async function prepareSource(
     hostRead?: boolean;
     harnessUse?: string[];
     harnessBudget?: { left: number };
+    /** A page held in part may be read again for `question` (`fetch --q`). */
+    more?: boolean;
   },
 ): Promise<PrepareResult> {
   const state = stateOf();
@@ -544,6 +568,12 @@ async function prepareSource(
     ? (weakness(state.dir, existing) ?? (existing.meta?.relayed && opts.agentText && opts.readAs === "verbatim" ? "a digest" : undefined))
     : undefined;
   if (existing && !weak) {
+    if (heldInPart(state, existing, question, opts.more)) {
+      const p = await readSource(state, url, citeUrl, supplied, provider, ncbi, question, { ...opts, repairs: existing.id });
+      return p.ok
+        ? { ...p, extends: existing }
+        : { ok: false, result: { ...p.result, id: existing.id, note: `${existing.id} is in the dossier; reading its page again failed: ${p.result.note}` } };
+    }
     return { ok: false, result: { id: existing.id, added: false, note: `already in dossier as ${existing.id}` } };
   }
   // A page a human check is known to have stopped, or one held as a digest: the

@@ -15773,9 +15773,9 @@ function windowEnd(text, start) {
   if (boundary >= 0) return from + boundary + 1;
   return /[\uD800-\uDBFF]/.test(text[end - 1]) ? end - 1 : end;
 }
-function selectSourcePassages(text, question, depth) {
-  const cap = depth === "deep" ? Infinity : depth === "standard" ? 8e3 : 4e3;
-  if (text.length <= cap || !question.trim()) return capExtract(text, depth);
+var MIN_PASSAGE = 120;
+var capOf = (depth) => depth === "deep" ? Infinity : depth === "standard" ? 8e3 : 4e3;
+function rankPassages(text, question, depth, held2 = []) {
   const matcher = buildMatcher(question);
   const candidates2 = [];
   for (let start = 0; start < text.length; ) {
@@ -15790,25 +15790,48 @@ function selectSourcePassages(text, question, depth) {
     }
     start = end;
   }
-  if (!candidates2.length) return capExtract(text, depth);
   candidates2.sort((a, b) => b.score - a.score || a.start - b.start);
   const selected = [];
   const maxPassages = depth === "summary" ? 3 : 6;
-  let remaining = cap - 800;
-  for (const candidate of candidates2) {
+  let remaining = capOf(depth) - 800;
+  for (const { score: _, ...candidate } of candidates2) {
     if (selected.length >= maxPassages) break;
-    if (selected.some((w) => candidate.start < w.end && candidate.end > w.start)) continue;
+    for (const w of held2) {
+      if (candidate.start >= w.start && candidate.start < w.end) candidate.start = w.end;
+      if (candidate.end > w.start && candidate.end <= w.end) candidate.end = w.start;
+    }
+    if (candidate.end - candidate.start < MIN_PASSAGE) continue;
+    if ([...held2, ...selected].some((w) => candidate.start < w.end && candidate.end > w.start)) continue;
     const length = candidate.end - candidate.start;
     if (length > remaining) continue;
     selected.push(candidate);
     remaining -= length;
   }
+  return selected.sort((a, b) => a.start - b.start);
+}
+var printPassage = (text, w) => `[Source passage: characters ${w.start + 1}-${w.end} of ${text.length}]
+${text.slice(w.start, w.end)}`;
+function selectSourcePassages(text, question, depth) {
+  if (text.length <= capOf(depth) || !question.trim()) return capExtract(text, depth);
+  const selected = rankPassages(text, question, depth);
   if (!selected.length) return capExtract(text, depth);
-  selected.sort((a, b) => a.start - b.start);
-  return selected.map((w) => `[Source passage: characters ${w.start + 1}-${w.end} of ${text.length}]
-${text.slice(w.start, w.end)}`).join("\n\n") + `
+  return `${selected.map((w) => printPassage(text, w)).join("\n\n")}
 
 ${OMISSION_NOTICE}`;
+}
+var CUT_MARK = /\n\n… \[truncated\]\s*$/;
+function isPartialExtract(extract) {
+  return extract.trimEnd().endsWith(OMISSION_NOTICE) || CUT_MARK.test(extract);
+}
+function addPassages(extract, text, question, depth) {
+  const body = extract.trimEnd().endsWith(OMISSION_NOTICE) ? extract.trimEnd().slice(0, -OMISSION_NOTICE.length).trimEnd() : extract.replace(CUT_MARK, "");
+  const held2 = [...body.matchAll(/^\[Source passage: characters (\d+)-(\d+) of (\d+)\]$/gm)].filter((m) => Number(m[3]) === text.length).map((m) => ({ start: Number(m[1]) - 1, end: Number(m[2]) }));
+  if (!held2.length && CUT_MARK.test(extract)) held2.push({ start: 0, end: body.trim().length });
+  const more = rankPassages(text, question, depth, held2).filter((w) => !body.includes(text.slice(w.start, w.end).trim()));
+  if (!more.length) return void 0;
+  return { extract: `${[body, ...more.map((w) => printPassage(text, w))].join("\n\n")}
+
+${OMISSION_NOTICE}`, added: more.length };
 }
 
 // src/dossier.ts
@@ -15906,13 +15929,19 @@ function buildSource(rs, id, builtAt, question) {
   };
 }
 function renderSourceExtract(s, text, depth, question = "") {
-  const head = [
-    `# ${s.id} \u2014 ${s.title}`,
-    `- url: ${s.url}`,
-    `- backend: ${s.backend} \xB7 fetched: ${s.fetchedAt} \xB7 trust: ${s.trust} \xB7 score: ${s.score}`,
-    ""
-  ].join("\n");
-  return head + selectSourcePassages(text, question, depth) + "\n";
+  return extractHead(s) + selectSourcePassages(text, question, depth) + "\n";
+}
+function extractHead(s) {
+  return [`# ${s.id} \u2014 ${s.title}`, `- url: ${s.url}`, `- backend: ${s.backend} \xB7 fetched: ${s.fetchedAt} \xB7 trust: ${s.trust} \xB7 score: ${s.score}`, ""].join(
+    "\n"
+  );
+}
+function extendSourceExtract(dir, s, text, depth, question) {
+  const more = addPassages(readSourceText(dir, s), text, question, depth);
+  if (!more) return 0;
+  writeArtifact(join8(dir, s.extract), `${extractHead(s)}${more.extract}
+`);
+  return more.added;
 }
 function readSourceText(dir, s) {
   const p = join8(dir, s.extract);
@@ -19542,6 +19571,7 @@ function remember(state, s, text) {
 }
 function commit(dir, state, p) {
   if (p.replaces) return repair(dir, state, p, p.replaces);
+  if (p.extends) return extend(dir, state, p, p.extends);
   const id = `S${++state.maxId}`;
   const s = annotateExtras(p.text, buildSource(p.raw, id, (/* @__PURE__ */ new Date()).toISOString(), p.question), state.manifest);
   writeSourceExtract(dir, s, p.text, state.manifest.depth, p.question);
@@ -19581,6 +19611,14 @@ function repair(dir, state, p, old) {
   for (const [k, v] of state.byIdentity) if (v === old) state.byIdentity.set(k, s);
   remember(state, s, p.text);
   return { id: old.id, added: false, repaired: true, ...p.note ? { note: p.note } : {} };
+}
+function extend(dir, state, p, old) {
+  const n = extendSourceExtract(dir, old, p.text, state.manifest.depth, p.question);
+  return n ? { id: old.id, added: false, extended: n, note: `${old.id}: added ${n} passage(s) of the page on "${p.question}" to its extract` } : { id: old.id, added: false, note: `${old.id} is already in the dossier, and its page has no other passage on "${p.question}"` };
+}
+function heldInPart(state, s, question, more) {
+  if (!more || s.meta?.relayed || question.trim() === state.manifest.question.trim()) return false;
+  return isPartialExtract(readSourceText(state.dir, s));
 }
 function flushIndex(dir, state) {
   writeDossierIndex(dir, state.sources, state.manifest, state.template);
@@ -19723,7 +19761,8 @@ async function prepareFile(stateOf, abs, opts) {
 }
 async function addSource(dir, url, opts = {}) {
   const state = loadState(dir);
-  const p = await prepareSource(() => state, url, { ...opts, harnessBudget: { left: 1 } });
+  const p = await prepareSource(() => state, url, { ...opts, more: !!opts.question, harnessBudget: { left: 1 } });
+  if (p.ok && p.extends) return commit(dir, state, p);
   if (!p.ok) {
     if (noteCheck(state, url, p.result.note)) flushIndex(dir, state);
     return p.result;
@@ -19755,6 +19794,10 @@ async function prepareSource(stateOf, url, opts) {
   const existing = state.byCanon.get(canon) ?? identityKeys(citeUrl).map((k) => state.byIdentity.get(k)).find(Boolean);
   const weak = existing ? weakness(state.dir, existing) ?? (existing.meta?.relayed && opts.agentText && opts.readAs === "verbatim" ? "a digest" : void 0) : void 0;
   if (existing && !weak) {
+    if (heldInPart(state, existing, question, opts.more)) {
+      const p2 = await readSource(state, url, citeUrl, supplied, provider, ncbi, question, { ...opts, repairs: existing.id });
+      return p2.ok ? { ...p2, extends: existing } : { ok: false, result: { ...p2.result, id: existing.id, note: `${existing.id} is in the dossier; reading its page again failed: ${p2.result.note}` } };
+    }
     return { ok: false, result: { id: existing.id, added: false, note: `already in dossier as ${existing.id}` } };
   }
   const known = notedCheck(url, state.manifest.notes) ?? (existing && notedCheck(existing.url, state.manifest.notes)) ?? (weak === "a digest" ? weak : void 0);

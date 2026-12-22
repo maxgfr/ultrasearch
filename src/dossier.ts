@@ -7,7 +7,7 @@ import { sharedText, sourceSignals } from "./authority.js";
 import { ensureDir, isNoWrite, writeArtifact } from "./no-write.js";
 import { annotateExtras, writeExtras } from "./extras.js";
 import { focusedSnippet } from "./backends/fetch.js";
-import { selectSourcePassages } from "./passages.js";
+import { addPassages, selectSourcePassages } from "./passages.js";
 
 // The grounding contract, inlined into DOSSIER.md so the model writing the
 // tiers has the rules in front of it. `check` enforces exactly this.
@@ -153,13 +153,21 @@ export function buildSource(rs: RawSource, id: string, builtAt: string, question
 // The on-disk content of sources/S#.md: a small header + the cleaned, depth-
 // capped extract. Shared by writeDossier and the `fetch`/enrich path.
 export function renderSourceExtract(s: Source, text: string, depth: Manifest["depth"], question = ""): string {
-  const head = [
-    `# ${s.id} — ${s.title}`,
-    `- url: ${s.url}`,
-    `- backend: ${s.backend} · fetched: ${s.fetchedAt} · trust: ${s.trust} · score: ${s.score}`,
-    "",
-  ].join("\n");
-  return head + selectSourcePassages(text, question, depth) + "\n";
+  return extractHead(s) + selectSourcePassages(text, question, depth) + "\n";
+}
+
+function extractHead(s: Source): string {
+  return [`# ${s.id} — ${s.title}`, `- url: ${s.url}`, `- backend: ${s.backend} · fetched: ${s.fetchedAt} · trust: ${s.trust} · score: ${s.score}`, ""].join(
+    "\n",
+  );
+}
+
+/** Add to a source's partial extract the passages of its page on another question. Returns how many. */
+export function extendSourceExtract(dir: string, s: Source, text: string, depth: Manifest["depth"], question: string): number {
+  const more = addPassages(readSourceText(dir, s), text, question, depth);
+  if (!more) return 0;
+  writeArtifact(join(dir, s.extract), `${extractHead(s)}${more.extract}\n`);
+  return more.added;
 }
 
 // Inverse of renderSourceExtract: recover a source's cleaned text from its
