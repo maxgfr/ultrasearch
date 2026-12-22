@@ -51,7 +51,7 @@ describe("index columns", () => {
     // check AND from the verify worklist (no [S#] left on the row).
     const md = ["| Item | Verdict |", "|---|---|", "| Drug X cures 95% of adult cancers worldwide [S1] | yes |"].join("\n");
     const texts = unitsOfFile(md).map((u) => (u.kind === "text" ? u.text : ""));
-    expect(texts).toEqual(["Drug X cures 95% of adult cancers worldwide [S1] yes"]);
+    expect(texts).toEqual(["Drug X cures 95% of adult cancers worldwide [S1] | yes"]);
     const dir = scratch();
     writeFixtureDossier(dir, 1);
     writeFileSync(join(dir, "REPORT.md"), md);
@@ -64,17 +64,17 @@ describe("index columns", () => {
 
   it("keeps a first column of years, of words, or a lone numbered row", () => {
     const years = ["| Year | Event |", "|---|---|", "| 2019 | First release [S1] |", "| 2021 | Second release [S1] |"].join("\n");
-    expect(unitsOfFile(years).map((u) => (u.kind === "text" ? u.text : ""))[0]).toBe("2019 First release [S1]");
+    expect(unitsOfFile(years).map((u) => (u.kind === "text" ? u.text : ""))[0]).toBe("2019 | First release [S1]");
     const words = ["| Tool | Note |", "|---|---|", "| curl | fetches [S1] |", "| 7 | odd row [S1] |"].join("\n");
-    expect(unitsOfFile(words).map((u) => (u.kind === "text" ? u.text : ""))[1]).toBe("7 odd row [S1]");
+    expect(unitsOfFile(words).map((u) => (u.kind === "text" ? u.text : ""))[1]).toBe("7 | odd row [S1]");
     const lone = ["| k | v |", "|---|---|", "| 3 | three things [S1] |"].join("\n");
-    expect(unitsOfFile(lone).map((u) => (u.kind === "text" ? u.text : ""))[0]).toBe("3 three things [S1]");
+    expect(unitsOfFile(lone).map((u) => (u.kind === "text" ? u.text : ""))[0]).toBe("3 | three things [S1]");
   });
 
   // Audit: any small-integer first column was dropped — a data column too.
   it("keeps a first column of small data values that do not run", () => {
     const md = ["| Eyes | Outcome |", "|---|---|", "| 41 | operated with two pockets [S1] |", "| 39 | followed four years [S1] |"].join("\n");
-    expect(unitsOfFile(md).map((u) => (u.kind === "text" ? u.text : ""))).toEqual(["41 operated with two pockets [S1]", "39 followed four years [S1]"]);
+    expect(unitsOfFile(md).map((u) => (u.kind === "text" ? u.text : ""))).toEqual(["41 | operated with two pockets [S1]", "39 | followed four years [S1]"]);
     const header = ["| # | Outcome |", "|---|---|", "| 4 | first [S1] |", "| 2 | second [S1] |"].join("\n");
     expect(unitsOfFile(header).map((u) => (u.kind === "text" ? u.text : ""))).toEqual(["first [S1]", "second [S1]"]);
   });

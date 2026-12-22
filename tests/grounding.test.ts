@@ -188,3 +188,50 @@ describe("how a paper states its figures and its date", () => {
     expect(absentFigures("The 2024 analysis pooled 40 trials [S1].", [e])).toEqual(["2024"]);
   });
 });
+
+// Recorded from the same question asked again: "50 to 84 | 200,000 IU" was read as 84200000.
+describe("a table row read as one claim", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "us-table-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const TABLE = [
+    "| Trial | People | Dose | Result |",
+    "|---|---|---|---|",
+    "| ViDA, New Zealand [S1] | 5,110 adults aged 50 to 84 | 200,000 IU, then 100,000 IU monthly | 74.1% had an infection on vitamin D, 73.7% on placebo |",
+  ].join("\n");
+  const warningsFor = (extract: string): string => {
+    writeFixtureDossier(dir, 1);
+    writeFileSync(join(dir, "sources", "S1.md"), extract);
+    writeFileSync(join(dir, "REPORT.md"), `# R\n\n${TABLE}\n`);
+    return formatCheckReport(runCheck(dir), dir);
+  };
+
+  it("keeps the figures of two neighbouring cells apart, and lets the first cell name the source of the row", () => {
+    const out = warningsFor("5110 adults, 50 to 84 years old, took 200 000 IU then 100 000 IU monthly. ARI: 74.1% versus 73.7%.");
+    expect(out).not.toMatch(/numeral/);
+    expect(out).not.toMatch(/after the last citation/);
+  });
+
+  it("still names a figure of the row that the source does not carry", () => {
+    const out = warningsFor("5110 adults, 50 to 84 years old, took 200 000 IU then 100 000 IU monthly. ARI: 74.1% versus 70.2%.");
+    expect(out).toContain('numeral "73.7"');
+  });
+
+  it("still points at a cell that follows a source cited further along the row", () => {
+    writeFixtureDossier(dir, 1);
+    writeFileSync(
+      join(dir, "REPORT.md"),
+      "# R\n\n| Trial | Finding | Reception |\n|---|---|---|\n| ViDA | No effect at all [S1] | The whole profession welcomed the finding with great enthusiasm |\n",
+    );
+    expect(formatCheckReport(runCheck(dir), dir)).toMatch(/The whole profession welcomed/);
+  });
+
+  it("reads thousands set apart by a thin space", () => {
+    const e = evidenceOf("IPD were obtained for 10\u2009933 (96.6%) participants, aged 65\u20099 more.");
+    expect(absentFigures("Data covered 10,933 people [S1].", [e])).toEqual([]);
+    expect(absentFigures("Data covered 659 people [S1].", [e])).toEqual(["659"]);
+  });
+});

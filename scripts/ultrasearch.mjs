@@ -20071,8 +20071,9 @@ function isTableRow(line) {
 function cellsOf(line) {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
 }
+var CELL_BREAK = " | ";
 function tableCells2(line, dropFirst = false) {
-  return (dropFirst ? cellsOf(line).slice(1) : cellsOf(line)).join(" ");
+  return (dropFirst ? cellsOf(line).slice(1) : cellsOf(line)).join(CELL_BREAK);
 }
 var INDEX_HEADER = /^(#|n[°ºo]\.?|no\.|num(ber|éro|ero)?\.?|r[ée]f(s|\.|érence|erence)?\.?|id|item)$/i;
 var INDEX_CELL = /^\[?\d{1,3}\]?\.?$/;
@@ -20682,7 +20683,7 @@ var MONTH_FIRST = new RegExp("(?<!\\p{L})(\\p{L}{3,10})\\.?\\s+(\\d{1,2})(?:st|n
 var NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
 var key = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : void 0;
 var lettersOnly = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-var pointDecimals = (s) => s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
+var pointDecimals = (s) => s.replace(/(?<=\d)[\u2009\u2008\u2007](?=\d{3}(?!\d))/g, "\u202F").replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
 var recordTitle = (s) => {
   const year = s.meta?.year;
   return year && !s.title.includes(String(year)) ? `${s.title} (${year})` : s.title;
@@ -20765,6 +20766,8 @@ function uncitedTail(claim, isClaim) {
   let last = -1;
   for (const m of text.matchAll(new RegExp(TOKEN_RE2.source, TOKEN_RE2.flags))) if (/^(?:S\d+|M)$/.test(m[1].trim())) last = m.index + m[0].length;
   if (last < 0) return [];
+  const firstCellEnd = text.indexOf(CELL_BREAK);
+  if (firstCellEnd >= last) return [];
   return text.slice(last).replace(/^[\s.,;:!?)»”"*_]+/, "").split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“«*_])/u).map((s) => s.trim()).filter(isClaim);
 }
 

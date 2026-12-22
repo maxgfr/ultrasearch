@@ -1,7 +1,7 @@
 // What a cited claim asserts verbatim — figures, dates, quotations, addresses —
 // and whether the text it cites carries it. Shared by `check` (the gate) and
 // `verify` (the worklist), so the two never disagree on what a source states.
-import { extractNumerals, hasNumeral, normalizeNumeralText, stripInlineCode, TOKEN_RE, trimDecimalZeros } from "./claims.js";
+import { CELL_BREAK, extractNumerals, hasNumeral, normalizeNumeralText, stripInlineCode, TOKEN_RE, trimDecimalZeros } from "./claims.js";
 import { sourceTextWithoutPassageLabels } from "./passages.js";
 import type { Source } from "./types.js";
 
@@ -52,11 +52,14 @@ const lettersOnly = (s: string): string =>
 
 /**
  * Medical journals print a decimal with a middle dot ("0·94") or without its
- * zero (".86"): the same figures as "0.94" and "0.86". A run of dots ("3·5·7")
- * is a product.
+ * zero (".86"), and set thousands apart with a thin space: the same figures as
+ * "0.94", "0.86" and "10 933". A run of dots ("3·5·7") is a product.
  */
 const pointDecimals = (s: string): string =>
-  s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
+  s
+    .replace(/(?<=\d)[\u2009\u2008\u2007](?=\d{3}(?!\d))/g, "\u202F")
+    .replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2")
+    .replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
 
 /** What a source's record says of it: its title and, when known, the year it was published. */
 export const recordTitle = (s: Pick<Source, "title" | "meta">): string => {
@@ -175,6 +178,9 @@ export function uncitedTail(claim: string, isClaim: (sentence: string) => boolea
   let last = -1;
   for (const m of text.matchAll(new RegExp(TOKEN_RE.source, TOKEN_RE.flags))) if (/^(?:S\d+|M)$/.test(m[1]!.trim())) last = m.index + m[0].length;
   if (last < 0) return [];
+  // The first cell of a table row says whose figures the row holds: its source backs the other cells.
+  const firstCellEnd = text.indexOf(CELL_BREAK);
+  if (firstCellEnd >= last) return [];
   return text
     .slice(last)
     .replace(/^[\s.,;:!?)»”"*_]+/, "")

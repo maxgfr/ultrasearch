@@ -49,8 +49,10 @@ function cellsOf(line: string): string[] {
     .split("|")
     .map((c) => c.trim());
 }
+// Cells keep a bar between them: joined by a space, "84 | 200,000" reads as one number.
+export const CELL_BREAK = " | ";
 function tableCells(line: string, dropFirst = false): string {
-  return (dropFirst ? cellsOf(line).slice(1) : cellsOf(line)).join(" ");
+  return (dropFirst ? cellsOf(line).slice(1) : cellsOf(line)).join(CELL_BREAK);
 }
 
 // A header that names an index column: "#", "N°", "No.", "Ref", "Réf.", "ID"…
