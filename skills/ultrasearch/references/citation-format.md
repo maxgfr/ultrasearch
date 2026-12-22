@@ -107,12 +107,28 @@ work around it:
   `verdicts[]` at check time, so a hand-edited or stale summary can't flip the
   outcome.
 
-A claim's numeral that no cited extract contains caps its verdict at `partial`,
-and `check --strict-numerals` turns the default warning into a hard failure.
+A claim's figure or full date that no cited extract contains caps its verdict at
+`partial`, and `check --strict-numerals` turns the default warning into a hard
+failure. A date is compared as a date, across notations (`2028-02-16`,
+"February 16, 2028", "16 février 2028"), so the right day in the wrong month is
+caught. Spelled-out numbers and single digits are not checked.
 Labels are not claims: the first column of a table is skipped when it is an
 index (headed `#`, `N°`, `Ref`, `Réf.`, or holding only short running numbers),
 and `<!-- ultrasearch:no-numerals -->` exempts the paragraph, list or table right
 after it — still checked for citations, never for figures.
+
+A quotation of five words or more that no source cited for it carries fails
+`check`; when another source of the dossier carries it, the message names it.
+Case, punctuation, line breaks and quote marks are ignored, `…`, `[…]` and
+`[inserted words]` cut a quotation into parts checked one by one, and a
+translation in quote marks right after a quotation that was found is left alone.
+In a verification report, which quotes the document it checks, it only warns.
+
+Two more warnings: an address in a cited claim that is no source's and appears in
+no extract, and sentences that follow the last `[S#]` of their paragraph, which
+the paragraph's citation passes without backing. None of this reads meaning: a
+paraphrase that says the opposite of its source passes `check`, and is what
+`verify` is for.
 
 A cited source whose extract is a wall (cookie, consent, anti-bot page) fails
 `check` outright, however well the `[S#]` resolves; one holding only a snippet

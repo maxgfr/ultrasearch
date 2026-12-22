@@ -2,24 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, Manifest, Source, VerifyResult } from "./types.js";
 import { DEEP_CAPS } from "./types.js";
-import {
-  maskedFile,
-  unitsOfMasked,
-  stripInlineCode,
-  unitSourceTokens,
-  extractNumerals,
-  hasNumeral,
-  normalizeNumeralText,
-  trimDecimalZeros,
-  stripHtmlComments,
-  type Unit,
-  TOKEN_RE,
-  SOURCE_RE,
-} from "./claims.js";
+import { maskedFile, unitsOfMasked, stripInlineCode, unitSourceTokens, stripHtmlComments, type Unit, TOKEN_RE, SOURCE_RE } from "./claims.js";
 import { readSourceText, sourceIdentityError, upgradeLegacyManifest, upgradeLegacySources } from "./dossier.js";
 import { isApiEndpoint } from "./citable.js";
 import { bindToWorklist, reduceVerdicts } from "./verify.js";
 import { sourceTextWithoutPassageLabels } from "./passages.js";
+import { absentFigures, absentQuotes, carriesQuote, claimUrls, type Evidence, evidenceOf, uncitedTail } from "./grounding.js";
+import { canonicalizeUrl } from "./util.js";
 import { MIN_USEFUL_CHARS, usefulChars, wallPattern } from "./walls.js";
 import { hasOpenQuestions } from "./templates.js";
 
@@ -446,34 +435,53 @@ export function runCheck(
   // here, and the claim units are the ones `analyzeFile` already parsed — so an
   // 80-source dossier stays cheap and REPORT is never parsed twice.
   const numeralIssues: NonNullable<CheckResult["numeralIssues"]> = [];
-  const normCache = new Map<string, string | null>();
-  const normOf = (id: string): string | null => {
-    let t = normCache.get(id);
-    if (t === undefined) {
+  const quoteIssues: NonNullable<CheckResult["quoteIssues"]> = [];
+  const foreignUrls = new Set<string>();
+  const tails: string[] = [];
+  const manifest = readManifestSafe(dir);
+  const evidence = new Map<string, Evidence | null>();
+  const evidenceFor = (id: string): Evidence | null => {
+    let e = evidence.get(id);
+    if (e === undefined) {
       const raw = textOf(id);
-      t = raw === null ? null : trimDecimalZeros(normalizeNumeralText(sourceTextWithoutPassageLabels(raw)));
-      normCache.set(id, t);
+      e = raw === null ? null : evidenceOf(raw, bySourceId.get(id)?.title);
+      evidence.set(id, e);
     }
-    return t;
+    return e;
+  };
+  // An address is known when a source lives there or some extract prints it.
+  const known = new Set(sources.flatMap((s) => [s.url, s.canonicalUrl, s.meta?.textVia].filter((u) => typeof u === "string").map(canonicalizeUrl)));
+  const knownUrl = (url: string): boolean => {
+    if (known.has(canonicalizeUrl(url))) return true;
+    if (!sources.some((s) => textOf(s.id)?.includes(url))) return false;
+    known.add(canonicalizeUrl(url));
+    return true;
   };
   for (const a of analyses) {
     if (!HARD_FILES.includes(a.file)) continue;
     for (const u of a.units) {
-      // `<!-- ultrasearch:no-numerals -->` exempts the block after it: its
-      // figures are labels (a reference table's numbers), not claims.
-      if (u.noNumerals) continue;
       for (const claim of u.kind === "text" ? [u.text] : u.items) {
         const cited = unitSourceTokens(claim).filter((id) => ids.has(id));
         if (!cited.length) continue;
-        const nums = extractNumerals(claim);
-        if (!nums.length) continue;
-        const texts = cited.map(normOf).filter((t): t is string => t !== null);
+        // A flight report links prefilled searches, which no source has to print.
+        if (manifest?.mode !== "flights") for (const url of claimUrls(claim)) if (!knownUrl(url)) foreignUrls.add(url);
+        tails.push(...uncitedTail(claim, (s) => claimWordCount(s) >= MIN_CLAIM_WORDS));
+        // `<!-- ultrasearch:no-numerals -->` exempts the block after it: its
+        // figures are labels (a reference table's numbers), and its quotations
+        // are the checked document's own words, not claims.
+        if (u.noNumerals) continue;
+        const texts = cited.map(evidenceFor).filter((t): t is Evidence => t !== null);
         if (!texts.length) continue;
-        for (const n of nums) {
-          const bare = trimDecimalZeros(n);
-          if (!texts.some((t) => hasNumeral(t, bare))) {
-            numeralIssues.push({ file: a.file, claim: claim.trim().slice(0, 120), numeral: n, sourceIds: cited });
-          }
+        const at = { file: a.file, claim: claim.trim().slice(0, 120), sourceIds: cited };
+        for (const numeral of absentFigures(claim, texts)) numeralIssues.push({ ...at, numeral });
+        for (const quote of absentQuotes(claim, texts)) {
+          const foundIn = sources
+            .filter((s) => {
+              const e = cited.includes(s.id) ? null : evidenceFor(s.id);
+              return e !== null && carriesQuote(e, quote);
+            })
+            .map((s) => s.id);
+          quoteIssues.push({ ...at, quote: quote.slice(0, 200), ...(foundIn.length ? { foundIn } : {}) });
         }
       }
     }
@@ -487,10 +495,34 @@ export function runCheck(
     if (opts.strictNumerals) errors.push(`--strict-numerals: ${msg}`);
     else warnings.push(msg);
   }
+  // A figure can be rounded or derived, so it warns. Quote marks claim the words
+  // themselves: a quotation its source does not carry was invented, reworded, or
+  // belongs to someone else. A verification report quotes the document it
+  // checks, which is not a source, so there it warns.
+  if (quoteIssues.length) {
+    const eg = quoteIssues[0]!;
+    const msg =
+      `${quoteIssues.length} quotation(s) not found in the source(s) cited for them ` +
+      `(e.g. "${eg.quote.slice(0, 80)}" cited to ${eg.sourceIds.join(", ")}${eg.foundIn ? `, but it is in ${eg.foundIn.join(", ")}` : ""}). ` +
+      `Copy the words from the extract, cite the source that carries them, or paraphrase without quote marks.`;
+    if (manifest?.template === "verification") warnings.push(msg);
+    else errors.push(msg);
+  }
+  if (foreignUrls.size) {
+    warnings.push(
+      `${foreignUrls.size} address(es) in cited claim(s) that no source has or prints: ${[...foreignUrls].slice(0, 5).join(", ")}. ` +
+        `Open each one before presenting it, or \`fetch --url\` it into the dossier.`,
+    );
+  }
+  if (tails.length) {
+    warnings.push(
+      `${tails.length} sentence(s) come after the last citation of their paragraph (e.g. "${tails[0]!.slice(0, 80)}"): ` +
+        `one [S#] passes the whole paragraph, so nothing says who backs them. Cite each, or flag it [M].`,
+    );
+  }
 
   // Recall: a thin dossier (flagged by `gather`) warns; `--min-sources N` makes
   // a hard floor that fails the gate, so a high-stakes run can require coverage.
-  const manifest = readManifestSafe(dir);
   if (manifest?.recallFloor) {
     warnings.push(
       `Thin dossier: ${manifest.recallFloor.count} source(s) retrieved (recall floor ${manifest.recallFloor.floor}) — ` +
@@ -520,6 +552,7 @@ export function runCheck(
   const result: CheckResult = {
     ok: errors.length === 0,
     ...(numeralIssues.length ? { numeralIssues } : {}),
+    ...(quoteIssues.length ? { quoteIssues } : {}),
     ...(walledCited.length ? { walledCited } : {}),
     ...(snippetCited.length ? { snippetCited } : {}),
     filesChecked: present,
@@ -560,6 +593,8 @@ export function formatCheckReport(r: CheckResult, dir: string): string {
   for (const w of (r.walledCited ?? []).slice(0, 8)) lines.push(`  ✗ ${w.id} is a ${w.wall}, not content`);
   for (const n of (r.numeralIssues ?? []).slice(0, 5))
     lines.push(`  ⚠ [${n.file}] numeral "${n.numeral}" not in ${n.sourceIds.join("/")}: "${n.claim.slice(0, 80)}…"`);
+  for (const q of (r.quoteIssues ?? []).slice(0, 5))
+    lines.push(`  ✗ [${q.file}] quotation not in ${q.sourceIds.join("/")}${q.foundIn ? ` (it is in ${q.foundIn.join("/")})` : ""}: "${q.quote.slice(0, 80)}"`);
   if (r.semantic) {
     const s = r.semantic;
     lines.push(`  semantic: supported ${s.supported} · partial ${s.partial} · refuted ${s.refuted} · unsupported ${s.unsupported}`);
@@ -567,6 +602,9 @@ export function formatCheckReport(r: CheckResult, dir: string): string {
   }
   for (const e of r.errors) lines.push(`  ✗ ${e}`);
   for (const w of r.warnings) lines.push(`  ⚠ ${w}`);
-  lines.push(r.ok ? `  ✓ report is grounded — every claim cites a source or is a flagged hint` : `  ✗ report is NOT grounded`);
+  const figures = r.numeralIssues?.length ?? 0;
+  if (!r.ok) lines.push(`  ✗ report is NOT grounded`);
+  else if (figures) lines.push(`  ⚠ every claim cites a source, but ${figures} figure(s) or date(s) above are in none of them — settle each before presenting`);
+  else lines.push(`  ✓ report is grounded — every claim cites a source or is a flagged hint`);
   return lines.join("\n");
 }

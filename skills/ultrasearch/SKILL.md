@@ -263,7 +263,7 @@ node <skill-dir>/scripts/ultrasearch.mjs refcheck --refs <list.txt|thesis.docx|r
 | `relink` | source urls in an existing dossier — exit 2 under `--stdout` | `--run` alone repairs every source whose own text names where it lives, then prints what it couldn't prove · `--list` (dry run) · `--id <S#> --url <page>` (your answer) · `--title` · `--json`. |
 | `drop` | removes sources from an existing dossier — exit 2 under `--stdout` | `--run` · `--id S43,S44` · `--where wall\|snippet\|offtopic` · `--dry-run` · `--json`. Deletes the extracts and rewrites the index. Ids are stable: the gaps stay and a dropped id is never reused, so a report still citing one fails `check` as dangling — it says which tier cites what. |
 | `render` | `index.html` + `index.md` in the run dir (`--stdout`: `index.md` only, to stdout) | `--run` · `--no-html` · `--no-md` · `--out` (⚠ moves the HTML only) |
-| `check` | nothing; exit ≠ 0 ⇒ ungrounded | `--run` · `--semantic` · `--require-verify` · `--strict-numerals` · `--fail-on-wall` (a cited snippet-only source fails too) · `--min-sources <n>` · `--json`. A cited **wall** always fails. |
+| `check` | nothing; exit ≠ 0 ⇒ ungrounded | `--run` · `--semantic` · `--require-verify` · `--strict-numerals` · `--fail-on-wall` (a cited snippet-only source fails too) · `--min-sources <n>` · `--json`. A cited **wall** always fails, and so does a quotation its source does not carry. |
 | `modes` | nothing (prints) | `--json`. The live mode → backend-profile map. |
 | `doctor` | nothing (prints) | `--json`. Which optional helpers are live: SearXNG, Firecrawl (and which one answers: `firecrawl-local <version>` or `self-hosted`, and whether Firecrawl Local starts itself on first use), the browser rung (which binary, which mode, why it is off) and the PDF ladder. They are skipped in SILENCE when absent, so this is how you learn a container is up but unused, or that a stronger PDF reader is missing. |
 | `searxng` · `firecrawl` | containers (Firecrawl: Docker, or the `firecrawl-local` binary when on PATH) | `status` (read-only) · `up` · `down` — **`up` / `down` are user-run only, see I7**: propose the command, never run it on your own initiative. Both are auto-detected on localhost, so a plain `gather` uses them with no flag once they are up; an installed `firecrawl-local` starts itself on first use (I7). |
@@ -407,6 +407,13 @@ not hand control back mid-retrieval.
    ⛔ or snippet-only source, `fetch` (or `ingest`) its page again: when the
    re-read finds the text, it **replaces the weak one under the same `[S#]`**
    ("repaired S7"); when it does not, the id comes back with why.
+
+   It also fails on a **quotation** (five words or more in quote marks) that no
+   source cited for it carries, and names the source that does. It **warns** on
+   three things to settle one by one before you present: a figure or a full date
+   in none of the cited extracts, an address no source has or prints, and
+   sentences left after the last `[S#]` of their paragraph. It cannot tell
+   whether a paraphrase is faithful: reread the extract for the claims that matter.
 
    A figure that is a label, not a claim — a reference table's numbers — is not
    checked against the sources: a table's first column is skipped when it is an

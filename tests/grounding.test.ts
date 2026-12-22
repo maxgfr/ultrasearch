@@ -1,0 +1,149 @@
+// `check` said "report is grounded" over an invented quotation, a real one
+// credited to the wrong page, a date moved by a month and an address nobody
+// printed. Each case below passed before src/grounding.ts existed.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { formatCheckReport, runCheck } from "../src/check.js";
+import { absentFigures, absentQuotes, evidenceOf } from "../src/grounding.js";
+import { buildWorklist } from "../src/verify.js";
+import { writeFixtureDossier } from "./dossierfix.js";
+
+const ANNOUNCEMENT = `# S1. Decreasing Certificate Lifetimes
+
+- **URL:** https://src.test/S1
+
+---
+
+Over the next two years we will move to 45-day certificates.
+- February 10, 2027: our default profile will switch to issuing certificates with a 64-day lifetime.
+- February 16, 2028: we will further reduce it to 45-day certificates with a 7 hour
+  authorization reuse period.
+The change is explained at https://letsencrypt.test/docs/profiles for every client. `.repeat(2);
+const BALLOT = `# S2. Ballot SC-081v3
+
+- **URL:** https://src.test/S2
+
+---
+
+The maximum validity period falls to 200 days as of 15 March 2026, to 100 days as of 15 March 2027 and to 47 days as of 15 March 2029.
+"Subscribers must be prepared to replace certificates more often than ever before", the ballot says, and it lists every affected party in turn.
+`.repeat(2);
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "us-grounding-"));
+  writeFixtureDossier(dir, 2);
+  writeFileSync(join(dir, "sources/S1.md"), ANNOUNCEMENT);
+  writeFileSync(join(dir, "sources/S2.md"), BALLOT);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const check = (body: string, opts = {}) => {
+  writeFileSync(join(dir, "REPORT.md"), `# Report\n\n${body}\n\n## Open questions\n\n- None yet.\n`);
+  return runCheck(dir, opts);
+};
+const figures = (r: ReturnType<typeof runCheck>) => (r.numeralIssues ?? []).map((n) => n.numeral);
+
+describe("quotations", () => {
+  it("fails an invented one", () => {
+    const r = check(`The authority writes that "every website will be required to pay for renewal" from now on [S1].`);
+    expect(r.ok).toBe(false);
+    expect(r.quoteIssues).toMatchObject([{ quote: "every website will be required to pay for renewal", sourceIds: ["S1"] }]);
+    expect(r.quoteIssues![0]!.foundIn).toBeUndefined();
+  });
+
+  it("fails a real one credited to the wrong source, and names the right one", () => {
+    const quote = "Subscribers must be prepared to replace certificates more often than ever before";
+    const r = check(`The announcement says "${quote}" to its readers [S1].`);
+    expect(r.ok).toBe(false);
+    expect(r.quoteIssues![0]!.foundIn).toEqual(["S2"]);
+    expect(formatCheckReport(r, dir)).toContain("S2");
+    expect(check(`The ballot says "${quote}" to its readers [S2].`)).toMatchObject({ ok: true });
+  });
+
+  it("finds one across a line break, other quote marks, a cut or an inserted word", () => {
+    const e = [evidenceOf(ANNOUNCEMENT)];
+    expect(absentQuotes(`« we will further reduce it to 45-day certificates with a 7 hour authorization reuse period » [S1]`, e)).toEqual([]);
+    expect(absentQuotes(`“Over the next two years we […] move to 45-day certificates” [S1]`, e)).toEqual([]);
+    expect(absentQuotes(`"we will further reduce [the lifetime] to 45-day certificates" [S1]`, e)).toEqual([]);
+    expect(absentQuotes(`"we will further reduce it to 30-day certificates" [S1]`, e)).toHaveLength(1);
+  });
+
+  it("leaves alone a term in quote marks, an inch mark, code, and the translation after a quotation it found", () => {
+    const e = [evidenceOf(ANNOUNCEMENT)];
+    expect(absentQuotes(`The so-called "classic" profile and the "tls server" one [S1].`, e)).toEqual([]);
+    expect(absentQuotes(`A 27" screen shows the whole certificate chain of the site at once [S1].`, e)).toEqual([]);
+    expect(absentQuotes('Run `certbot --msg "one two three four five six"` [S1].', e)).toEqual([]);
+    expect(
+      absentQuotes(`"Over the next two years we will move to 45-day certificates" (« Nous passerons à des certificats de 45 jours en deux ans ») [S1].`, e),
+    ).toEqual([]);
+  });
+
+  it("only warns in a verification report, which quotes the document it checks", () => {
+    writeFixtureDossier(dir, 2, { template: "verification" });
+    writeFileSync(join(dir, "sources/S1.md"), ANNOUNCEMENT);
+    const r = check(`The document claims "certificates will soon last only ten days" but the announcement gives other dates [S1].`);
+    expect(r.ok).toBe(true);
+    expect(r.quoteIssues).toHaveLength(1);
+    expect(r.warnings.join(" ")).toMatch(/quotation/);
+  });
+});
+
+describe("figures and dates", () => {
+  it("compares a date as a date", () => {
+    expect(figures(check(`The default lifetime becomes 45 days on March 16, 2028 for everyone [S1].`))).toEqual(["March 16, 2028"]);
+    for (const d of ["February 16, 2028", "16 February 2028", "2028-02-16", "16 février 2028", "16. Februar 2028", "16 de febrero de 2028"])
+      expect(figures(check(`The default lifetime becomes 45 days on ${d} for everyone [S1].`)), d).toEqual([]);
+  });
+
+  it("reads past the eighth figure of a claim", () => {
+    const r = check(`The limits are 200, 100, 47, 15, 2026, 2027, 2029, 45, 64, 2028 and finally 398 days in this very table [S1][S2].`);
+    expect(figures(r)).toEqual(["398"]);
+  });
+
+  it("never signs off as grounded over a figure no source has", () => {
+    const r = check(`The default certificate lifetime becomes 33 days for everyone who renews [S1].`);
+    expect(r.ok).toBe(true);
+    const out = formatCheckReport(r, dir);
+    expect(out).not.toMatch(/✓ report is grounded/);
+    expect(out).toMatch(/none of them/);
+    expect(check(`The default certificate lifetime becomes 33 days for everyone who renews [S1].`, { strictNumerals: true }).ok).toBe(false);
+  });
+
+  it("gives the skeptic the same reading", () => {
+    check(`The default lifetime becomes 45 days on March 16, 2028 for everyone [S1].`);
+    expect(buildWorklist(dir).worklist.pairs[0]!.numeralsAbsent).toEqual(["March 16, 2028"]);
+  });
+
+  it("does not judge a date against a page whose dates it cannot read", () => {
+    expect(absentFigures("It starts on March 16, 2028 [S1].", [evidenceOf("2028年3月16日 16 2028")])).toEqual([]);
+  });
+});
+
+describe("addresses and trailing sentences", () => {
+  it("warns about an address no source has or prints, in text and in a link", () => {
+    const r = check(
+      `Read https://letsencrypt.test/45-day-calculator and [the tool](https://evil.test/setup) before the change happens [S1]. The profiles are at https://letsencrypt.test/docs/profiles [S1], announced on https://src.test/S1 [S1].`,
+    );
+    const w = r.warnings.find((x) => /address/.test(x))!;
+    expect(w).toContain("https://letsencrypt.test/45-day-calculator");
+    expect(w).toContain("https://evil.test/setup");
+    expect(w).toMatch(/^2 address/);
+  });
+
+  it("leaves the prefilled search links of a flight report alone", () => {
+    writeFixtureDossier(dir, 2, { mode: "flights" });
+    const r = check(`The [prefilled search](https://www.google.com/travel/flights?q=x) shows the same flight for the party [S1].`);
+    expect(r.warnings.join(" ")).not.toMatch(/address/);
+  });
+
+  it("points at the sentences that follow the last citation of a paragraph", () => {
+    const r = check(`Certificates move to 45 days in the coming years [S1]. The industry unanimously welcomed this change with great enthusiasm.`);
+    expect(r.warnings.join(" ")).toContain("The industry unanimously welcomed this change");
+    expect(check(`Certificates move to 45 days [S1]. The industry seems to have welcomed the change [M].`).warnings.join(" ")).not.toMatch(
+      /after the last citation/,
+    );
+  });
+});

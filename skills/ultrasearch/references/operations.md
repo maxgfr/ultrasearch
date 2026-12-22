@@ -11,7 +11,7 @@ decision surface; this is the operations manual.
 | `gather` | 1 | **Empty dossier** — every backend returned nothing usable. The output prints a 3-step bridge protocol. Never write tiers over this. |
 | `gather` · `merge` | 1 | `--out` / `--master` already holds a `REPORT.md` or `SUMMARY.md`. Both commands number the sources from S1, so that report would cite other pages: pass another directory, or `--force` (the report is kept, and must be rewritten and re-checked). A re-gather into a dossier also removes the `sources/S<n>.md` extracts the new run does not use — unless it found nothing at all. |
 | any writing command | 1 | Another ultrasearch process held the dossier for longer than `ULTRASEARCH_LOCK_WAIT_MS`. The error names its pid and the lock file. |
-| `check` | 1 | Ungrounded: a dangling `[S#]`, an unmarked unsourced claim, no citations at all, a **cited source whose extract is a wall**, or a `--semantic`/`--min-sources`/`--strict-numerals`/`--fail-on-wall` failure. |
+| `check` | 1 | Ungrounded: a dangling `[S#]`, an unmarked unsourced claim, no citations at all, a **cited source whose extract is a wall**, a **quotation its cited source does not carry**, or a `--semantic`/`--min-sources`/`--strict-numerals`/`--fail-on-wall` failure. |
 | `verify --apply` | 1 | The semantic gate failed — a claim its source refutes, or one whose every cited source is unsupported. |
 | `orchestrate` | 2 | The run dir does not exist, or `--phase <p>` was asked for before its worklist existed. The error names the command that produces it. |
 | `drop` | 1 | An `--id` that is not in the dossier (the others were still dropped). |
@@ -330,7 +330,7 @@ What to expect:
 - `orchestrate --run <RUN> --list` → per-phase `{ ready, items, ids, worklist,
   prerequisite }` without emitting anything. The cheap "can I fan out yet?" probe.
 - `check --run <dir> --json` → the full `CheckResult`, including `dangling`,
-  `unmarkedUnsourced`, `numeralIssues` and the semantic verdict summary.
+  `unmarkedUnsourced`, `numeralIssues`, `quoteIssues` and the semantic verdict summary.
 
 ## Retrieval quality signals
 
@@ -366,6 +366,8 @@ around them:
 | Round-2 verdicts corrupt | `verify` renumbers claim ids; `--apply <dir>` folds **every** `*verdict*.json` | Delete or archive the previous round's verdict files **before** adjudicating a new round. |
 | `index.md` isn't next to `index.html` | `render --run X --out Y` moves only the HTML | Copy it, or render without `--out`. |
 | A cited figure isn't in the source | Numeral asserted but absent from the extract | `fetch` the page that carries it, re-cite, or flag it `[M]`. `check --strict-numerals` makes this fatal. |
+| `check` fails: "quotation(s) not found in the source(s) cited" | Words in quote marks that the cited extract does not have: reworded, invented, or another source's | Copy the words from `sources/S#.md`, cite the source the message names, or drop the quote marks and paraphrase. |
+| `⚠ No answer from …` in `DOSSIER.md` | Engines that blocked, throttled or failed | Their silence says nothing about the question. Cover the gap with your own web search, or say in the report that they were not reached. |
 | `numeral not in S#` on a table's first column, or on page/reference labels | The figure is an index or a label, not a claim | A first column headed `#`, `N°`, `No.`, `Ref`, `Réf.` — or holding only short running numbers — is skipped automatically. For anything else, put `<!-- ultrasearch:no-numerals -->` on the line before the block: it is still checked for citations, never for figures. |
 | `check` fails: "cited source(s) are a wall, not content" | A source's extract is a cookie / consent / anti-bot page (flagged `⛔ wall` in `DOSSIER.md`, or recognised from its wording in an older dossier) | Do not cite it. Re-`fetch --url` the page or its text endpoint — a re-read that finds the text **repairs the source in place, same `[S#]`** — cite another source, or `drop --where wall`. |
 | `fetch --url` refuses: "extracted to a … wall" | The host is throttling you (some serve a consent wall or a reCAPTCHA page as HTTP **200**) | Working as intended — a wall is not content. Retry later, pace the run, or pass an endpoint that carries the same document: the text comes from there, a **page** is still what gets cited. |

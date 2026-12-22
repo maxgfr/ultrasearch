@@ -117,7 +117,8 @@ node <skill-dir>/scripts/ultrasearch.mjs check  --run <dir>
 ```
 
 The mechanical `check` **is** this route's exit gate; fix citations or add
-sources until it passes. Two knobs tighten it without invoking the deep tier:
+sources until it passes, then settle each figure, date and address it warns
+about. Two knobs tighten it without invoking the deep tier:
 `--strict-numerals` (an unattributed figure fails instead of warning) and
 `--min-sources <n>` (a too-thin dossier fails).
 

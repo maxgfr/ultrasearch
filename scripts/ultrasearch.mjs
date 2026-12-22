@@ -800,8 +800,8 @@ function npxTimeoutMs() {
 }
 function npxEnv() {
   const env2 = { ...process.env };
-  for (const [key, value] of Object.entries(FAIL_FAST)) {
-    if (env2[key] === void 0 && env2[key.toUpperCase()] === void 0) env2[key] = value;
+  for (const [key2, value] of Object.entries(FAIL_FAST)) {
+    if (env2[key2] === void 0 && env2[key2.toUpperCase()] === void 0) env2[key2] = value;
   }
   return env2;
 }
@@ -1207,8 +1207,8 @@ function walkXml(xml, v) {
 function attr(attrs, name) {
   let re = attrPatterns.get(name);
   if (!re) {
-    const key = name.startsWith("*:") ? `[\\w.-]+:${name.slice(2)}` : name.replace(/[.]/g, "\\.");
-    re = new RegExp(`(?:^|\\s)${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
+    const key2 = name.startsWith("*:") ? `[\\w.-]+:${name.slice(2)}` : name.replace(/[.]/g, "\\.");
+    re = new RegExp(`(?:^|\\s)${key2}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
     attrPatterns.set(name, re);
   }
   const m = re.exec(attrs);
@@ -2129,9 +2129,9 @@ function videoSource(url, opts = {}) {
 }
 function videoRunKey(site, id, pageUrl) {
   if (site === "youtube" && VIDEO_ID.test(id)) return id;
-  const key = safeKey(site, id);
-  const altered = key !== `${site}-${id}`;
-  return site === "web" || altered ? `${key.slice(0, 110)}-${shortHash(pageUrl ?? id)}` : key;
+  const key2 = safeKey(site, id);
+  const altered = key2 !== `${site}-${id}`;
+  return site === "web" || altered ? `${key2.slice(0, 110)}-${shortHash(pageUrl ?? id)}` : key2;
 }
 var VIDEO_ID;
 var YOUTUBE_HOSTS;
@@ -3063,9 +3063,9 @@ function expandTokens(tokens, max = 8) {
   const kept = /* @__PURE__ */ new Set();
   for (const { v } of all) {
     if (kept.size >= MAX_PATTERNS) break;
-    const key = deaccent(v.text);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key2 = deaccent(v.text);
+    if (seen.has(key2)) continue;
+    seen.add(key2);
     kept.add(v);
   }
   for (const ek of byCanonical.values()) ek.variants = ek.variants.filter((v) => kept.has(v));
@@ -3421,10 +3421,10 @@ function rrf(lists, keyOf, k = 60) {
   for (const list of lists) {
     const seen = /* @__PURE__ */ new Set();
     list.forEach((item, idx) => {
-      const key = keyOf(item);
-      if (seen.has(key)) return;
-      seen.add(key);
-      score.set(key, (score.get(key) ?? 0) + 1 / (k + idx + 1));
+      const key2 = keyOf(item);
+      if (seen.has(key2)) return;
+      seen.add(key2);
+      score.set(key2, (score.get(key2) ?? 0) + 1 / (k + idx + 1));
     });
   }
   return score;
@@ -3854,22 +3854,22 @@ function fuse(lists, keyOf = (item) => canonicalizeUrl(item.url)) {
   for (const list of lists) {
     const seenInList = /* @__PURE__ */ new Set();
     for (const it of list) {
-      const key = keyOf(it);
-      if (!seenInList.has(key)) {
-        seenInList.add(key);
-        foundBy.set(key, (foundBy.get(key) ?? 0) + 1);
+      const key2 = keyOf(it);
+      if (!seenInList.has(key2)) {
+        seenInList.add(key2);
+        foundBy.set(key2, (foundBy.get(key2) ?? 0) + 1);
       }
-      const prev = best.get(key);
+      const prev = best.get(key2);
       if (!prev) {
-        best.set(key, { ...it });
+        best.set(key2, { ...it });
       } else if (!prev.text && it.text) {
-        best.set(key, { ...it, meta: { ...prev.meta, ...it.meta } });
+        best.set(key2, { ...it, meta: { ...prev.meta, ...it.meta } });
       } else if (it.meta) {
         prev.meta = { ...it.meta, ...prev.meta };
       }
     }
   }
-  for (const [key, it] of best) it.meta = { ...it.meta, foundBy: foundBy.get(key) ?? 1 };
+  for (const [key2, it] of best) it.meta = { ...it.meta, foundBy: foundBy.get(key2) ?? 1 };
   const merged = [...best.values()];
   for (const it of merged) it.score = fused.get(keyOf(it)) ?? 0;
   merged.sort((a, b) => b.score - a.score || byCodeUnit(a.url, b.url));
@@ -4142,33 +4142,33 @@ function parseArgs(argv, spec) {
       continue;
     }
     const eq = arg.indexOf("=");
-    const key = eq !== -1 ? arg.slice(2, eq) : arg.slice(2);
-    const declared = boolFlags.has(key) || valueFlags.has(key);
-    const own = declared && (takes === void 0 || takes.has(key));
+    const key2 = eq !== -1 ? arg.slice(2, eq) : arg.slice(2);
+    const declared = boolFlags.has(key2) || valueFlags.has(key2);
+    const own = declared && (takes === void 0 || takes.has(key2));
     if (!own) {
       if (isHelpWord(arg)) return { kind: "help", command: command2 };
       if (isVersionWord(arg)) return { kind: "version" };
     }
     if (declared && !own) {
-      throw new UsageError(`--${key} does not apply to ${command2} \u2014 run \`${command2} --help\` for its options`);
+      throw new UsageError(`--${key2} does not apply to ${command2} \u2014 run \`${command2} --help\` for its options`);
     }
-    if (boolFlags.has(key)) {
-      if (eq !== -1) throw new UsageError(`--${key} is a boolean flag and takes no value`);
-      bools.add(key);
+    if (boolFlags.has(key2)) {
+      if (eq !== -1) throw new UsageError(`--${key2} is a boolean flag and takes no value`);
+      bools.add(key2);
       continue;
     }
-    if (!valueFlags.has(key)) {
-      throw new UsageError(`unknown flag "--${key}" \u2014 run --help for the supported options`);
+    if (!valueFlags.has(key2)) {
+      throw new UsageError(`unknown flag "--${key2}" \u2014 run --help for the supported options`);
     }
     if (eq !== -1) {
-      values[key] = arg.slice(eq + 1);
+      values[key2] = arg.slice(eq + 1);
       continue;
     }
     const next = argv[i + 1];
     if (next === void 0 || next.startsWith("--")) {
-      throw new UsageError(`missing value for --${key}`);
+      throw new UsageError(`missing value for --${key2}`);
     }
-    values[key] = next;
+    values[key2] = next;
     i++;
   }
   return { kind: "command", command: command2, positional, values, bools };
@@ -4208,13 +4208,13 @@ function encodeFrame(opcode, payload, opts = {}) {
   if (lenBytes === 2) head.writeUInt16BE(len, 2);
   if (lenBytes === 8) head.writeBigUInt64BE(BigInt(len), 2);
   if (!mask) return Buffer.concat([head, payload]);
-  const key = opts.maskKey ?? randomBytes(4);
-  key.copy(head, 2 + lenBytes);
-  return Buffer.concat([head, unmask(payload, key)]);
+  const key2 = opts.maskKey ?? randomBytes(4);
+  key2.copy(head, 2 + lenBytes);
+  return Buffer.concat([head, unmask(payload, key2)]);
 }
-function unmask(payload, key) {
+function unmask(payload, key2) {
   const out = Buffer.allocUnsafe(payload.length);
-  for (let i = 0; i < payload.length; i++) out[i] = payload[i] ^ key[i & 3];
+  for (let i = 0; i < payload.length; i++) out[i] = payload[i] ^ key2[i & 3];
   return out;
 }
 async function connectWebSocket(url, opts = {}) {
@@ -4227,8 +4227,8 @@ async function connectWebSocket(url, opts = {}) {
       return reject(new Error(`bad WebSocket URL: ${url}`));
     }
     if (u.protocol !== "ws:") return reject(new Error(`only ws:// URLs are supported, got ${u.protocol}//`));
-    const key = randomBytes(16).toString("base64");
-    const expected = createHash2("sha1").update(key + GUID).digest("base64");
+    const key2 = randomBytes(16).toString("base64");
+    const expected = createHash2("sha1").update(key2 + GUID).digest("base64");
     let settled = false;
     const settle = (fn) => {
       if (settled) return;
@@ -4240,7 +4240,7 @@ async function connectWebSocket(url, opts = {}) {
       host: u.hostname.replace(/^\[|\]$/g, ""),
       port: u.port || 80,
       path: u.pathname + u.search,
-      headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13" }
+      headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": key2, "Sec-WebSocket-Version": "13" }
     });
     const timer = setTimeout(
       () => settle(() => {
@@ -4351,10 +4351,10 @@ var init_ws = __esm({
         if (this.bytes < total) return void 0;
         const fin = (b[0] & 128) !== 0;
         const opcode = b[0] & 15;
-        const key = masked ? Buffer.from(b.subarray(off, off + 4)) : void 0;
+        const key2 = masked ? Buffer.from(b.subarray(off, off + 4)) : void 0;
         this.take(off + (masked ? 4 : 0));
         const payload = this.take(len);
-        if (key) for (let i = 0; i < payload.length; i++) payload[i] ^= key[i & 3];
+        if (key2) for (let i = 0; i < payload.length; i++) payload[i] ^= key2[i & 3];
         return { fin, opcode, payload };
       }
     };
@@ -4570,17 +4570,17 @@ ${method}`;
         });
       }
       on(method, handler, sessionId) {
-        const key = bucket(sessionId, method);
-        let set = this.handlers.get(key);
-        if (!set) this.handlers.set(key, set = /* @__PURE__ */ new Set());
+        const key2 = bucket(sessionId, method);
+        let set = this.handlers.get(key2);
+        if (!set) this.handlers.set(key2, set = /* @__PURE__ */ new Set());
         set.add(handler);
       }
       off(method, handler, sessionId) {
-        const key = bucket(sessionId, method);
-        const set = this.handlers.get(key);
+        const key2 = bucket(sessionId, method);
+        const set = this.handlers.get(key2);
         if (!set) return;
         set.delete(handler);
-        if (set.size === 0) this.handlers.delete(key);
+        if (set.size === 0) this.handlers.delete(key2);
       }
       /** Resolve with the params of the next matching event; reject on timeout or when the socket closes. */
       once(method, opts = {}) {
@@ -4796,8 +4796,8 @@ function humanAskTimeoutMs() {
 }
 async function humanLang(opts = {}) {
   const e = opts.env ?? process.env;
-  for (const key of ["LC_ALL", "LC_MESSAGES", "LANG"]) {
-    const v = e[key]?.trim();
+  for (const key2 of ["LC_ALL", "LC_MESSAGES", "LANG"]) {
+    const v = e[key2]?.trim();
     if (!v || /^(?:C|POSIX)(?:$|[.@])/i.test(v)) continue;
     return isFrench(v) ? "fr" : "en";
   }
@@ -6758,9 +6758,9 @@ function metaContent(html, keys) {
   const found = /* @__PURE__ */ new Map();
   for (const m of html.matchAll(/<meta(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
     const attrs = htmlAttributes(m[0]);
-    const key = (attrs.get("property") ?? attrs.get("name"))?.toLowerCase();
+    const key2 = (attrs.get("property") ?? attrs.get("name"))?.toLowerCase();
     const value = attrs.get("content")?.trim();
-    if (key && value && keys.includes(key) && !found.has(key)) found.set(key, decodeEntities(value).replace(/\s+/g, " ").trim());
+    if (key2 && value && keys.includes(key2) && !found.has(key2)) found.set(key2, decodeEntities(value).replace(/\s+/g, " ").trim());
   }
   return keys.map((k) => found.get(k)).find(Boolean);
 }
@@ -7796,8 +7796,8 @@ function cachePath(url, acceptLanguage = "", extractor = "native", variant = "")
   const canon = canonicalizeUrl(url);
   const domain = domainOf(url).replace(/[^a-z0-9.-]/gi, "_") || "url";
   const ns = extractor === "browser" ? "browser\0no-overlays" : extractor === "firecrawl" ? "firecrawl\0shaped" : extractor;
-  const key = `${canon}\0${acceptLanguage}\0${ns}${variant ? `\0${variant}` : ""}`;
-  return join14(cacheDir(), `${domain}-${fnv1a64(key).toString(16)}.json`);
+  const key2 = `${canon}\0${acceptLanguage}\0${ns}${variant ? `\0${variant}` : ""}`;
+  return join14(cacheDir(), `${domain}-${fnv1a64(key2).toString(16)}.json`);
 }
 function variantOf(opts) {
   const read3 = opts.fullPage ? "full" : opts.stripConsent ? "consent" : "";
@@ -7868,19 +7868,19 @@ function cacheReader(url, acceptLanguage = "") {
   const entries = /* @__PURE__ */ new Map();
   const keyOf = (ns, variant) => `${ns}\0${variantKey(ns, variant)}`;
   const meta = (ns, variant) => {
-    const key = keyOf(ns, variant);
-    if (!metas.has(key)) metas.set(key, open2 ? readCacheMeta(url, acceptLanguage, ns, variant) : void 0);
-    return metas.get(key);
+    const key2 = keyOf(ns, variant);
+    if (!metas.has(key2)) metas.set(key2, open2 ? readCacheMeta(url, acceptLanguage, ns, variant) : void 0);
+    return metas.get(key2);
   };
   return {
     meta,
     entry(ns, variant) {
-      const key = keyOf(ns, variant);
-      if (!entries.has(key)) {
+      const key2 = keyOf(ns, variant);
+      if (!entries.has(key2)) {
         const m = meta(ns, variant);
-        entries.set(key, m && readCacheBody(m));
+        entries.set(key2, m && readCacheBody(m));
       }
-      return entries.get(key);
+      return entries.get(key2);
     }
   };
 }
@@ -8748,8 +8748,8 @@ async function defaultHealth(url) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 1e3);
   try {
-    const key = env("FIRECRAWL_KEY");
-    const res = await fetch(url, { signal: ctrl.signal, headers: key ? { authorization: `Bearer ${key}` } : {} });
+    const key2 = env("FIRECRAWL_KEY");
+    const res = await fetch(url, { signal: ctrl.signal, headers: key2 ? { authorization: `Bearer ${key2}` } : {} });
     const body = (await res.text()).slice(0, 4096);
     return { status: res.status, contentType: res.headers.get("content-type"), body };
   } catch {
@@ -8792,11 +8792,11 @@ function defaultSpawnDetached(cmd, args, opts) {
   }
 }
 function defaultProbe(url, waitMs) {
-  const key = env("FIRECRAWL_KEY");
+  const key2 = env("FIRECRAWL_KEY");
   const res = spawnSync3(process.execPath, ["-e", PROBE_SCRIPT, url, String(waitMs)], {
     encoding: "utf8",
     timeout: waitMs + 1e4,
-    env: { ...process.env, ...key ? { STACK_PROBE_BEARER: key } : {} }
+    env: { ...process.env, ...key2 ? { STACK_PROBE_BEARER: key2 } : {} }
   });
   try {
     const out = JSON.parse(res.stdout || "null");
@@ -9239,8 +9239,8 @@ function firecrawlIsExplicit(opts = {}) {
   return !!(opts.firecrawl ?? env("FIRECRAWL"));
 }
 function authHeaders() {
-  const key = env("FIRECRAWL_KEY");
-  return key ? { authorization: `Bearer ${key}` } : void 0;
+  const key2 = env("FIRECRAWL_KEY");
+  return key2 ? { authorization: `Bearer ${key2}` } : void 0;
 }
 function markFirecrawlDown(base3) {
   for (const explicit of [true, false]) probeCache.markDown(`${base3}|${explicit}`);
@@ -9544,14 +9544,14 @@ var init_firecrawl = __esm({
     ProbeMemo = class {
       entries = /* @__PURE__ */ new Map();
       /** The verdict for `key`, probing when there is none or a "down" one expired. */
-      get(key, probe) {
-        const hit = this.entries.get(key);
+      get(key2, probe) {
+        const hit = this.entries.get(key2);
         if (hit && (hit.downAt === void 0 || Date.now() - hit.downAt < PROBE_DOWN_TTL_MS)) return hit.verdict;
         const entry = { verdict: probe() };
         void entry.verdict.then((up) => {
           if (!up) entry.downAt = Date.now();
         });
-        this.entries.set(key, entry);
+        this.entries.set(key2, entry);
         return entry.verdict;
       }
       /**
@@ -9560,11 +9560,11 @@ var init_firecrawl = __esm({
        * that saw the same "down", the first to forget it starts the new probe and
        * the rest share it.
        */
-      forgetDown(key) {
-        if (this.entries.get(key)?.downAt !== void 0) this.entries.delete(key);
+      forgetDown(key2) {
+        if (this.entries.get(key2)?.downAt !== void 0) this.entries.delete(key2);
       }
-      markDown(key) {
-        this.entries.set(key, { verdict: Promise.resolve(false), downAt: Date.now() });
+      markDown(key2) {
+        this.entries.set(key2, { verdict: Promise.resolve(false), downAt: Date.now() });
       }
       clear() {
         this.entries.clear();
@@ -13365,35 +13365,35 @@ function negotiateProtocol(requested) {
   return isProtocolVersion(requested) ? requested : LATEST_PROTOCOL;
 }
 function validateArgs(schema, args) {
-  for (const key of schema.required) {
-    const v = args[key];
-    if (v === void 0 || v === null || v === "") return `\`${key}\` is required`;
+  for (const key2 of schema.required) {
+    const v = args[key2];
+    if (v === void 0 || v === null || v === "") return `\`${key2}\` is required`;
   }
-  for (const [key, value] of Object.entries(args)) {
+  for (const [key2, value] of Object.entries(args)) {
     if (value === void 0 || value === null) continue;
-    const spec = schema.properties[key];
+    const spec = schema.properties[key2];
     if (!spec?.type) continue;
     const actual = Array.isArray(value) ? "array" : typeof value;
     if (spec.type === "number") {
       if (actual === "number" && Number.isFinite(value)) continue;
       if (actual === "string" && value.trim() !== "" && Number.isFinite(Number(value))) continue;
-      return `\`${key}\` must be a number, got ${actual === "string" ? JSON.stringify(value) : actual}`;
+      return `\`${key2}\` must be a number, got ${actual === "string" ? JSON.stringify(value) : actual}`;
     }
     if (spec.type === "array") {
-      if (actual !== "array") return `\`${key}\` must be an array, got ${actual}`;
+      if (actual !== "array") return `\`${key2}\` must be an array, got ${actual}`;
       const arr = value;
       if (spec.items?.type === "string" && !arr.every((x) => typeof x === "string")) {
-        return `\`${key}\` must be an array of strings`;
+        return `\`${key2}\` must be an array of strings`;
       }
       if (spec.enum) {
         const bad = arr.find((x) => typeof x === "string" && !spec.enum.includes(x));
-        if (bad !== void 0) return `\`${key}\` contains "${String(bad)}" \u2014 allowed: ${spec.enum.join(", ")}`;
+        if (bad !== void 0) return `\`${key2}\` contains "${String(bad)}" \u2014 allowed: ${spec.enum.join(", ")}`;
       }
       continue;
     }
-    if (actual !== spec.type) return `\`${key}\` must be a ${spec.type}, got ${actual}`;
+    if (actual !== spec.type) return `\`${key2}\` must be a ${spec.type}, got ${actual}`;
     if (spec.enum && typeof value === "string" && !spec.enum.includes(value)) {
-      return `\`${key}\` must be one of: ${spec.enum.join(", ")}`;
+      return `\`${key2}\` must be one of: ${spec.enum.join(", ")}`;
     }
   }
   return void 0;
@@ -13689,9 +13689,9 @@ function createServer(adapter, opts = {}) {
     }
     try {
       const normalized = Object.fromEntries(
-        Object.entries(args).map(([key, value]) => [
-          key,
-          decl.inputSchema.properties[key]?.type === "number" && typeof value === "string" ? Number(value) : value
+        Object.entries(args).map(([key2, value]) => [
+          key2,
+          decl.inputSchema.properties[key2]?.type === "number" && typeof value === "string" ? Number(value) : value
         ])
       );
       const { text: raw, artifact, images } = await adapter.callTool(name, normalized, context);
@@ -14104,14 +14104,14 @@ function readBody(req) {
 import { homedir as homedir4 } from "os";
 import { join as join5 } from "path";
 function withStackCache(action) {
-  const key = brand().envPrefix + "_CACHE_DIR";
-  const saved = process.env[key];
-  process.env[key] = process.env.ULTRA_STACK_CACHE_DIR || join5(homedir4(), ".cache", "skills");
+  const key2 = brand().envPrefix + "_CACHE_DIR";
+  const saved = process.env[key2];
+  process.env[key2] = process.env.ULTRA_STACK_CACHE_DIR || join5(homedir4(), ".cache", "skills");
   try {
     return action();
   } finally {
-    if (saved === void 0) delete process.env[key];
-    else process.env[key] = saved;
+    if (saved === void 0) delete process.env[key2];
+    else process.env[key2] = saved;
   }
 }
 function sharedStackControl(service, action, deps = {}) {
@@ -14495,9 +14495,9 @@ function rankFlightOffers(input) {
     const item = offer(row);
     if (party !== void 0 && party !== item.passengers) throw new Error("Compare the same party on every offer.");
     party = item.passengers;
-    const key = JSON.stringify([item.itinerary, item.seller, item.conditions, item.variant]);
-    const prior = offers.get(key);
-    offers.set(key, { ...item, displayed: latest(prior?.displayed, item.displayed), verified: latest(prior?.verified, item.verified) });
+    const key2 = JSON.stringify([item.itinerary, item.seller, item.conditions, item.variant]);
+    const prior = offers.get(key2);
+    offers.set(key2, { ...item, displayed: latest(prior?.displayed, item.displayed), verified: latest(prior?.verified, item.verified) });
   }
   const rows = [...offers.values()].map((item) => {
     const price = item.verified ?? item.displayed;
@@ -14822,9 +14822,9 @@ function planVariants(question, depth) {
   const seen = /* @__PURE__ */ new Set();
   const uniq = [];
   for (const v of variants) {
-    const key = v.toLowerCase();
-    if (v && !seen.has(key)) {
-      seen.add(key);
+    const key2 = v.toLowerCase();
+    if (v && !seen.has(key2)) {
+      seen.add(key2);
       uniq.push(v);
     }
   }
@@ -15922,9 +15922,9 @@ var searxngBackend = async (ctx) => {
     const before = found.length;
     for (const x of results.slice(0, perPage)) {
       if (!x?.url || typeof x.url !== "string") continue;
-      const key = canonicalizeUrl(x.url);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key2 = canonicalizeUrl(x.url);
+      if (seen.has(key2)) continue;
+      seen.add(key2);
       found.push({ url: x.url, title: String(x.title || x.url), snippet: String(x.content ?? "").slice(0, 360) });
     }
     if (found.length === before) break;
@@ -16010,9 +16010,9 @@ var duckduckgoBackend = async (ctx) => {
     }
     const before = found.length;
     for (const f of parseDdgPage(r.body, perPage)) {
-      const key = canonicalizeUrl(f.url);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key2 = canonicalizeUrl(f.url);
+      if (seen.has(key2)) continue;
+      seen.add(key2);
       found.push(f);
     }
     if (found.length === before) break;
@@ -16072,9 +16072,9 @@ var ddgliteBackend = async (ctx) => {
     }
     const before = found.length;
     for (const f of parseLitePage(r.body, perPage)) {
-      const key = canonicalizeUrl(f.url);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key2 = canonicalizeUrl(f.url);
+      if (seen.has(key2)) continue;
+      seen.add(key2);
       found.push(f);
     }
     if (found.length === before) break;
@@ -16133,9 +16133,9 @@ var mojeekBackend = async (ctx) => {
     }
     const before = found.length;
     for (const f of parseMojeekPage(r.body, perPage)) {
-      const key = canonicalizeUrl(f.url);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key2 = canonicalizeUrl(f.url);
+      if (seen.has(key2)) continue;
+      seen.add(key2);
       found.push(f);
     }
     if (found.length === before) break;
@@ -17248,8 +17248,8 @@ var PEPPER_SITES = {
 var REGION_ALIASES2 = { uk: "gb" };
 function pepperSiteFor(lang, region) {
   const [base3, sub] = lang.toLowerCase().split(/[-_]/);
-  const key = (region ?? sub ?? (base3 === "en" ? "" : base3) ?? "").toLowerCase();
-  const r = REGION_ALIASES2[key] ?? key;
+  const key2 = (region ?? sub ?? (base3 === "en" ? "" : base3) ?? "").toLowerCase();
+  const r = REGION_ALIASES2[key2] ?? key2;
   const site = PEPPER_SITES[r];
   return site ? { region: r, site } : void 0;
 }
@@ -17294,8 +17294,8 @@ function collectThreads(node, out, depth = 0) {
 }
 function regexThreads(html) {
   const text = html.replace(/&quot;/g, '"');
-  const str4 = (win, key) => {
-    const m = new RegExp(`"${key}":"((?:[^"\\\\]|\\\\.)*)"`).exec(win);
+  const str4 = (win, key2) => {
+    const m = new RegExp(`"${key2}":"((?:[^"\\\\]|\\\\.)*)"`).exec(win);
     return m ? tryJson(`"${m[1]}"`) : void 0;
   };
   const out = [];
@@ -17379,9 +17379,9 @@ function parsePepperVouchers(html) {
     if (!isObj2(v) || typeof v.code !== "string" || !v.code.trim()) continue;
     const listing = listings.filter((l) => l.at < m.index).at(-1);
     const expired = !!listing?.expired;
-    const key = `${v.code}|${expired}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key2 = `${v.code}|${expired}`;
+    if (seen.has(key2)) continue;
+    seen.add(key2);
     const end = typeof v.endTime === "string" ? v.endTime.slice(0, 10) : void 0;
     out.push({
       code: v.code.trim(),
@@ -17614,10 +17614,10 @@ function mergeVariants(backend, lists, notes) {
   const best = /* @__PURE__ */ new Map();
   for (const list of ranked) {
     for (const it of list) {
-      const key = canonicalizeUrl(it.url);
-      const prev = best.get(key);
-      if (!prev) best.set(key, { ...it });
-      else if (!prev.text && it.text) best.set(key, { ...it, meta: { ...prev.meta, ...it.meta } });
+      const key2 = canonicalizeUrl(it.url);
+      const prev = best.get(key2);
+      if (!prev) best.set(key2, { ...it });
+      else if (!prev.text && it.text) best.set(key2, { ...it, meta: { ...prev.meta, ...it.meta } });
       else if (it.meta) prev.meta = { ...it.meta, ...prev.meta };
     }
   }
@@ -17695,11 +17695,11 @@ function bibKey(s, used) {
   const year = s.meta?.year ? String(s.meta.year) : "";
   const word = s.title.split(/\s+/).find((w) => w.replace(/[^a-z0-9]/gi, "").length > 3)?.toLowerCase().replace(/[^a-z0-9]/g, "");
   const base3 = `${last || s.id.toLowerCase()}${year}${word ?? ""}` || s.id.toLowerCase();
-  let key = base3;
+  let key2 = base3;
   let n = 2;
-  while (used.has(key)) key = `${base3}${n++}`;
-  used.add(key);
-  return key;
+  while (used.has(key2)) key2 = `${base3}${n++}`;
+  used.add(key2);
+  return key2;
 }
 function toBibtex(sources) {
   const scholarly = sources.filter((s) => s.meta && (s.meta.doi || s.meta.arxivId || s.meta.authors?.length || s.meta.year));
@@ -17709,7 +17709,7 @@ function toBibtex(sources) {
   const used = /* @__PURE__ */ new Set();
   const out = ["% Generated by ultrasearch \u2014 research mode", ""];
   for (const s of scholarly) {
-    const key = bibKey(s, used);
+    const key2 = bibKey(s, used);
     const fields = [`  title = {${clean2(s.title)}}`];
     if (s.meta?.authors?.length) fields.push(`  author = {${s.meta.authors.map(clean2).join(" and ")}}`);
     if (s.meta?.year) fields.push(`  year = {${s.meta.year}}`);
@@ -17721,7 +17721,7 @@ function toBibtex(sources) {
     }
     if (s.url) fields.push(`  url = {${s.url.replace(/[{}]/g, (c) => c === "{" ? "%7B" : "%7D").replace(/\s+/g, "")}}`);
     fields.push(`  note = {ultrasearch source ${s.id}}`);
-    out.push(`@article{${key},`);
+    out.push(`@article{${key2},`);
     out.push(fields.join(",\n"));
     out.push(`}`);
     out.push("");
@@ -18792,9 +18792,9 @@ function resolveVariants(options) {
     const out = [];
     for (const q of options.queries) {
       const t = q.trim();
-      const key = t.toLowerCase();
-      if (t && !seen.has(key)) {
-        seen.add(key);
+      const key2 = t.toLowerCase();
+      if (t && !seen.has(key2)) {
+        seen.add(key2);
         out.push(t);
       }
     }
@@ -18897,15 +18897,15 @@ async function runGather(options) {
     return seedDomains.some((s) => d === s || d.endsWith("." + s));
   };
   const shopBanner = (url, html) => dealsMerchant && html && (namesMerchant(domainOf(url), dealsMerchant) || isSeed(url)) ? siteBannerText(html) : "";
-  const hydrate = (url, key) => {
-    let p = hydrateCache.get(key);
+  const hydrate = (url, key2) => {
+    let p = hydrateCache.get(key2);
     if (!p) {
       p = readPastCachedWall(url, extractOpts, !!options.cache).then((res) => {
         if (res.cached) cacheHits++;
         tallyExtractor(res, url);
         return res;
       });
-      hydrateCache.set(key, p);
+      hydrateCache.set(key2, p);
     }
     return p;
   };
@@ -18964,14 +18964,14 @@ async function runGather(options) {
       }
       if (it.text?.trim()) {
         it.fullText = true;
-        const key2 = canonicalizeUrl(it.url);
-        if (it.meta?.extractor && !prehydratedTallied.has(key2)) {
+        const key3 = canonicalizeUrl(it.url);
+        if (it.meta?.extractor && !prehydratedTallied.has(key3)) {
           tallyExtractor({ extractor: it.meta.extractor }, it.url);
-          prehydratedTallied.add(key2);
+          prehydratedTallied.add(key3);
         }
         return;
       }
-      const key = canonicalizeUrl(it.url);
+      const key2 = canonicalizeUrl(it.url);
       const ncbi = ncbiDocument(it.url);
       if (ncbi) {
         const got = await readNcbi(ncbi);
@@ -18985,8 +18985,8 @@ async function runGather(options) {
           return;
         }
       }
-      const fromCache = hydrateCache.has(key);
-      const res = await hydrate(it.url, key);
+      const fromCache = hydrateCache.has(key2);
+      const res = await hydrate(it.url, key2);
       const home = redirectedHome(it.url, res.finalUrl) ? res.finalUrl : void 0;
       const challenge = res.finalUrl && res.finalUrl !== it.url && challengeUrl(res.finalUrl) ? res.finalUrl : void 0;
       if (home)
@@ -19044,7 +19044,7 @@ async function runGather(options) {
           it.meta = { ...it.meta, waybackSnapshot: wb.timestamp };
           hydrateNotes.push(`Recovered ${it.url} from the Wayback Machine (snapshot ${wb.timestamp}).`);
           const rescuedAt = home || challenge ? { finalUrl: it.url } : {};
-          hydrateCache.set(key, Promise.resolve({ ...res, ...rescuedAt, text, title, waybackSnapshot: wb.timestamp }));
+          hydrateCache.set(key2, Promise.resolve({ ...res, ...rescuedAt, text, title, waybackSnapshot: wb.timestamp }));
         }
       }
       if (text && junk && res.extractor !== "firecrawl" && !await firecrawlLocalTried(res, options.firecrawl)) {
@@ -19056,12 +19056,12 @@ async function runGather(options) {
           junk = void 0;
           title = title || fc.data?.title;
           tallyExtractor({ extractor: "firecrawl" });
-          hydrateCache.set(key, Promise.resolve({ ...res, text: fcText, title, extractor: "firecrawl" }));
+          hydrateCache.set(key2, Promise.resolve({ ...res, text: fcText, title, extractor: "firecrawl" }));
           hydrateNotes.push(`Extraction from ${it.url} looked like a ${wall} \u2014 re-extracted it with Firecrawl.`);
         }
       }
-      if (!text && rescuesEmptyRead(res.status, browser) && !browserTried.has(key) && browserRescues < BROWSER_RESCUE_CAP) {
-        browserTried.add(key);
+      if (!text && rescuesEmptyRead(res.status, browser) && !browserTried.has(key2) && browserRescues < BROWSER_RESCUE_CAP) {
+        browserTried.add(key2);
         browserRescues++;
         const rendered = await cachedFetchAndExtract(it.url, { ...extractOpts, browser: "always" }, !!options.cache);
         if (rendered.extractor === "browser" && rendered.text?.trim() && !looksLikeWall(rendered.text)) {
@@ -19069,7 +19069,7 @@ async function runGather(options) {
           junk = void 0;
           title = title || rendered.title;
           tallyExtractor({ extractor: "browser" });
-          hydrateCache.set(key, Promise.resolve({ ...res, text: rendered.text, title, extractor: "browser" }));
+          hydrateCache.set(key2, Promise.resolve({ ...res, text: rendered.text, title, extractor: "browser" }));
           hydrateNotes.push(`Recovered ${it.url} in a real browser \u2014 the built-in read was an empty HTTP ${res.status} answer.`);
         } else if (rendered.note) {
           const own = res.note ? rendered.note.replace(res.note, "").trim() : rendered.note;
@@ -19088,8 +19088,8 @@ async function runGather(options) {
           junk = void 0;
           via = { textVia: "agent", relayed: true };
           hydrateNotes.push(`Used the page text the agent's own reader supplied for ${it.url}: the built-in read was refused.`);
-        } else if (harnessUse.length && worthAHarness(res.status, !!junk || !!challenge) && !harnessTried.has(key) && harnessRescues < harnessMaxReads()) {
-          harnessTried.add(key);
+        } else if (harnessUse.length && worthAHarness(res.status, !!junk || !!challenge) && !harnessTried.has(key2) && harnessRescues < harnessMaxReads()) {
+          harnessTried.add(key2);
           harnessRescues++;
           for (const h of harnessUse) {
             const got = await readVia(h, it.url);
@@ -19100,7 +19100,7 @@ async function runGather(options) {
             title = title || got.title;
             via = { textVia: `harness:${h}`, relayed: got.relayed };
             tallyExtractor({ extractor: `harness:${h}` });
-            hydrateCache.set(key, Promise.resolve({ ...res, text: got.text, title, harnessVia: via }));
+            hydrateCache.set(key2, Promise.resolve({ ...res, text: got.text, title, harnessVia: via }));
             break;
           }
         }
@@ -20421,6 +20421,110 @@ import { join as join22 } from "path";
 import { createHash } from "crypto";
 import { existsSync as existsSync14, readFileSync as readFileSync16, readdirSync as readdirSync5 } from "fs";
 import { join as join18 } from "path";
+
+// src/grounding.ts
+var MONTH_NAMES2 = [
+  ["jan", "january", "janvier", "janv", "januar", "enero"],
+  ["feb", "february", "fevrier", "fevr", "februar", "febrero"],
+  ["mar", "march", "mars", "marz", "marzo"],
+  ["apr", "april", "avril", "avr", "abril"],
+  ["may", "mai", "mayo"],
+  ["jun", "june", "juin", "juni", "junio"],
+  ["jul", "july", "juillet", "juil", "juli", "julio"],
+  ["aug", "august", "aout", "agosto"],
+  ["sep", "sept", "september", "septembre", "septiembre"],
+  ["oct", "october", "octobre", "oktober", "octubre"],
+  ["nov", "november", "novembre", "noviembre"],
+  ["dec", "december", "decembre", "dezember", "diciembre"]
+];
+var MONTHS2 = new Map(MONTH_NAMES2.flatMap((names, i) => names.map((n) => [n, i + 1])));
+var monthOf = (word) => MONTHS2.get(word.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase());
+var ISO_DATE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
+var DAY_FIRST = new RegExp("(?<!\\d)(?:(\\d{1,2})\\s*(?:[-\u2013\u2014]|to|and|et|au|bis|und|y|al)\\s*)?(\\d{1,2})(?:st|nd|rd|th|er|\\.)?\\s+(?:of\\s+|de\\s+)?(\\p{L}{3,10})\\.?(?:,?\\s+(?:de\\s+)?(\\d{4})(?!\\d))?", "giu");
+var MONTH_FIRST = new RegExp("(?<!\\p{L})(\\p{L}{3,10})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)(?:\\s*(?:[-\u2013\u2014]|to|and)\\s*(\\d{1,2})(?:st|nd|rd|th)?(?!\\d))?(?:,?\\s+(\\d{4})(?!\\d))?", "giu");
+var NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
+var key = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : void 0;
+var lettersOnly = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+function evidenceOf(extract, title = "") {
+  const text = sourceTextWithoutPassageLabels(extract);
+  const dates = /* @__PURE__ */ new Set();
+  const days = /* @__PURE__ */ new Set();
+  const add2 = (y, m, ds) => {
+    for (const d of ds) {
+      if (!m || !d || !key(2e3, m, Number(d))) continue;
+      if (y) dates.add(key(Number(y), m, Number(d)));
+      else days.add(`${m}-${Number(d)}`);
+    }
+  };
+  for (const m of text.matchAll(ISO_DATE)) add2(m[1], Number(m[2]), [m[3]]);
+  for (const m of text.matchAll(DAY_FIRST)) add2(m[4], monthOf(m[3]), [m[1], m[2]]);
+  for (const m of text.matchAll(MONTH_FIRST)) add2(m[4], monthOf(m[1]), [m[2], m[3]]);
+  for (const m of text.matchAll(NUMERIC_DATE)) {
+    add2(m[3], Number(m[2]), [m[1]]);
+    add2(m[3], Number(m[1]), [m[2]]);
+  }
+  return {
+    numerals: trimDecimalZeros(normalizeNumeralText(text)),
+    dates,
+    days,
+    // Reference marks ("…efficient.[12]") are the page's furniture, not its words.
+    words: lettersOnly(`${title}
+${text}`.replace(/\[\d{1,3}\]/g, ""))
+  };
+}
+function absentFigures(claim, evidence) {
+  const out = [];
+  const inOne = (y, m, d) => evidence.some((e) => e.dates.has(`${Number(y)}-${m}-${Number(d)}`) || e.days.has(`${m}-${Number(d)}`) && hasNumeral(e.numerals, y));
+  const judge = (raw, y, m, ds) => {
+    const given = ds.filter((d) => !!d);
+    if (!y || !m || given.some((d) => !key(Number(y), m, Number(d)))) return raw;
+    if (given.every((d) => inOne(y, m, d))) return " ";
+    const partsThere = [...given, y].every((n) => n.length < 2 || evidence.some((e) => hasNumeral(e.numerals, n) || hasNumeral(e.numerals, String(Number(n)))));
+    if (!partsThere || !evidence.some((e) => e.dates.size)) return raw;
+    out.push(raw.trim());
+    return " ";
+  };
+  const rest = stripInlineCode(claim).replace(ISO_DATE, (raw, y, m, d) => judge(raw, y, Number(m), [d])).replace(DAY_FIRST, (raw, d0, d, word, y) => judge(raw, y, monthOf(word), [d0, d])).replace(MONTH_FIRST, (raw, word, d, d2, y) => judge(raw, y, monthOf(word), [d, d2]));
+  for (const n of extractNumerals(rest, Number.POSITIVE_INFINITY)) {
+    if (!evidence.some((e) => hasNumeral(e.numerals, trimDecimalZeros(n)))) out.push(n);
+  }
+  return out;
+}
+var MIN_QUOTE_WORDS = 5;
+var QUOTE = /“([^“”]+)”|«([^«»]+)»|„([^„“”]+)[“”]|"([^"]+)"/g;
+var wordCount = (s) => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+function carriesQuote(e, quote2) {
+  const parts = quote2.split(/\[[^\]]*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}/).filter((p) => wordCount(p) >= 3);
+  return parts.every((p) => e.words.includes(lettersOnly(p)));
+}
+function absentQuotes(claim, evidence) {
+  const text = stripInlineCode(claim).replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\[(?:S\d+|M)\]/g, "");
+  const straight = (text.match(/"/g) ?? []).length % 2 === 0;
+  const out = [];
+  let foundUpTo = -1;
+  for (const m of text.matchAll(QUOTE)) {
+    const quote2 = (m[1] ?? m[2] ?? m[3] ?? m[4]).trim();
+    if (m[4] !== void 0 && !straight) continue;
+    const end = m.index + m[0].length;
+    const gloss = foundUpTo >= 0 && !/[\p{L}\p{N}]/u.test(text.slice(foundUpTo, m.index));
+    if (gloss || wordCount(quote2) < MIN_QUOTE_WORDS) continue;
+    if (evidence.some((e) => carriesQuote(e, quote2))) foundUpTo = end;
+    else out.push(quote2);
+  }
+  return out;
+}
+function claimUrls(claim) {
+  return [...new Set([...stripInlineCode(claim).matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)].map((m) => m[0].replace(/[.,;:!?*_]+$/, "")))];
+}
+function uncitedTail(claim, isClaim) {
+  const text = stripInlineCode(claim);
+  let last = -1;
+  for (const m of text.matchAll(new RegExp(TOKEN_RE2.source, TOKEN_RE2.flags))) if (/^(?:S\d+|M)$/.test(m[1].trim())) last = m.index + m[0].length;
+  if (last < 0) return [];
+  return text.slice(last).replace(/^[\s.,;:!?)»”"*_]+/, "").split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“«*_])/u).map((s) => s.trim()).filter(isClaim);
+}
+
+// src/verify.ts
 var HARD_FILES = ["REPORT.md"];
 var VALID_VERDICTS = ["supported", "partial", "refuted", "unsupported"];
 function pairFingerprint(claim, extract) {
@@ -20454,14 +20558,14 @@ function buildWorklist(dir, opts = {}) {
     }
     return t;
   };
-  const normCache = /* @__PURE__ */ new Map();
-  const normOf = (s) => {
-    let t = normCache.get(s.id);
-    if (t === void 0) {
-      t = normalizeNumeralText(sourceTextWithoutPassageLabels(textOf(s)));
-      normCache.set(s.id, t);
+  const evidence = /* @__PURE__ */ new Map();
+  const evidenceFor = (s) => {
+    let e = evidence.get(s.id);
+    if (e === void 0) {
+      e = evidenceOf(textOf(s), s.title);
+      evidence.set(s.id, e);
     }
-    return t;
+    return e;
   };
   const pairs = [];
   let claimNo = 0;
@@ -20474,7 +20578,6 @@ function buildWorklist(dir, opts = {}) {
       if (!ids.length) continue;
       claimNo++;
       const claimId = `C${claimNo}`;
-      const nums = noNumerals ? [] : extractNumerals(claim);
       for (const id of ids) {
         const s = byId.get(id);
         pairs.push({
@@ -20486,7 +20589,7 @@ function buildWorklist(dir, opts = {}) {
           trust: s.trust,
           source: s,
           rawClaim: claim,
-          nums
+          noNumerals
         });
       }
     }
@@ -20501,8 +20604,7 @@ function buildWorklist(dir, opts = {}) {
     if (opts.keysOnly) {
       return { claimId: p.claimId, file: p.file, sourceId: p.sourceId, claim: p.claim, extractPath: p.extractPath, extractDigest: "" };
     }
-    const norm3 = p.nums.length ? normOf(p.source) : "";
-    const numeralsAbsent = p.nums.filter((n) => !hasNumeral(norm3, n));
+    const numeralsAbsent = p.noNumerals ? [] : absentFigures(p.rawClaim, [evidenceFor(p.source)]);
     return {
       claimId: p.claimId,
       file: p.file,
@@ -20601,10 +20703,10 @@ function bindToWorklist(dir, verdicts, opts = {}) {
         if (!Array.isArray(todo?.pairs)) continue;
         for (const p of todo.pairs) {
           if (!p || typeof p.claimId !== "string" || typeof p.sourceId !== "string" || !/^[a-f0-9]{32}$/.test(p.fingerprint ?? "")) continue;
-          const key = pairKey(p);
-          const fingerprints = saved.get(key) ?? /* @__PURE__ */ new Set();
+          const key2 = pairKey(p);
+          const fingerprints = saved.get(key2) ?? /* @__PURE__ */ new Set();
           fingerprints.add(p.fingerprint);
-          saved.set(key, fingerprints);
+          saved.set(key2, fingerprints);
         }
       } catch {
       }
@@ -20614,26 +20716,26 @@ function bindToWorklist(dir, verdicts, opts = {}) {
   const unbound = [];
   const bound = [];
   for (const v of verdicts) {
-    const key = pairKey(v);
-    const exp = byKey.get(key);
+    const key2 = pairKey(v);
+    const exp = byKey.get(key2);
     if (!exp) {
       bound.push(v);
       continue;
     }
     if (v.fingerprint) {
-      if (v.fingerprint !== exp.fingerprint) stale.push(key);
+      if (v.fingerprint !== exp.fingerprint) stale.push(key2);
       bound.push(v);
       continue;
     }
     const contradicts = !!v.claim && v.claim.trim() !== exp.claim.trim() || !!v.extractPath && v.extractPath !== exp.extractPath || !!v.extractDigest && v.extractDigest !== exp.extractDigest;
-    const fingerprints = saved.get(key);
-    if (contradicts || !opts.strict && fingerprints && !fingerprints.has(exp.fingerprint)) stale.push(key);
+    const fingerprints = saved.get(key2);
+    if (contradicts || !opts.strict && fingerprints && !fingerprints.has(exp.fingerprint)) stale.push(key2);
     else if (opts.strict || !fingerprints) {
-      if (v.verdict) unbound.push(key);
+      if (v.verdict) unbound.push(key2);
       bound.push(v);
       continue;
     }
-    bound.push(stale.includes(key) ? v : { ...v, fingerprint: exp.fingerprint });
+    bound.push(stale.includes(key2) ? v : { ...v, fingerprint: exp.fingerprint });
   }
   return { derivable: true, stale, unbound, bound, expected };
 }
@@ -20993,32 +21095,48 @@ function runCheck(dir, opts = {}) {
     );
   }
   const numeralIssues = [];
-  const normCache = /* @__PURE__ */ new Map();
-  const normOf = (id) => {
-    let t = normCache.get(id);
-    if (t === void 0) {
+  const quoteIssues = [];
+  const foreignUrls = /* @__PURE__ */ new Set();
+  const tails = [];
+  const manifest = readManifestSafe(dir);
+  const evidence = /* @__PURE__ */ new Map();
+  const evidenceFor = (id) => {
+    let e = evidence.get(id);
+    if (e === void 0) {
       const raw = textOf(id);
-      t = raw === null ? null : trimDecimalZeros(normalizeNumeralText(sourceTextWithoutPassageLabels(raw)));
-      normCache.set(id, t);
+      e = raw === null ? null : evidenceOf(raw, bySourceId.get(id)?.title);
+      evidence.set(id, e);
     }
-    return t;
+    return e;
+  };
+  const known = new Set(sources.flatMap((s) => [s.url, s.canonicalUrl, s.meta?.textVia].filter((u) => typeof u === "string").map(canonicalizeUrl)));
+  const knownUrl = (url) => {
+    if (known.has(canonicalizeUrl(url))) return true;
+    if (!sources.some((s) => textOf(s.id)?.includes(url))) return false;
+    known.add(canonicalizeUrl(url));
+    return true;
   };
   for (const a of analyses) {
     if (!HARD_FILES2.includes(a.file)) continue;
     for (const u of a.units) {
-      if (u.noNumerals) continue;
       for (const claim of u.kind === "text" ? [u.text] : u.items) {
         const cited = unitSourceTokens(claim).filter((id) => ids.has(id));
         if (!cited.length) continue;
-        const nums = extractNumerals(claim);
-        if (!nums.length) continue;
-        const texts = cited.map(normOf).filter((t) => t !== null);
+        if (manifest?.mode !== "flights") {
+          for (const url of claimUrls(claim)) if (!knownUrl(url)) foreignUrls.add(url);
+        }
+        tails.push(...uncitedTail(claim, (s) => claimWordCount(s) >= MIN_CLAIM_WORDS));
+        if (u.noNumerals) continue;
+        const texts = cited.map(evidenceFor).filter((t) => t !== null);
         if (!texts.length) continue;
-        for (const n of nums) {
-          const bare2 = trimDecimalZeros(n);
-          if (!texts.some((t) => hasNumeral(t, bare2))) {
-            numeralIssues.push({ file: a.file, claim: claim.trim().slice(0, 120), numeral: n, sourceIds: cited });
-          }
+        const at = { file: a.file, claim: claim.trim().slice(0, 120), sourceIds: cited };
+        for (const numeral of absentFigures(claim, texts)) numeralIssues.push({ ...at, numeral });
+        for (const quote2 of absentQuotes(claim, texts)) {
+          const foundIn = sources.filter((s) => {
+            const e = cited.includes(s.id) ? null : evidenceFor(s.id);
+            return e !== null && carriesQuote(e, quote2);
+          }).map((s) => s.id);
+          quoteIssues.push({ ...at, quote: quote2.slice(0, 200), ...foundIn.length ? { foundIn } : {} });
         }
       }
     }
@@ -21029,7 +21147,22 @@ function runCheck(dir, opts = {}) {
     if (opts.strictNumerals) errors.push(`--strict-numerals: ${msg}`);
     else warnings.push(msg);
   }
-  const manifest = readManifestSafe(dir);
+  if (quoteIssues.length) {
+    const eg = quoteIssues[0];
+    const msg = `${quoteIssues.length} quotation(s) not found in the source(s) cited for them (e.g. "${eg.quote.slice(0, 80)}" cited to ${eg.sourceIds.join(", ")}${eg.foundIn ? `, but it is in ${eg.foundIn.join(", ")}` : ""}). Copy the words from the extract, cite the source that carries them, or paraphrase without quote marks.`;
+    if (manifest?.template === "verification") warnings.push(msg);
+    else errors.push(msg);
+  }
+  if (foreignUrls.size) {
+    warnings.push(
+      `${foreignUrls.size} address(es) in cited claim(s) that no source has or prints: ${[...foreignUrls].slice(0, 5).join(", ")}. Open each one before presenting it, or \`fetch --url\` it into the dossier.`
+    );
+  }
+  if (tails.length) {
+    warnings.push(
+      `${tails.length} sentence(s) come after the last citation of their paragraph (e.g. "${tails[0].slice(0, 80)}"): one [S#] passes the whole paragraph, so nothing says who backs them. Cite each, or flag it [M].`
+    );
+  }
   if (manifest?.recallFloor) {
     warnings.push(
       `Thin dossier: ${manifest.recallFloor.count} source(s) retrieved (recall floor ${manifest.recallFloor.floor}) \u2014 run another web search round and fold it in with \`ingest --run <dir> --web-results <f.json>\` before relying on it.`
@@ -21051,6 +21184,7 @@ function runCheck(dir, opts = {}) {
   const result = {
     ok: errors.length === 0,
     ...numeralIssues.length ? { numeralIssues } : {},
+    ...quoteIssues.length ? { quoteIssues } : {},
     ...walledCited.length ? { walledCited } : {},
     ...snippetCited.length ? { snippetCited } : {},
     filesChecked: present,
@@ -21089,6 +21223,8 @@ function formatCheckReport(r, dir) {
   for (const w of (r.walledCited ?? []).slice(0, 8)) lines.push(`  \u2717 ${w.id} is a ${w.wall}, not content`);
   for (const n of (r.numeralIssues ?? []).slice(0, 5))
     lines.push(`  \u26A0 [${n.file}] numeral "${n.numeral}" not in ${n.sourceIds.join("/")}: "${n.claim.slice(0, 80)}\u2026"`);
+  for (const q of (r.quoteIssues ?? []).slice(0, 5))
+    lines.push(`  \u2717 [${q.file}] quotation not in ${q.sourceIds.join("/")}${q.foundIn ? ` (it is in ${q.foundIn.join("/")})` : ""}: "${q.quote.slice(0, 80)}"`);
   if (r.semantic) {
     const s = r.semantic;
     lines.push(`  semantic: supported ${s.supported} \xB7 partial ${s.partial} \xB7 refuted ${s.refuted} \xB7 unsupported ${s.unsupported}`);
@@ -21096,7 +21232,10 @@ function formatCheckReport(r, dir) {
   }
   for (const e of r.errors) lines.push(`  \u2717 ${e}`);
   for (const w of r.warnings) lines.push(`  \u26A0 ${w}`);
-  lines.push(r.ok ? `  \u2713 report is grounded \u2014 every claim cites a source or is a flagged hint` : `  \u2717 report is NOT grounded`);
+  const figures = r.numeralIssues?.length ?? 0;
+  if (!r.ok) lines.push(`  \u2717 report is NOT grounded`);
+  else if (figures) lines.push(`  \u26A0 every claim cites a source, but ${figures} figure(s) or date(s) above are in none of them \u2014 settle each before presenting`);
+  else lines.push(`  \u2713 report is grounded \u2014 every claim cites a source or is a flagged hint`);
   return lines.join("\n");
 }
 
@@ -21619,9 +21758,9 @@ function runPlan(question, mode2, override, cap = DEEP_CAPS.maxSubQuestions, run
   const uniq = [];
   const limit = Math.max(1, Math.floor(cap));
   for (const s of subs) {
-    const key = s.question.toLowerCase();
-    if (!s.question || seen.has(key)) continue;
-    seen.add(key);
+    const key2 = s.question.toLowerCase();
+    if (!s.question || seen.has(key2)) continue;
+    seen.add(key2);
     const q2 = s.queries.filter((v) => {
       const k = v.toLowerCase();
       if (usedQueries.has(k)) return false;
@@ -21751,9 +21890,9 @@ function buildCandidateQuestions(question, mode2, angles) {
   for (const subject of subjects) {
     for (const heading of headings) {
       const fq = facetQuestion(subject, heading);
-      const key = fq.question.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key2 = fq.question.toLowerCase();
+      if (seen.has(key2)) continue;
+      seen.add(key2);
       out.push({ question: fq.question, facet: heading, rationale: `angle: ${subject}` });
       if (out.length >= 6) return out;
     }
@@ -21849,12 +21988,12 @@ function runMerge(options) {
     for (const s of d.sources) {
       const raw = toRawSource(s, readSourceText(d.dir, s));
       list.push(raw);
-      const key = identityKey(raw);
-      const prov = provByKey.get(key) ?? [];
+      const key2 = identityKey(raw);
+      const prov = provByKey.get(key2) ?? [];
       if (!prov.some((pv) => pv.runDir === d.dir && pv.subQuestion === subQuestion)) {
         prov.push({ subQuestion, runDir: d.dir });
       }
-      provByKey.set(key, prov);
+      provByKey.set(key2, prov);
     }
     lists.push(list);
   }
@@ -23014,9 +23153,9 @@ async function ecitmatch(refs) {
     if (!r.ok || typeof r.data !== "string") continue;
     for (const line of r.data.split(/\r?\n/)) {
       const cols = line.split("|");
-      const key = Number(cols[5]);
+      const key2 = Number(cols[5]);
       const pmid = cols[6]?.trim();
-      if (key && pmid && /^\d+$/.test(pmid)) out.set(key, pmid);
+      if (key2 && pmid && /^\d+$/.test(pmid)) out.set(key2, pmid);
     }
     await polite();
   }
@@ -24001,20 +24140,20 @@ function confineArgs(name, args, root, defaultRun2) {
   if (!root) return args;
   const fence = real(root);
   const out = { ...args };
-  const refuse = (key, value) => {
-    throw new ToolError(`\`${key}\` (${value}) is outside the directory this server is confined to (${fence}).`);
+  const refuse = (key2, value) => {
+    throw new ToolError(`\`${key2}\` (${value}) is outside the directory this server is confined to (${fence}).`);
   };
-  const check = (key, v) => {
-    if (!isAbsolute4(v)) throw new ToolError(`\`${key}\` must be an absolute path inside ${fence} (got "${v}").`);
-    if (v.split(/[\\/]/).includes("..")) throw new ToolError(`\`${key}\` must not contain a \`..\` segment (got "${v}").`);
-    if (!inside(fence, v)) refuse(key, v);
+  const check = (key2, v) => {
+    if (!isAbsolute4(v)) throw new ToolError(`\`${key2}\` must be an absolute path inside ${fence} (got "${v}").`);
+    if (v.split(/[\\/]/).includes("..")) throw new ToolError(`\`${key2}\` must not contain a \`..\` segment (got "${v}").`);
+    if (!inside(fence, v)) refuse(key2, v);
   };
-  const blank2 = (key) => typeof out[key] !== "string" || !out[key].trim();
-  for (const key of PATH_ARGS) if (!blank2(key)) check(key, out[key]);
-  for (const key of PATH_LIST_ARGS) {
-    const v = out[key];
+  const blank2 = (key2) => typeof out[key2] !== "string" || !out[key2].trim();
+  for (const key2 of PATH_ARGS) if (!blank2(key2)) check(key2, out[key2]);
+  for (const key2 of PATH_LIST_ARGS) {
+    const v = out[key2];
     if (Array.isArray(v)) {
-      for (const item of v) if (typeof item === "string") check(key, item);
+      for (const item of v) if (typeof item === "string") check(key2, item);
     }
   }
   if (defaultRun2 && RUN_TOOLS.has(name) && blank2("run") && !inside(fence, defaultRun2)) refuse("run (the server's --run default)", defaultRun2);
@@ -24045,21 +24184,21 @@ function bool(v) {
 function strArray(v) {
   return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : void 0;
 }
-function positive(v, key) {
+function positive(v, key2) {
   const n = num3(v);
   if (n === void 0) return void 0;
-  if (n <= 0) throw new ToolError(`\`${key}\` must be greater than 0.`);
+  if (n <= 0) throw new ToolError(`\`${key2}\` must be greater than 0.`);
   return n;
 }
-function requiredStr(args, key, hint) {
-  const v = str2(args[key]);
-  if (!v) throw new ToolError(`\`${key}\` is required \u2014 ${hint}`);
+function requiredStr(args, key2, hint) {
+  const v = str2(args[key2]);
+  if (!v) throw new ToolError(`\`${key2}\` is required \u2014 ${hint}`);
   return v;
 }
-function oneOf(value, allowed, key, fallback) {
+function oneOf(value, allowed, key2, fallback) {
   if (value === void 0) return fallback;
   if (!allowed.includes(value)) {
-    throw new ToolError(`\`${key}\` must be one of: ${allowed.join(", ")} (got "${value}")`);
+    throw new ToolError(`\`${key2}\` must be one of: ${allowed.join(", ")} (got "${value}")`);
   }
   return value;
 }
@@ -24490,11 +24629,11 @@ function handleDrop(args, run) {
 function handleVerify(args, run) {
   const shards = positive(args.shards, "shards");
   const shard = num3(args.shard);
-  for (const [key, value] of [
+  for (const [key2, value] of [
     ["shards", shards],
     ["shard", shard]
   ]) {
-    if (value !== void 0 && !Number.isInteger(value)) throw new ToolError(`\`${key}\` must be a whole number.`);
+    if (value !== void 0 && !Number.isInteger(value)) throw new ToolError(`\`${key2}\` must be a whole number.`);
   }
   if (shards !== void 0 && shard === void 0) throw new ToolError("`shards` requires `shard` (0-based) \u2014 or drop both for the whole worklist.");
   if (shards === void 0 && shard !== void 0) throw new ToolError("`shard` requires `shards` \u2014 the number of stripes the worklist is split into.");

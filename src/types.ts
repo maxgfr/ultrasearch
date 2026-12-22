@@ -575,6 +575,7 @@ export interface CheckResult {
   unknownTokens: string[]; // bracketed non-citations (informational)
   errors: string[];
   warnings: string[];
+  quoteIssues?: { file: string; claim: string; quote: string; sourceIds: string[]; foundIn?: string[] }[]; // quotations absent from every cited extract; `foundIn` names the sources that do carry them
   numeralIssues?: { file: string; claim: string; numeral: string; sourceIds: string[] }[]; // claim numerals absent from every cited extract (advisory; --strict-numerals fails)
   semantic?: VerifyResult; // populated only by `check --semantic` (folds VERIFY.json)
   walledCited?: { id: string; wall: string }[]; // cited sources whose extract is a wall — always an error

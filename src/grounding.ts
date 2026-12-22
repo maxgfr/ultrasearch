@@ -1,0 +1,168 @@
+// What a cited claim asserts verbatim — figures, dates, quotations, addresses —
+// and whether the text it cites carries it. Shared by `check` (the gate) and
+// `verify` (the worklist), so the two never disagree on what a source states.
+import { extractNumerals, hasNumeral, normalizeNumeralText, stripInlineCode, TOKEN_RE, trimDecimalZeros } from "./claims.js";
+import { sourceTextWithoutPassageLabels } from "./passages.js";
+
+const MONTH_NAMES: readonly (readonly string[])[] = [
+  ["jan", "january", "janvier", "janv", "januar", "enero"],
+  ["feb", "february", "fevrier", "fevr", "februar", "febrero"],
+  ["mar", "march", "mars", "marz", "marzo"],
+  ["apr", "april", "avril", "avr", "abril"],
+  ["may", "mai", "mayo"],
+  ["jun", "june", "juin", "juni", "junio"],
+  ["jul", "july", "juillet", "juil", "juli", "julio"],
+  ["aug", "august", "aout", "agosto"],
+  ["sep", "sept", "september", "septembre", "septiembre"],
+  ["oct", "october", "octobre", "oktober", "octubre"],
+  ["nov", "november", "novembre", "noviembre"],
+  ["dec", "december", "decembre", "dezember", "diciembre"],
+];
+const MONTHS = new Map(MONTH_NAMES.flatMap((names, i) => names.map((n) => [n, i + 1] as const)));
+const monthOf = (word: string): number | undefined => MONTHS.get(word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase());
+
+const ISO_DATE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
+// "10–16 February 2028", "16th of February, 2028", "le 1er mars 2027", "16 de febrero de 2028"
+const DAY_FIRST =
+  /(?<!\d)(?:(\d{1,2})\s*(?:[-–—]|to|and|et|au|bis|und|y|al)\s*)?(\d{1,2})(?:st|nd|rd|th|er|\.)?\s+(?:of\s+|de\s+)?(\p{L}{3,10})\.?(?:,?\s+(?:de\s+)?(\d{4})(?!\d))?/giu;
+// "February 16, 2028", "Feb. 10-16, 2028"
+const MONTH_FIRST =
+  /(?<!\p{L})(\p{L}{3,10})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:\s*(?:[-–—]|to|and)\s*(\d{1,2})(?:st|nd|rd|th)?(?!\d))?(?:,?\s+(\d{4})(?!\d))?/giu;
+const NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
+
+const key = (y: number, m: number, d: number): string | undefined => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : undefined);
+
+/** One source's text, prepared once for every claim that cites it. */
+export interface Evidence {
+  numerals: string;
+  /** Full dates, as y-m-d. */
+  dates: Set<string>;
+  /** Dates given without a year, as m-d. */
+  days: Set<string>;
+  /** Letters and digits only: what survives a line break, a hyphenation or a change of quote marks. */
+  words: string;
+}
+
+const lettersOnly = (s: string): string =>
+  s
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+
+export function evidenceOf(extract: string, title = ""): Evidence {
+  const text = sourceTextWithoutPassageLabels(extract);
+  const dates = new Set<string>();
+  const days = new Set<string>();
+  const add = (y: string | undefined, m: number | undefined, ds: (string | undefined)[]) => {
+    for (const d of ds) {
+      if (!m || !d || !key(2000, m, Number(d))) continue;
+      if (y) dates.add(key(Number(y), m, Number(d))!);
+      else days.add(`${m}-${Number(d)}`);
+    }
+  };
+  for (const m of text.matchAll(ISO_DATE)) add(m[1], Number(m[2]), [m[3]]);
+  for (const m of text.matchAll(DAY_FIRST)) add(m[4], monthOf(m[3]!), [m[1], m[2]]);
+  for (const m of text.matchAll(MONTH_FIRST)) add(m[4], monthOf(m[1]!), [m[2], m[3]]);
+  for (const m of text.matchAll(NUMERIC_DATE)) {
+    // 03/04/2027 is the third of April or the fourth of March: accept both readings.
+    add(m[3], Number(m[2]), [m[1]]);
+    add(m[3], Number(m[1]), [m[2]]);
+  }
+  return {
+    numerals: trimDecimalZeros(normalizeNumeralText(text)),
+    dates,
+    days,
+    // Reference marks ("…efficient.[12]") are the page's furniture, not its words.
+    words: lettersOnly(`${title}\n${text}`.replace(/\[\d{1,3}\]/g, "")),
+  };
+}
+
+/**
+ * The figures and full dates of a claim that none of its sources carries.
+ *
+ * A date is compared as a date. Its parts alone prove nothing: "March 16, 2028"
+ * cited to a page that says "February 16, 2028" passed, because 16 and 2028 are
+ * both there — and "2028-02-16" cited to that same page was called unattributed
+ * over its "02".
+ */
+export function absentFigures(claim: string, evidence: Evidence[]): string[] {
+  const out: string[] = [];
+  const inOne = (y: string, m: number, d: string): boolean =>
+    evidence.some((e) => e.dates.has(`${Number(y)}-${m}-${Number(d)}`) || (e.days.has(`${m}-${Number(d)}`) && hasNumeral(e.numerals, y)));
+  const judge = (raw: string, y: string | undefined, m: number | undefined, ds: (string | undefined)[]): string => {
+    const given = ds.filter((d): d is string => !!d);
+    if (!y || !m || given.some((d) => !key(Number(y), m, Number(d)))) return raw;
+    if (given.every((d) => inOne(y, m, d))) return " ";
+    // The parts are looked up below, and name what is missing. Only when each
+    // of them is somewhere in the text is the date itself the news — and only
+    // against a source whose dates this reads: another notation is unknown.
+    const partsThere = [...given, y].every((n) => n.length < 2 || evidence.some((e) => hasNumeral(e.numerals, n) || hasNumeral(e.numerals, String(Number(n)))));
+    if (!partsThere || !evidence.some((e) => e.dates.size)) return raw;
+    out.push(raw.trim());
+    return " ";
+  };
+  const rest = stripInlineCode(claim)
+    .replace(ISO_DATE, (raw, y, m, d) => judge(raw, y, Number(m), [d]))
+    .replace(DAY_FIRST, (raw, d0, d, word, y) => judge(raw, y, monthOf(word), [d0, d]))
+    .replace(MONTH_FIRST, (raw, word, d, d2, y) => judge(raw, y, monthOf(word), [d, d2]));
+  // No cap: past the engine's default of eight, a dense claim's figures went unread.
+  for (const n of extractNumerals(rest, Number.POSITIVE_INFINITY)) {
+    if (!evidence.some((e) => hasNumeral(e.numerals, trimDecimalZeros(n)))) out.push(n);
+  }
+  return out;
+}
+
+const MIN_QUOTE_WORDS = 5;
+const QUOTE = /“([^“”]+)”|«([^«»]+)»|„([^„“”]+)[“”]|"([^"]+)"/g;
+const wordCount = (s: string): number => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+
+/** Whether `text` carries a quotation: every part between its cuts ("…", "[…]", "[the]"), of three words or more. */
+export function carriesQuote(e: Evidence, quote: string): boolean {
+  const parts = quote.split(/\[[^\]]*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}/).filter((p) => wordCount(p) >= 3);
+  return parts.every((p) => e.words.includes(lettersOnly(p)));
+}
+
+/**
+ * The quotations of a claim that none of its sources carries. Five words or
+ * more: below that, quote marks are as often a term or a name as a quotation.
+ * A gloss right after a quotation that was found — « … » ("…") — is the
+ * reader's translation of it, and is left alone.
+ */
+export function absentQuotes(claim: string, evidence: Evidence[]): string[] {
+  const text = stripInlineCode(claim)
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[(?:S\d+|M)\]/g, "");
+  // An odd straight quote is an inch mark or a typo: what it pairs with is a guess.
+  const straight = (text.match(/"/g) ?? []).length % 2 === 0;
+  const out: string[] = [];
+  let foundUpTo = -1;
+  for (const m of text.matchAll(QUOTE)) {
+    const quote = (m[1] ?? m[2] ?? m[3] ?? m[4])!.trim();
+    if (m[4] !== undefined && !straight) continue;
+    const end = m.index + m[0].length;
+    const gloss = foundUpTo >= 0 && !/[\p{L}\p{N}]/u.test(text.slice(foundUpTo, m.index));
+    if (gloss || wordCount(quote) < MIN_QUOTE_WORDS) continue;
+    if (evidence.some((e) => carriesQuote(e, quote))) foundUpTo = end;
+    else out.push(quote);
+  }
+  return out;
+}
+
+/** The web addresses a claim prints, link targets included. */
+export function claimUrls(claim: string): string[] {
+  return [...new Set([...stripInlineCode(claim).matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)].map((m) => m[0].replace(/[.,;:!?*_]+$/, "")))];
+}
+
+/** The sentences that follow a claim's last citation or `[M]`: covered by its paragraph's `[S#]`, backed by nobody in particular. */
+export function uncitedTail(claim: string, isClaim: (sentence: string) => boolean): string[] {
+  const text = stripInlineCode(claim);
+  let last = -1;
+  for (const m of text.matchAll(new RegExp(TOKEN_RE.source, TOKEN_RE.flags))) if (/^(?:S\d+|M)$/.test(m[1]!.trim())) last = m.index + m[0].length;
+  if (last < 0) return [];
+  return text
+    .slice(last)
+    .replace(/^[\s.,;:!?)»”"*_]+/, "")
+    .split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“«*_])/u)
+    .map((s) => s.trim())
+    .filter(isClaim);
+}

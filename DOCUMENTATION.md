@@ -159,6 +159,9 @@ extracts, so it costs no extra retrieval. See
 - `check.ts` — the citation grammar + grounding algorithm (with model-hint
   tolerance and per-claim coverage on REPORT); exports the claim parser
   (`unitsOfFile` / `unitSourceTokens`) for `verify`, and the `--semantic` fold.
+- `grounding.ts` — what a cited claim states verbatim (figures, full dates,
+  quotations, addresses) and whether the cited extract carries it. Shared by
+  `check` and `verify`.
 - `claims.ts` — the shared claim parser (`check`, `verify` and `render` all import
   it, so they can never disagree on what a claim is). Masks code fences, HTML
   comments, model-hint blockquotes and the trailing Sources appendix (the engine's bare

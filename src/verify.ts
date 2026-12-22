@@ -4,10 +4,10 @@ import { writeArtifact } from "./no-write.js";
 import { join } from "node:path";
 import type { ClaimEvidencePair, Source, Verdict, VerdictKind, VerifyResult } from "./types.js";
 import { DEEP_CAPS } from "./types.js";
-import { extractNumerals, hasNumeral, normalizeNumeralText, unitSourceTokens, unitsOfFile } from "./claims.js";
+import { unitSourceTokens, unitsOfFile } from "./claims.js";
+import { absentFigures, type Evidence, evidenceOf } from "./grounding.js";
 import { readJson, readSourceText, sourceIdentityError, upgradeLegacySources } from "./dossier.js";
 import { focusedSnippet } from "./backends/fetch.js";
-import { sourceTextWithoutPassageLabels } from "./passages.js";
 
 const HARD_FILES = ["REPORT.md"];
 const VALID_VERDICTS: VerdictKind[] = ["supported", "partial", "refuted", "unsupported"];
@@ -112,19 +112,19 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
     return t;
   };
   // Numeral containment is tested against the FULL extract (not the 600-char
-  // digest, which may legitimately omit the figure), normalized once per source.
-  const normCache = new Map<string, string>();
-  const normOf = (s: Source): string => {
-    let t = normCache.get(s.id);
-    if (t === undefined) {
-      t = normalizeNumeralText(sourceTextWithoutPassageLabels(textOf(s)));
-      normCache.set(s.id, t);
+  // digest, which may legitimately omit the figure), prepared once per source.
+  const evidence = new Map<string, Evidence>();
+  const evidenceFor = (s: Source): Evidence => {
+    let e = evidence.get(s.id);
+    if (e === undefined) {
+      e = evidenceOf(textOf(s), s.title);
+      evidence.set(s.id, e);
     }
-    return t;
+    return e;
   };
 
   // A derived pair BEFORE its digest: identity keys plus what the cap and the
-  // deferred digest pass need (trust, the source record, the claim's numerals).
+  // deferred digest pass need (trust, the source record, whether its figures are checked).
   type LightPair = {
     claimId: string;
     file: string;
@@ -134,7 +134,7 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
     trust: number;
     source: Source;
     rawClaim: string;
-    nums: string[];
+    noNumerals: boolean;
   };
 
   const pairs: LightPair[] = [];
@@ -148,7 +148,6 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
       if (!ids.length) continue;
       claimNo++;
       const claimId = `C${claimNo}`;
-      const nums = noNumerals ? [] : extractNumerals(claim);
       for (const id of ids) {
         const s = byId.get(id)!;
         pairs.push({
@@ -160,7 +159,7 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
           trust: s.trust,
           source: s,
           rawClaim: claim,
-          nums,
+          noNumerals,
         });
       }
     }
@@ -197,8 +196,7 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
     // Precompute which claim numerals this source's extract does NOT contain,
     // so the adjudicating skeptic cannot miss a specific figure that its cited
     // source never states (verdict caps at `partial`).
-    const norm = p.nums.length ? normOf(p.source) : "";
-    const numeralsAbsent = p.nums.filter((n) => !hasNumeral(norm, n));
+    const numeralsAbsent = p.noNumerals ? [] : absentFigures(p.rawClaim, [evidenceFor(p.source)]);
     return {
       claimId: p.claimId,
       file: p.file,
