@@ -8,7 +8,20 @@ import { readSourceText, sourceIdentityError, upgradeLegacyManifest, upgradeLega
 import { isApiEndpoint } from "./citable.js";
 import { bindToWorklist, reduceVerdicts } from "./verify.js";
 import { sourceTextWithoutPassageLabels } from "./passages.js";
-import { absentFigures, absentQuotes, carriesQuote, claimUrls, type Evidence, evidenceOf, recordTitle, uncitedTail } from "./grounding.js";
+import { answerForCheck, isPlainGap } from "./answer.js";
+import {
+  absentFigures,
+  absentQuotes,
+  carriesQuote,
+  claimUrls,
+  dayOf,
+  type Evidence,
+  evidenceOf,
+  isLinkingSentence,
+  recordTitle,
+  sentencesOf,
+  uncitedTail,
+} from "./grounding.js";
 import { canonicalizeUrl } from "./util.js";
 import { MIN_USEFUL_CHARS, usefulChars, wallPattern } from "./walls.js";
 import { hasOpenQuestions } from "./templates.js";
@@ -18,6 +31,8 @@ import { hasOpenQuestions } from "./templates.js";
 // source on every line), but a dangling [S#] in ANY file fails.
 const HARD_FILES = ["REPORT.md"];
 const SOFT_FILES = ["SUMMARY.md", "glossary.md"];
+/** What `--answer` checks: a text, not a file of the dossier. */
+const ANSWER = "answer";
 
 const MIN_CLAIM_WORDS = 6;
 
@@ -57,7 +72,7 @@ function hasHintMarker(unit: string): boolean {
   return false;
 }
 
-function analyzeFile(file: string, text: string): FileAnalysis {
+function analyzeFile(file: string, text: string, needsNoSource: (unit: string) => boolean): FileAnalysis {
   // One masking pass for the whole file, shared with `unitsOfFile` (claims.ts):
   // HTML comments are blanked (characters replaced, line breaks preserved) so a
   // citation hidden in `<!-- [S1] -->` cannot ground a claim — the renderer
@@ -96,7 +111,7 @@ function analyzeFile(file: string, text: string): FileAnalysis {
   const unsourcedClaims: string[] = [];
   const flag = (unit: string) => {
     if (claimWordCount(unit) < MIN_CLAIM_WORDS) return false;
-    if (hasSourceToken(unit) || hasHintMarker(unit)) return false;
+    if (hasSourceToken(unit) || hasHintMarker(unit) || needsNoSource(unit)) return false;
     unsourcedClaims.push(unit.trim().slice(0, 120));
     return true;
   };
@@ -115,7 +130,7 @@ function analyzeFile(file: string, text: string): FileAnalysis {
       if (!any) {
         const joined = u.items.join(" ");
         const grouped = u.items.join("\n");
-        if (claimWordCount(joined) >= MIN_CLAIM_WORDS && !hasSourceToken(grouped) && !hasHintMarker(grouped)) {
+        if (claimWordCount(joined) >= MIN_CLAIM_WORDS && !hasSourceToken(grouped) && !hasHintMarker(grouped) && !u.items.every(needsNoSource)) {
           unsourcedClaims.push(joined.trim().slice(0, 120));
         }
       }
@@ -257,7 +272,15 @@ function readManifestSafe(dir: string): Manifest | undefined {
 
 export function runCheck(
   dir: string,
-  opts: { semantic?: boolean; requireVerify?: boolean; minSources?: number; strictNumerals?: boolean; failOnWall?: boolean } = {},
+  opts: {
+    semantic?: boolean;
+    requireVerify?: boolean;
+    minSources?: number;
+    strictNumerals?: boolean;
+    failOnWall?: boolean;
+    /** The answer to check instead of the report files: its links to held pages are its citations. */
+    answer?: string;
+  } = {},
 ): CheckResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -276,12 +299,19 @@ export function runCheck(
   if (identityError) return blank(false, [`sources.json in ${dir} ${identityError} — re-run \`ultrasearch gather\`.`]);
   const ids = new Set(sources.map((s) => s.id));
 
-  const present = [...HARD_FILES, ...SOFT_FILES].filter((f) => existsSync(join(dir, f)));
-  if (!present.some((f) => HARD_FILES.includes(f))) {
+  const answering = opts.answer !== undefined;
+  const present = answering ? [ANSWER] : [...HARD_FILES, ...SOFT_FILES].filter((f) => existsSync(join(dir, f)));
+  const isHard = (f: string): boolean => f === ANSWER || HARD_FILES.includes(f);
+  if (!present.some(isHard)) {
     return blank(false, [`No REPORT.md in ${dir} — write the report tier, then re-run check.`]);
   }
 
-  const analyses = present.map((f) => analyzeFile(f, readFileSync(join(dir, f), "utf8")));
+  const readOn = new Set(sources.map((s) => dayOf(s.fetchedAt)).filter((d) => d !== undefined));
+  const needsNoSource = (unit: string): boolean =>
+    isLinkingSentence(unit, readOn) || (answering && sentencesOf(unit).every((s) => isPlainGap(s) || isLinkingSentence(s, readOn)));
+  const analyses = answering
+    ? [analyzeFile(ANSWER, answerForCheck(opts.answer!, sources), needsNoSource)]
+    : present.map((f) => analyzeFile(f, readFileSync(join(dir, f), "utf8"), needsNoSource));
 
   const danglingSet = new Set<string>();
   const citedIds = new Set<string>();
@@ -304,7 +334,7 @@ export function runCheck(
       if (!ids.has(tok)) danglingSet.add(tok);
     }
     for (const u of a.unknownTokens) unknown.add(u);
-    if (HARD_FILES.includes(a.file)) {
+    if (isHard(a.file)) {
       for (const c of a.unsourcedClaims) unmarkedUnsourced.push({ file: a.file, text: c });
     }
   }
@@ -313,20 +343,27 @@ export function runCheck(
   const uncitedSources = sources.map((s) => s.id).filter((id) => !citedIds.has(id));
 
   if (sourceCitations === 0) {
-    errors.push("No source citations found — a grounded report must cite sources like [S1].");
+    errors.push(
+      answering
+        ? "No source cited — link each fact to the page it comes from, one this dossier holds."
+        : "No source citations found — a grounded report must cite sources like [S1].",
+    );
   }
   if (dangling.length) {
     errors.push(`Dangling citation(s) not in sources.json: ${dangling.join(", ")}`);
   }
   if (unmarkedUnsourced.length) {
     errors.push(
-      `${unmarkedUnsourced.length} unsourced claim(s) in REPORT with no [S#] and no model-hint flag. ` + `Cite a source or flag as [M] / > [model-hint].`,
+      answering
+        ? `${unmarkedUnsourced.length} paragraph(s) or list item(s) with no link to a page of this dossier. ` +
+            `Link the page (on the line that introduces a list, it covers the list), say "(unverified)" or "(my calculation)" after it, or cut it. "I could not …" in one short clause needs none.`
+        : `${unmarkedUnsourced.length} unsourced claim(s) in REPORT with no [S#] and no model-hint flag. ` + `Cite a source or flag as [M] / > [model-hint].`,
     );
   }
   if (unknown.size) {
     warnings.push(`${unknown.size} bracketed non-citation token(s) ignored: ${[...unknown].slice(0, 5).join(", ")}.`);
   }
-  if (uncitedSources.length) {
+  if (uncitedSources.length && !answering) {
     warnings.push(`${uncitedSources.length} source(s) were never cited (informational).`);
   }
 
@@ -462,7 +499,7 @@ export function runCheck(
   // A digest holds a model's words, not the page's: it carries no quotation.
   const isDigest = (id: string): boolean => readAsOf(bySourceId.get(id) ?? {}) === "digest";
   for (const a of analyses) {
-    if (!HARD_FILES.includes(a.file)) {
+    if (!isHard(a.file)) {
       // The other tiers are checked leniently, but the reader opens SUMMARY
       // first: quotation marks resting on a digest are refused there too.
       for (const u of a.units) {
@@ -483,7 +520,7 @@ export function runCheck(
         if (!cited.length) continue;
         // A flight report links prefilled searches, which no source has to print.
         if (manifest?.mode !== "flights") for (const url of claimUrls(claim)) if (!knownUrl(url)) foreignUrls.add(url);
-        tails.push(...uncitedTail(claim, (s) => claimWordCount(s) >= MIN_CLAIM_WORDS));
+        tails.push(...uncitedTail(claim, (s) => claimWordCount(s) >= MIN_CLAIM_WORDS, answering));
         // `<!-- ultrasearch:no-numerals -->` exempts the block after it: its
         // figures are labels (a reference table's numbers), and its quotations
         // are the checked document's own words, not claims.
@@ -491,7 +528,7 @@ export function runCheck(
         const texts = cited.map(evidenceFor).filter((t): t is Evidence => t !== null);
         if (!texts.length) continue;
         const at = { file: a.file, claim: claim.trim().slice(0, 120), sourceIds: cited };
-        for (const numeral of absentFigures(claim, texts)) numeralIssues.push({ ...at, numeral });
+        for (const numeral of absentFigures(claim, texts, readOn)) numeralIssues.push({ ...at, numeral });
         const pages = cited.filter((id) => !isDigest(id)).map(evidenceFor);
         for (const quote of absentQuotes(
           claim,
@@ -552,13 +589,13 @@ export function runCheck(
 
   // Recall: a thin dossier (flagged by `gather`) warns; `--min-sources N` makes
   // a hard floor that fails the gate, so a high-stakes run can require coverage.
-  if (manifest?.recallFloor) {
+  if (manifest?.recallFloor && !answering) {
     warnings.push(
       `Thin dossier: ${manifest.recallFloor.count} source(s) retrieved (recall floor ${manifest.recallFloor.floor}) — ` +
         `run another web search round and fold it in with \`ingest --run <dir> --web-results <f.json>\` before relying on it.`,
     );
   }
-  if (manifest?.coverage?.under.length) {
+  if (manifest?.coverage?.under.length && !answering) {
     warnings.push(
       `Under-covered question term(s): ${manifest.coverage.under.slice(0, 6).join(", ")} — ` +
         `the dossier may not support claims about them; enrich with \`fetch --url\` or say so under "Open questions".`,
@@ -568,7 +605,7 @@ export function runCheck(
   // rename, merge or drop their headings — but every one of them closes on what
   // the sources leave open, and a report without that section reads as more
   // certain than its evidence.
-  if (!hasOpenQuestions(stripHtmlComments(readFileSync(join(dir, "REPORT.md"), "utf8")))) {
+  if (!answering && !hasOpenQuestions(stripHtmlComments(readFileSync(join(dir, "REPORT.md"), "utf8")))) {
     warnings.push(`REPORT.md has no "Open questions" section — section titles are free, but say what the sources leave open.`);
   }
   if (opts.minSources !== undefined && sources.length < opts.minSources) {
@@ -632,8 +669,9 @@ export function formatCheckReport(r: CheckResult, dir: string): string {
   for (const e of r.errors) lines.push(`  ✗ ${e}`);
   for (const w of r.warnings) lines.push(`  ⚠ ${w}`);
   const figures = r.numeralIssues?.length ?? 0;
-  if (!r.ok) lines.push(`  ✗ report is NOT grounded`);
+  const what = r.filesChecked.includes(ANSWER) ? "answer" : "report";
+  if (!r.ok) lines.push(`  ✗ ${what} is NOT grounded`);
   else if (figures) lines.push(`  ⚠ every claim cites a source, but ${figures} figure(s) or date(s) above are in none of them — settle each before presenting`);
-  else lines.push(`  ✓ report is grounded — every claim cites a source or is a flagged hint`);
+  else lines.push(`  ✓ ${what} is grounded — every claim cites a source or is a flagged hint`);
   return lines.join("\n");
 }

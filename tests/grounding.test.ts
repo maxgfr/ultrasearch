@@ -161,6 +161,8 @@ describe("the middle-dot decimal of medical journals", () => {
 
   it("reads the same in a claim that keeps the journal's own notation", () => {
     expect(absentFigures("The pooled odds ratio was 0·94, against 0·92 before [S1].", [LANCET])).toEqual(["0.92"]);
+    // A French shop's "599€95" was called absent beside "599,95 €".
+    expect(absentFigures("La carte coûte 599,95 € et l'autre 609,95 € [S1].", [evidenceOf("16 Go\nRupture\n599€95")])).toEqual(["609.95"]);
   });
 
   it("still finds the figure the paper does not carry", () => {
@@ -233,5 +235,40 @@ describe("a table row read as one claim", () => {
     const e = evidenceOf("IPD were obtained for 10\u2009933 (96.6%) participants, aged 65\u20099 more.");
     expect(absentFigures("Data covered 10,933 people [S1].", [e])).toEqual([]);
     expect(absentFigures("Data covered 659 people [S1].", [e])).toEqual(["659"]);
+  });
+});
+
+// Recorded refusals that cost a round trip each and protected nothing.
+describe("a sentence that only links the text around it", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "us-linking-"));
+    writeFixtureDossier(dir, 1); // read on 13 June 2026
+    writeFileSync(join(dir, "sources", "S1.md"), "The policy rate is held at its level of the autumn meeting.");
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const unsourced = (sentence: string): string[] => {
+    writeFileSync(join(dir, "REPORT.md"), `# R\n\nThe policy rate is held at its level [S1].\n\n${sentence}\n`);
+    return runCheck(dir).unmarkedUnsourced.map((u) => u.text);
+  };
+
+  it("needs no source", () => {
+    expect(unsourced("Three points follow from that table.")).toEqual([]);
+    expect(unsourced("Les réponses aux deux questions suivent, ligne par ligne.")).toEqual([]);
+    expect(unsourced("Voici les trois raisons, dans l'ordre du tableau ci-dessous.")).toEqual([]);
+    expect(unsourced("These pages were read on 13 June 2026.")).toEqual([]);
+  });
+
+  it("is refused as soon as it says anything of the subject", () => {
+    for (const s of [
+      "Two of the three raised rates and one held.",
+      "The pooled result changed as large trials came in.",
+      "None of the sources in the table gives a reason.",
+      "All the sources of the table are listed and read.",
+      "These pages were read on 14 June 2026.",
+      "The three points of the table follow a price of 420 euros.",
+      "This medicine is a source of liver damage in the first section.",
+    ])
+      expect(unsourced(s), s).toHaveLength(1);
   });
 });

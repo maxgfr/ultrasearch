@@ -19,7 +19,7 @@ You are done when the question is answered from pages that were really read, `ch
 | Flight prices, a Google Flights link | [flights.md](references/flights.md): live lookup on every request |
 | Are these references right? | [refcheck.md](references/refcheck.md) |
 | Discount codes for a shop | [deals.md](references/deals.md) |
-| One fact | The run below with `--depth summary`; a few cited lines are enough |
+| A few facts: a price, a date, a rule, a decision, a yes or no | [The short path](#the-short-path) |
 | A subject, a comparison, an error, a market | The run below with `--depth standard` |
 | "Deep research", or a decision that costs money or is hard to undo | [deep-research-playbook.md](references/deep-research-playbook.md): sub-questions, then a verdict on each claim against its source |
 | No subject you can name (clarity gate) | `node <skill-dir>/scripts/ultrasearch.mjs brainstorm --q "<ask>"`, then let the user choose an angle. If the context fixes the subject, go ahead and state your assumption |
@@ -31,6 +31,26 @@ You are done when the question is answered from pages that were really read, `ch
 3. **Containers and installs are the user's call.** SearXNG and Firecrawl are optional. You may run `doctor`, `searxng status` and `firecrawl status`. Never run `searxng up|down`, `firecrawl up|down`, `docker` or `firecrawl-local`, install anything, or edit Docker or system configuration on your own initiative. If one would help, give the command and its cost ([operations.md](references/operations.md)) and wait for a clear yes. Stop only what you started in this session at the user's request.
 4. **A CAPTCHA or an anti-bot check is never solved or bypassed by you.** [walled-pages.md](references/walled-pages.md) gives the ways to recover such a page, in order; for those listed under `check:`, your own web tool reads the page and `ingest` takes its text.
 5. **Search in the language of the place concerned** (`--lang`, `--region`), and write the report in the user's language.
+
+## The short path
+
+For a question that a few cited lines answer. No report, no render. `<RUN>` is a new absolute directory.
+
+1. **Search** once or twice with your own web search tool, and choose the 3 to 8 pages most likely to state the answer, primary sources first.
+2. **Read** them in one call. It prints only the lines that bear on the question; each page is kept whole in `<RUN>`.
+   ```
+   node <skill-dir>/scripts/ultrasearch.mjs lookup --q "<question>" --urls "<url>,<url>" --run <RUN>
+   ```
+   If something is missing, call it once more with other pages, or with the same page and a narrower `--q`. For a price, a date or a rule, look for a second source that agrees.
+3. **Write** the answer the user will read, short, with each fact in a link to its page: `[420 €](https://…)`. After what no page says, write "(unverified)" or "(my calculation)". Say what you could not read in one short clause: "I could not open the Farnell page."
+4. **Check that text, then send it unchanged.** Exit 0 is required; settle the warnings about figures.
+   ```
+   node <skill-dir>/scripts/ultrasearch.mjs check --run <RUN> --answer - <<'EOF'
+   <the answer>
+   EOF
+   ```
+
+Move to the full run, in a new directory, when the pages contradict each other, when the user must choose between options, or when the answer needs more than a page of text.
 
 ## The run
 

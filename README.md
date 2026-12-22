@@ -345,6 +345,9 @@ that override silently voided.
   depth, and which angles to cover. Start here.
 - `gather` — the main entrypoint: fetch → rank → dedupe → write dossier, driven
   by `--web-results` (your hits) and sized by `--search light|full`.
+- `lookup --q "…" --urls <u,…>` — for a question a few lines answer: read up to
+  8 pages, keep them whole, print only the lines that bear on the question. Then
+  `check --run <dir> --answer -` checks the answer itself, its links as citations.
 - `ingest` — fold a whole round of URLs into a dossier in ONE process (a hit may
   carry `citeUrl`: read its `url`, cite that page). PubMed and PMC are read
   through E-utilities and Europe PMC, never through their cookie / anti-bot walls.

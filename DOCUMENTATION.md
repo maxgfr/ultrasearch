@@ -136,6 +136,13 @@ extracts, so it costs no extra retrieval. See
   which collect artifacts in memory instead of writing when the gate is on, so
   "nothing was written" is a property of one module rather than a promise each
   command keeps. `cli.ts` streams the collected artifacts to stdout.
+- `lookup.ts` — the short path (`lookup`): `addSources` into a dossier that keeps
+  whole pages, then `lookupPassages`, the 3,000 characters of each page that
+  bear on the question. `answer.ts` turns the links of an answer into `[S#]`, so
+  `check --answer` is the same gate on the text the user reads.
+- `outline.ts` + `locales/<lang>.json` — the report outline in the question's
+  language. To add one: a file keyed by the English headings, and its entry in
+  `OUTLINES`; `tests/outline.test.ts` lists what is missing.
 - `enrich.ts` — `addSource` (behind `fetch`) and `addSources` (behind `ingest`,
   the batch form). Deliberately sequential: `addSource` reads sources.json, picks
   the next free `[S#]` and writes it back, so two concurrent calls would both

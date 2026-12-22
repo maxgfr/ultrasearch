@@ -34,7 +34,8 @@ import type {
   WebSearchHit,
 } from "./types.js";
 import { parseWebResults } from "./backends/websearch.js";
-import { runGather, ignoredByExplicitBackends, type GatherResult } from "./gather.js";
+import { defaultRunDir, runGather, ignoredByExplicitBackends, type GatherResult } from "./gather.js";
+import { formatLookup, runLookup } from "./lookup.js";
 import { runBackends } from "./backends/registry.js";
 import { getMode, listModes } from "./modes/registry.js";
 import { buildSource, readDossier, upgradeLegacyManifest } from "./dossier.js";
@@ -109,6 +110,7 @@ Usage:
   ultrasearch flights --q "CDG,ORY,BVA ANY 2027-01" [--nights 2-4]
   ultrasearch flights --offers <json-file|->    Rank observed seller and comparator quotes
   ultrasearch gather --q "<topic/question>" [--mode <m>] [--depth <d>] [--out <dir>] [--force] [options]
+  ultrasearch lookup --q "<question>" (--urls <u,...> | --web-results <f.json|->) [--run <dir>] [--max-sources <n>] [--json]
   ultrasearch queries --q "<question>" [--mode <m>] [--depth <d>] [--lang <c>] [--json]
   ultrasearch search --backend <kind> --q "<query>" [options]
   ultrasearch fetch  --url <u> --out <dossier-dir> [--q "<question>"] [--title <s>] [--cite-url <page>] [--harnesses <spec>]
@@ -117,6 +119,7 @@ Usage:
   ultrasearch refcheck --refs <list.txt|.docx|.pdf|.bib> [--citing <text.md|.docx>] [--out <dir>] [--offline] [--force] [--json]
   ultrasearch render --run <dossier-dir> [--no-html] [--no-md]
   ultrasearch check  --run <dossier-dir> [--semantic] [--require-verify] [--strict-numerals] [--fail-on-wall] [--min-sources <n>]
+  ultrasearch check  --run <dossier-dir> --answer <file|->
   ultrasearch relink --run <dossier-dir> [--list] [--id <S#> --url <page>] [--title <s>]
   ultrasearch drop   --run <dossier-dir> (--id <S#,...> | --where wall|snippet|offtopic) [--dry-run] [--json]
   ultrasearch modes  [--json]
@@ -139,6 +142,11 @@ Commands:
   gather   Fan out the mode's backends, fetch + dedupe, write the evidence
            dossier (sources.json, sources/S#.md, DOSSIER.md, manifest.json).
            You then write SUMMARY/REPORT.md, run render, then check.
+  lookup   For a question a few lines answer (a price, a date, one rule): read
+           up to 8 pages, keep each one whole in a dossier, and print only the
+           lines that bear on the question. Run it again with --run to add
+           pages, or with another --q to print other lines of the same ones.
+           Then 'check --answer'. No report, no render.
   queries  Print the web search worklist: how many DISTINCT queries to run for
            this depth, the mode's angles, and some starting points. Run them in
            your own web search and pass the hits to gather --web-results.
@@ -167,6 +175,8 @@ Commands:
            the deep-tier exit gate; --min-sources <n> fails a too-thin dossier).
            A CITED source whose extract is a wall (cookie, consent, anti-bot)
            always fails; one holding only a snippet warns (--fail-on-wall fails).
+           --answer checks the text the user will read instead of the report
+           files: a link to a page of the dossier counts as its citation.
   relink   Repair source CITATIONS in place (no re-fetch, no network). Bare, it
            rewrites every source whose own text names where it lives (canonical
            link, DOI, arXiv id, PMID) and then prints what it could not prove.
@@ -260,7 +270,8 @@ Options:
   --queries <a|b|c>    Pipe-separated query variants to search with (overrides the
                        built-in planner; kept in dedup order, capped 2/4/6 by depth)
   --max-sources <n>    Opt-in FETCH budget: cap how many discovered candidates
-                       get hydrated. UNSET BY DEFAULT — every page discovery
+                       get hydrated (for 'lookup': pages to read,
+                       default 8). UNSET BY DEFAULT — every page discovery
                        finds is fetched, and every page fetched and found
                        on-topic is kept. Set it only to bound a run's cost;
                        whatever it leaves behind is reported, never silent.
@@ -275,7 +286,7 @@ Options:
                        rescues pages the built-in reader could not read, and an
                        installed one starts there on the first such page
   --browser <m>        ${ALL_BROWSER_MODES.join(" | ")}   the browser rung, for gather / search / brainstorm /
-                       fetch / ingest / orchestrate: a real, separate Chrome or
+                       fetch / ingest / orchestrate / lookup: a real, separate Chrome or
                        Brave (own profile) renders the pages the built-in reader
                        cannot — JS shells, consent and anti-bot walls. A window
                        may appear during the run; it is closed when the command
@@ -311,7 +322,7 @@ Options:
   --web-breadth <n>    Web engines the auto cascade fuses   (≤5; default: per depth)
   --url <u,...>        URLs for the 'generic' backend / 'fetch' / 'relink', or
                        the shared Google Flights search for 'flights'
-  --urls <u,...>       For 'ingest': the URLs to add (alternative to --web-results)
+  --urls <u,...>       For 'ingest' / 'lookup': the URLs to add (alternative to --web-results)
   --text <file|->      For 'ingest', with --url: the text of ONE page that answered
                        with a human check, read with your own tools. Stored under
                        the page's [S#]; not a way past a sign-in or a paywall
@@ -372,7 +383,7 @@ Options:
                        and Europe PMC text endpoints always are). A cached copy
                        that turns out to be a wall is re-read live even without it
   --out <dir>          Dossier output dir   (default: /tmp/ultrasearch/<slug>/<id>)
-  --run <dir>          For render/check/verify/orchestrate: the run dir to operate on
+  --run <dir>          For lookup/render/check/verify/orchestrate: the run dir to operate on
   --root <dir>         For 'mcp': confine every path a client names (run, out,
                        master, run_root, runs, refs, citing) to this directory,
                        symlinks followed; default dossiers are created inside it
@@ -386,6 +397,9 @@ Options:
   --no-html / --no-md  For 'render': skip index.html / the consolidated index.md
   --semantic           For 'check': also gate on the verify verdicts
   --require-verify     For 'check': fail if no adjudicated VERIFY.json (deep gate)
+  --answer <file|->    For 'check': the answer to check, from a file or stdin.
+                       [text](url) to a page the dossier holds is a citation;
+                       "(unverified)" or "(my calculation)" marks what has none
   --strict-numerals    For 'check': fail (not warn) when a cited claim's numeral
                        is absent from every cited source extract
   --fail-on-wall       For 'check': also fail (not warn) when a cited source holds
@@ -422,6 +436,7 @@ Grounding:
 `;
 
 export const COMMANDS = new Set([
+  "lookup",
   "flights",
   "gather",
   "queries",
@@ -448,6 +463,7 @@ export const COMMANDS = new Set([
   "human",
 ]);
 export const VALUE_FLAGS = new Set([
+  "answer",
   "q",
   "question",
   "mode",
@@ -653,6 +669,14 @@ export function readWebResultsPayload(spec: string): string {
   }
 }
 
+/** The text `check --answer` reads: a file, or "-" for stdin. */
+function readAnswer(spec: string): string {
+  if (spec !== "-" && !existsSync(spec)) fail(`--answer file not found: ${spec}`);
+  const text = readFileSync(spec === "-" ? 0 : spec, "utf8");
+  if (!text.trim()) fail(`--answer ${spec} is empty`);
+  return text;
+}
+
 // `claude` is the pre-rename spelling of the `host` lane: still accepted, with
 // a one-line nudge toward the current name.
 function canonicalLabel(flag: string, value: string): string {
@@ -687,6 +711,7 @@ export const NO_WRITE_REFUSED: Record<string, string> = {
   fetch: "it adds a new [S#] to a dossier on disk",
   "add-source": "it adds a new [S#] to a dossier on disk",
   ingest: "it adds new [S#] entries to a dossier on disk",
+  lookup: "it keeps the pages it read in a dossier on disk, for 'check --answer'",
   relink: "it rewrites a source's url in a dossier on disk",
   drop: "it removes sources from a dossier on disk",
   verify: "it emits a worklist for skeptics to read from disk (and --apply folds their verdicts back into it)",
@@ -845,7 +870,7 @@ export function browserMode(p: Parsed): BrowserMode {
 // Commands that may read pages, and so may launch the browser rung. Each closes
 // the browser its reads launched on the way out — error and Ctrl-C included —
 // so no window is left behind.
-const PAGE_COMMANDS = new Set(["flights", "gather", "search", "fetch", "add-source", "ingest", "brainstorm", "human"]);
+const PAGE_COMMANDS = new Set(["flights", "lookup", "gather", "search", "fetch", "add-source", "ingest", "brainstorm", "human"]);
 
 // Close what this process's reads launched, then exit: process.exit would
 // otherwise skip the close in main()'s finally.
@@ -991,6 +1016,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 // command's own: `drop --list` still drops, and still takes the lock.
 const DOSSIER_FLAGS: Record<string, { dir: readonly string[]; readOnly?: string }> = {
   gather: { dir: ["out"] },
+  lookup: { dir: ["run", "out"] },
   merge: { dir: ["master"] },
   fetch: { dir: ["out", "run"] },
   "add-source": { dir: ["out", "run"] },
@@ -1155,6 +1181,32 @@ async function dispatch(p: Parsed): Promise<void> {
       }
       process.stderr.write(report.lines.join("\n") + "\n");
       process.exitCode = report.exitCode;
+      return;
+    }
+
+    case "lookup": {
+      const question = p.values.q ?? p.values.question;
+      if (!question) fail('missing --q "<question>"');
+      const hits: (string | WebSearchHit)[] = p.values.urls ? parseList(p.values.urls) : [];
+      // One address that may hold a comma, which --urls would split.
+      if (p.values.url) hits.push(p.values.url);
+      if (p.values["web-results"]) {
+        const parsed = parseWebResults(readWebResultsPayload(p.values["web-results"]));
+        for (const n of parsed.notes) say(`ultrasearch: ${n}`);
+        hits.push(...parsed.hits);
+      }
+      if (!hits.length) fail("missing --urls <u,...> or --web-results <f.json|->: the pages your web search found");
+      const given = p.values.run ?? p.values.out;
+      const r = await runLookup(given ? resolve(given) : defaultRunDir("lookup", question), hits, {
+        question,
+        lang: p.values.lang,
+        ...(p.values["max-sources"] ? { max: num("max-sources", p.values["max-sources"], 0) } : {}),
+        cache: !p.bools.has("no-cache"),
+        firecrawl: p.values.firecrawl,
+        browser: browserMode(p),
+      });
+      process.stdout.write((p.bools.has("json") ? JSON.stringify({ ...r, outcomes: undefined }, null, 2) : formatLookup(r)) + "\n");
+      if (!r.pages.length) await exitClosed(1);
       return;
     }
 
@@ -1863,6 +1915,7 @@ async function dispatch(p: Parsed): Promise<void> {
         strictNumerals: p.bools.has("strict-numerals"),
         failOnWall: p.bools.has("fail-on-wall"),
         minSources,
+        ...(p.values.answer !== undefined ? { answer: readAnswer(p.values.answer) } : {}),
       });
       if (p.bools.has("json")) {
         process.stdout.write(JSON.stringify(res, null, 2) + "\n");

@@ -43,6 +43,7 @@ const FETCH = ["url", "out", "q", "title", "cite-url", "browser", "harnesses", "
 export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   flights: ["q", "url", "offers", "flex", "nights", "adults", "cabin", "lang", "compare-lang", "region", "browser"],
   gather: GATHER,
+  lookup: ["q", "urls", "url", "web-results", "run", "out", "max-sources", "lang", "browser", "firecrawl", "no-cache", "json"],
   queries: ["q", "mode", "depth", "lang", "json"],
   search: ["backend", "q", "url", "mode", "depth", "lang", "region", "since", "per-source", "pages", "searxng", "firecrawl", "browser", "json"],
   fetch: FETCH,
@@ -50,7 +51,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   ingest: ["run", "web-results", "urls", "files", "url", "text", "as", "q", "template", "browser", "harnesses", "firecrawl", "no-cache", "json"],
   refcheck: ["refs", "citing", "out", "offline", "force", "json"],
   render: ["run", "out", "no-html", "no-md", "stdout", "json"],
-  check: ["run", "semantic", "require-verify", "strict-numerals", "fail-on-wall", "min-sources", "json"],
+  check: ["run", "answer", "semantic", "require-verify", "strict-numerals", "fail-on-wall", "min-sources", "json"],
   relink: ["run", "list", "id", "url", "title", "json"],
   drop: ["run", "id", "where", "dry-run", "json"],
   modes: ["json"],
