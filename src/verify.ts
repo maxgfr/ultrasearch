@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ClaimEvidencePair, Source, Verdict, VerdictKind, VerifyResult } from "./types.js";
 import { DEEP_CAPS } from "./types.js";
 import { unitSourceTokens, unitsOfFile } from "./claims.js";
-import { absentFigures, type Evidence, evidenceOf } from "./grounding.js";
+import { absentFigures, type Evidence, evidenceOf, recordTitle } from "./grounding.js";
 import { readJson, readSourceText, sourceIdentityError, upgradeLegacySources } from "./dossier.js";
 import { focusedSnippet } from "./backends/fetch.js";
 
@@ -117,7 +117,7 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
   const evidenceFor = (s: Source): Evidence => {
     let e = evidence.get(s.id);
     if (e === undefined) {
-      e = evidenceOf(textOf(s), s.title);
+      e = evidenceOf(textOf(s), recordTitle(s));
       evidence.set(s.id, e);
     }
     return e;

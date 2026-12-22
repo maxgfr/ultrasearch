@@ -20677,7 +20677,11 @@ var MONTH_FIRST = new RegExp("(?<!\\p{L})(\\p{L}{3,10})\\.?\\s+(\\d{1,2})(?:st|n
 var NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
 var key = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : void 0;
 var lettersOnly = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-var pointDecimals = (s) => s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2");
+var pointDecimals = (s) => s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
+var recordTitle = (s) => {
+  const year = s.meta?.year;
+  return year && !s.title.includes(String(year)) ? `${s.title} (${year})` : s.title;
+};
 function evidenceOf(extract, title = "") {
   const text = pointDecimals(sourceTextWithoutPassageLabels(extract));
   const dates = /* @__PURE__ */ new Set();
@@ -20697,7 +20701,9 @@ function evidenceOf(extract, title = "") {
     add2(m[3], Number(m[1]), [m[2]]);
   }
   return {
-    numerals: trimDecimalZeros(normalizeNumeralText(text)),
+    // A report says "a 2025 meta-analysis"; the paper's own text rarely prints its year, its title or record does.
+    numerals: trimDecimalZeros(normalizeNumeralText(`${pointDecimals(title)}
+${text}`)),
     dates,
     days,
     // Reference marks ("…efficient.[12]") are the page's furniture, not its words.
@@ -20795,7 +20801,7 @@ function buildWorklist(dir, opts = {}) {
   const evidenceFor = (s) => {
     let e = evidence.get(s.id);
     if (e === void 0) {
-      e = evidenceOf(textOf(s), s.title);
+      e = evidenceOf(textOf(s), recordTitle(s));
       evidence.set(s.id, e);
     }
     return e;
@@ -21337,7 +21343,8 @@ function runCheck(dir, opts = {}) {
     let e = evidence.get(id);
     if (e === void 0) {
       const raw = textOf(id);
-      e = raw === null ? null : evidenceOf(raw, bySourceId.get(id)?.title);
+      const source2 = bySourceId.get(id);
+      e = raw === null ? null : evidenceOf(raw, source2 && recordTitle(source2));
       evidence.set(id, e);
     }
     return e;

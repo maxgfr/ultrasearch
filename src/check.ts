@@ -8,7 +8,7 @@ import { readSourceText, sourceIdentityError, upgradeLegacyManifest, upgradeLega
 import { isApiEndpoint } from "./citable.js";
 import { bindToWorklist, reduceVerdicts } from "./verify.js";
 import { sourceTextWithoutPassageLabels } from "./passages.js";
-import { absentFigures, absentQuotes, carriesQuote, claimUrls, type Evidence, evidenceOf, uncitedTail } from "./grounding.js";
+import { absentFigures, absentQuotes, carriesQuote, claimUrls, type Evidence, evidenceOf, recordTitle, uncitedTail } from "./grounding.js";
 import { canonicalizeUrl } from "./util.js";
 import { MIN_USEFUL_CHARS, usefulChars, wallPattern } from "./walls.js";
 import { hasOpenQuestions } from "./templates.js";
@@ -445,7 +445,8 @@ export function runCheck(
     let e = evidence.get(id);
     if (e === undefined) {
       const raw = textOf(id);
-      e = raw === null ? null : evidenceOf(raw, bySourceId.get(id)?.title);
+      const source = bySourceId.get(id);
+      e = raw === null ? null : evidenceOf(raw, source && recordTitle(source));
       evidence.set(id, e);
     }
     return e;

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatCheckReport, runCheck } from "../src/check.js";
-import { absentFigures, absentQuotes, evidenceOf } from "../src/grounding.js";
+import { absentFigures, absentQuotes, evidenceOf, recordTitle } from "../src/grounding.js";
 import { buildWorklist } from "../src/verify.js";
 import { writeFixtureDossier } from "./dossierfix.js";
 
@@ -169,5 +169,22 @@ describe("the middle-dot decimal of medical journals", () => {
 
   it("leaves a product of three factors alone", () => {
     expect(absentFigures("The measure is 3.5 here [S1].", [evidenceOf("The block is 3·5·7 units wide.")])).toEqual(["3.5"]);
+  });
+});
+
+describe("how a paper states its figures and its date", () => {
+  it("reads a decimal printed without its zero", () => {
+    const e = evidenceOf("The effect was nonsignificant (OR, 0.96 [95% CI, .86-1.06]; P=.41). See §.5a and v2.86.");
+    expect(absentFigures("The odds ratio was 0.96 (0.86 to 1.06, p = 0.41) [S1].", [e])).toEqual([]);
+    expect(absentFigures("The odds ratio was 0.87 [S1].", [e])).toEqual(["0.87"]);
+  });
+
+  it("knows the year of the source from its title or its record", () => {
+    const text = "A total of 40 trials were included.";
+    expect(recordTitle({ title: "Vitamin D and infections", meta: { year: 2025 } })).toBe("Vitamin D and infections (2025)");
+    expect(recordTitle({ title: "Vitamin D in 2025", meta: { year: 2025 } })).toBe("Vitamin D in 2025");
+    const e = evidenceOf(text, recordTitle({ title: "Vitamin D and infections", meta: { year: 2025 } }));
+    expect(absentFigures("The 2025 analysis pooled 40 trials [S1].", [e])).toEqual([]);
+    expect(absentFigures("The 2024 analysis pooled 40 trials [S1].", [e])).toEqual(["2024"]);
   });
 });

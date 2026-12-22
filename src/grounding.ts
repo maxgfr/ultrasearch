@@ -3,6 +3,7 @@
 // `verify` (the worklist), so the two never disagree on what a source states.
 import { extractNumerals, hasNumeral, normalizeNumeralText, stripInlineCode, TOKEN_RE, trimDecimalZeros } from "./claims.js";
 import { sourceTextWithoutPassageLabels } from "./passages.js";
+import type { Source } from "./types.js";
 
 const MONTH_NAMES: readonly (readonly string[])[] = [
   ["jan", "january", "janvier", "janv", "januar", "enero"],
@@ -49,8 +50,19 @@ const lettersOnly = (s: string): string =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
-/** Medical journals print a decimal with a middle dot ("0·94"): the same figure as "0.94". A run of dots ("3·5·7") is a product. */
-const pointDecimals = (s: string): string => s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2");
+/**
+ * Medical journals print a decimal with a middle dot ("0·94") or without its
+ * zero (".86"): the same figures as "0.94" and "0.86". A run of dots ("3·5·7")
+ * is a product.
+ */
+const pointDecimals = (s: string): string =>
+  s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
+
+/** What a source's record says of it: its title and, when known, the year it was published. */
+export const recordTitle = (s: Pick<Source, "title" | "meta">): string => {
+  const year = s.meta?.year;
+  return year && !s.title.includes(String(year)) ? `${s.title} (${year})` : s.title;
+};
 
 export function evidenceOf(extract: string, title = ""): Evidence {
   const text = pointDecimals(sourceTextWithoutPassageLabels(extract));
@@ -72,7 +84,8 @@ export function evidenceOf(extract: string, title = ""): Evidence {
     add(m[3], Number(m[1]), [m[2]]);
   }
   return {
-    numerals: trimDecimalZeros(normalizeNumeralText(text)),
+    // A report says "a 2025 meta-analysis"; the paper's own text rarely prints its year, its title or record does.
+    numerals: trimDecimalZeros(normalizeNumeralText(`${pointDecimals(title)}\n${text}`)),
     dates,
     days,
     // Reference marks ("…efficient.[12]") are the page's furniture, not its words.
