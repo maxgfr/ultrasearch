@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.52.4](https://github.com/maxgfr/ultrasearch/compare/v1.52.3...v1.52.4) (2026-12-22)
+
+### Bug Fixes
+
+* **check:** refuse a quotation its source does not carry ([693b1dc](https://github.com/maxgfr/ultrasearch/commit/693b1dccc964e1e05ea4039e8241427ddfad4411))
+* **dossier:** keep page text from becoming structure or orders ([07abea8](https://github.com/maxgfr/ultrasearch/commit/07abea820f63a9cc99a1fa6f19b0136842614722))
+* **flights:** never rank a stale price or call a blocked page empty ([aa6ec4c](https://github.com/maxgfr/ultrasearch/commit/aa6ec4ca4c3d493a034bc449c4a18f4ff5f6d886))
+* **search:** report a blocked engine as unknown, not as empty ([4011cc1](https://github.com/maxgfr/ultrasearch/commit/4011cc15248ed09650c819dbd63de72cfdbea64a))
+
 ## [1.52.3](https://github.com/maxgfr/ultrasearch/compare/v1.52.2...v1.52.3) (2026-12-21)
 
 ### Bug Fixes
