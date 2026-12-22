@@ -5,7 +5,7 @@ import { FileHandle } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { Server } from 'node:http';
 
-declare const ENGINE_VERSION = "1.42.5";
+declare const ENGINE_VERSION = "1.42.6";
 
 interface Brand {
     /** Human-readable engine consumer, used in notes and diagnostics. */
@@ -1190,6 +1190,8 @@ interface BrowserDeps {
     /** Reads `WEBINDEX_<name>` (brand-aware), like the rest of the library. */
     env(name: string): string | undefined;
     platform: NodeJS.Platform;
+    /** Whether the system keychain (macOS) or keyring (Linux) can answer (hasSystemKeyring). */
+    hasKeyring(): boolean;
     /** Ask the person before a handoff brings the browser forward (askHuman). */
     askHuman(pages: HumanAskPage[]): Promise<HumanAnswer>;
     /** Tell the person, in a notification, that they got past `cleared` of `total` pages (notifyHumanDone). */

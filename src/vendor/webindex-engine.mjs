@@ -5947,6 +5947,31 @@ function writeProfileKind(name, kind) {
   writeFileSync5(profileKindFile(name), `${kind}
 `, { mode: 384 });
 }
+function profileKeychainFile(name = "default") {
+  return join9(profileDir(name), `.${brand().name}-keychain`);
+}
+function hasSystemKeyring(platform = process.platform, home = homedir2(), environment = process.env) {
+  if (platform === "darwin") return MAC_KEYCHAINS.some((parts) => existsSync6(join9(home, ...parts)));
+  if (platform !== "linux") return true;
+  if (environment.DBUS_SESSION_BUS_ADDRESS) return true;
+  return !!environment.XDG_RUNTIME_DIR && existsSync6(join9(environment.XDG_RUNTIME_DIR, "bus"));
+}
+function keyringArgs(name, platform, hasKeyring, home = homedir2()) {
+  if (platform === "linux") return hasKeyring ? [] : ["--password-store=basic"];
+  if (platform !== "darwin") return [];
+  const file = profileKeychainFile(name);
+  const flag = ["--use-mock-keychain"];
+  if (existsSync6(file)) return flag;
+  if (hasKeyring) return [];
+  const dir = profileDir(name);
+  if (existsSync6(join9(dir, "Local State")) && !realish(dir).startsWith(realish(home) + sep)) {
+    throw new UsageError(
+      `the profile "${name}" (${dir}) holds logins encrypted with a macOS keychain, and HOME=${home} has none: run with the HOME it was made in, or use another profile (\`--profile\`)`
+    );
+  }
+  writeFileSync5(file, "mock\n", { mode: 384 });
+  return flag;
+}
 function ensurePrivateDir(path) {
   try {
     mkdirSync4(path, { recursive: true, mode: 448 });
@@ -5963,7 +5988,16 @@ function ensurePrivateDir(path) {
   if (st.mode & 18) throw new Error(`${path} is writable by other users`);
   if (st.mode & 63) chmodSync2(path, 448);
 }
-var PROFILE_NAME;
+function realish(path) {
+  const p = resolve4(path);
+  try {
+    return realpathSync(p);
+  } catch {
+    const parent = resolve4(p, "..");
+    return parent === p ? p : join9(realish(parent), basename3(p));
+  }
+}
+var PROFILE_NAME, MAC_KEYCHAINS;
 var init_profile = __esm({
   "src/browser/profile.ts"() {
     "use strict";
@@ -5971,6 +6005,11 @@ var init_profile = __esm({
     init_cli_kit();
     init_detect();
     PROFILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
+    MAC_KEYCHAINS = [
+      ["Library", "Keychains", "login.keychain-db"],
+      ["Library", "Keychains", "login.keychain"],
+      ["Library", "Preferences", "com.apple.security.plist"]
+    ];
   }
 });
 
@@ -6169,6 +6208,7 @@ function defaultBrowserDeps() {
     alive: pidAlive,
     env: (name) => env(name),
     platform: process.platform,
+    hasKeyring: () => hasSystemKeyring(),
     askHuman: (pages) => askHuman(pages),
     notifyHuman: (cleared, total) => notifyHumanDone(cleared, total)
   };
@@ -6184,6 +6224,7 @@ var init_deps = __esm({
     init_cdp();
     init_detect();
     init_discovery();
+    init_profile();
     init_state();
   }
 });
@@ -6304,6 +6345,7 @@ async function launch(deps, binary, profile, headless, kind, quiet) {
     `--user-data-dir=${dir}`,
     "--no-first-run",
     "--no-default-browser-check",
+    ...keyringArgs(profile, deps.platform, deps.hasKeyring()),
     ...dropped ? [] : extensionArgs(extensions)
   ];
   if (headless) args.push("--headless=new", "about:blank");
@@ -12984,7 +13026,7 @@ var init_read = __esm({
 });
 
 // src/version.ts
-var ENGINE_VERSION = "1.42.5";
+var ENGINE_VERSION = "1.42.6";
 
 // src/index.ts
 init_brand();
