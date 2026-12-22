@@ -100,12 +100,15 @@ enforces four things that are easy to trip:
    `references/*.md` must be a real flag, and every CLI flag must appear in
    `HELP`. (`SKILL.md` promises `--help` is the full surface.)
 4. **One `--web-engine` value list** — the canonical enumeration lives in
-   `references/web-discovery.md` and must match `ALL_WEB_ENGINES` exactly. At
+   `references/backend-apis.md` and must match `ALL_WEB_ENGINES` exactly. At
    least one such list must exist, so reformatting it away also fails.
 
 `skills/ultrasearch/SKILL.md` is additionally pinned by `tests/skill-md.test.ts`:
-the version tracks `src/types.ts`, the description must stay ≤1000 chars, and a
-handful of section headings and sentences are matched literally.
+the version tracks `src/types.ts`, the description must stay ≤1000 chars, the
+file must stay under 10 KB (it is loaded whole on every use), and each safety
+rule must be stated exactly once. Put what only some runs need in a reference,
+and what a command prints in `HELP`: `<command> --help` selects from it through
+the flag table in `src/command-help.ts`.
 
 ## Adding a backend
 
@@ -113,19 +116,19 @@ handful of section headings and sentences are matched literally.
 2. Register it in `src/backends/registry.ts`.
 3. Add it to the relevant mode profiles in `src/modes/`.
 4. Add a fixture in `tests/fixtures/` and a parse test.
-5. Document its endpoint + rate limits in
-   `skills/ultrasearch/references/backend-apis.md`.
+5. Say what it covers and its limits in
+   `skills/ultrasearch/references/backend-apis.md`; the endpoint belongs in the
+   code.
 6. If it is a web-discovery engine, update the canonical `--web-engine`
-   enumeration in `skills/ultrasearch/references/web-discovery.md` — invariant 4
+   enumeration in `skills/ultrasearch/references/backend-apis.md` — invariant 4
    above fails otherwise.
 
 ## Adding a mode
 
 1. Add `src/modes/<mode>.ts` with a `ModeProfile` (backend priority + template).
 2. Register it in `src/modes/registry.ts`.
-3. Document the template in
-   `skills/ultrasearch/references/report-templates.md` and the profile in
-   `skills/ultrasearch/references/modes.md`.
+3. Document the profile in `skills/ultrasearch/references/modes.md`. The
+   template needs no copy there: `DOSSIER.md` prints it.
 4. Give each `## ` template heading a facet in `FACET_PATTERNS` (`src/plan.ts`)
    that no other mode's heading matches — the table stops at the first match.
 

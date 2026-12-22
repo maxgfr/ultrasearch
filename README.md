@@ -72,7 +72,7 @@ ultrasearch gather --q "what is rate limiting" --stdout   # DOSSIER.md + every s
 whose product **is** a file for a later process — `merge`, `fetch`, `verify`,
 `orchestrate` — exit 2 rather than pretend. Note the trade: `check` validates a
 `REPORT.md` against a `sources.json`, so with no files there is no mechanical
-grounding gate. See `skills/ultrasearch/references/operations.md`.
+grounding gate.
 
 ## Six modes
 
@@ -97,7 +97,7 @@ Every mode carries a report template; `--template <t>` swaps it for another one
 <thesis.docx|refs.txt|refs.bib>` resolves each reference on PubMed or Crossref,
 diffs every Vancouver field against the record, checks DOIs on doi.org, and
 reads the citing text for orphans, order and figures absent from the cited
-abstracts — see `skills/ultrasearch/references/operations.md`.
+abstracts — see `skills/ultrasearch/references/refcheck.md`.
 
 ## How it's used (the agent's loop)
 
@@ -133,7 +133,7 @@ For an exhaustive, *verified* deep-dive, ultrasearch runs an agentic loop instea
 of a single pass — **decompose → fan out → merge → adversarially verify →
 loop-until-dry** — grafted onto the same keyless engine. Every step is a plain
 CLI call, so it works on any harness; parallel subagents are an *optimization*,
-never a requirement (full playbook + the copy-pasteable subagent contract:
+never a requirement (`orchestrate` writes the subagent contracts; the playbook:
 [`references/deep-research-playbook.md`](skills/ultrasearch/references/deep-research-playbook.md)).
 
 ```bash
@@ -465,7 +465,7 @@ Each carries the invariant the skill exists for: the report says what the
 
 ### Resources — the skill's own documentation
 
-`SKILL.md` and all nine `references/*.md` are served under `skill://`, read off
+`SKILL.md` and every `references/*.md` are served under `skill://`, read off
 disk at request time — so a documentation fix reaches every client without a
 rebuild.
 
