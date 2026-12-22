@@ -41,6 +41,59 @@ export function identityKeys(url: string, meta?: SourceMeta, ncbiText?: string):
   return [...keys];
 }
 
+const MIN_TITLE_WORDS = 8;
+
+// A web search hit often carries its year: "… aggregate data (2025)".
+const TITLE_YEAR = /\s*\(((?:19|20)\d{2})\)\s*$/;
+const withoutYear = (title: string | undefined): string => (title ?? "").replace(/\s+/g, " ").replace(TITLE_YEAR, "");
+const yearOf = (r: TitledRecord): number | undefined => {
+  const said = TITLE_YEAR.exec(r.title ?? "")?.[1];
+  return typeof r.year === "number" ? r.year : said ? Number(said) : undefined;
+};
+
+/**
+ * A paper's title as a key, or undefined when it is too short, or cut, to name
+ * one paper. A publisher's page adds its name ("… | The BMJ", "… - PMC").
+ */
+function titleKey(title: string | undefined): string | undefined {
+  const given = withoutYear(title).trim();
+  if (!given || /(?:…|\.{3})$/.test(given)) return undefined;
+  const words = (t: string): string[] =>
+    t
+      .normalize("NFKD")
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  const bare = given.replace(/(?:\s+[|–—-]\s+[^|–—]{2,60})+$/, "");
+  const w = words(words(bare).length >= MIN_TITLE_WORDS ? bare : given);
+  return w.length >= MIN_TITLE_WORDS ? w.join(" ") : undefined;
+}
+
+/** A record as `sameTitledPaper` compares it. */
+export interface TitledRecord {
+  title?: string;
+  /** Its `identityKeys`. */
+  keys: readonly string[];
+  year?: unknown;
+}
+
+/**
+ * The same paper by its title, when the addresses share no identifier: the
+ * DOI record Crossref gave and the journal page a web search found carry one
+ * each, or none. One of the two must be a paper (a syndicated article has the
+ * same title on ten sites), and nothing may say they differ: a preprint and
+ * its published version have two DOIs and stay two sources.
+ */
+export function sameTitledPaper(a: TitledRecord, b: TitledRecord): boolean {
+  if (!a.keys.length && !b.keys.length) return false;
+  const title = titleKey(a.title);
+  if (!title || title !== titleKey(b.title)) return false;
+  const [ya, yb] = [yearOf(a), yearOf(b)];
+  if (ya && yb && ya !== yb) return false;
+  const kinds = (r: TitledRecord): Map<string, string> => new Map(r.keys.map((k) => [k.slice(0, k.indexOf(":")), k]));
+  const other = kinds(b);
+  return [...kinds(a)].every(([kind, key]) => !other.has(kind) || other.get(kind) === key);
+}
+
 /** True when `via` (a source's textVia) is an E-utilities read, whose text carries labelled ids. */
 export function readFromEutils(via: unknown): boolean {
   return typeof via === "string" && /eutils\.ncbi\.nlm\.nih\.gov/i.test(via);

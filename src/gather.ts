@@ -25,10 +25,10 @@ import { scrapeViaFirecrawl } from "./backends/firecrawl.js";
 import { templateFor } from "./templates.js";
 import { docFormatForUrl } from "./backends/doc.js";
 import { cachedFetchAndExtract } from "./cache.js";
-import { challengeUrl, firecrawlText, fuse, termCoverage, UNDER_COVERED_MIN, underCovered } from "./engine.js";
+import { buildMatcher, challengeUrl, firecrawlText, fuse, termCoverage, UNDER_COVERED_MIN, underCovered } from "./engine.js";
 import { firecrawlLocalTried, isWordedWall, looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars } from "./walls.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
-import { identityKeys, readFromEutils } from "./identity.js";
+import { identityKeys, readFromEutils, sameTitledPaper, type TitledRecord } from "./identity.js";
 
 // The placeholder the scholarly backends write where an abstract would be.
 const NO_ABSTRACT_RE = /\(no abstract provided by [^)]*\)/gi;
@@ -53,10 +53,15 @@ export function mergeSameRecord(items: RawSource[]): { kept: RawSource[]; merged
   const out: RawSource[] = [];
   const better = (a: RawSource, b: RawSource): boolean =>
     (a.fullText !== false) !== (b.fullText !== false) ? a.fullText !== false : (a.text?.length ?? 0) > (b.text?.length ?? 0);
+  const titled = (it: RawSource, keys: readonly string[]): TitledRecord => ({
+    title: it.title,
+    keys: keys.filter((k) => !k.startsWith("url:")),
+    year: it.meta?.year,
+  });
   let merged = 0;
   for (const it of items) {
     const keys = [...identityKeys(it.url, it.meta, readFromEutils(it.meta?.textVia) ? it.text : undefined), `url:${urlIdentity(it.url)}`];
-    const prior = keys.map((k) => owner.get(k)).find(Boolean);
+    const prior = keys.map((k) => owner.get(k)).find(Boolean) ?? out.find((o) => sameTitledPaper(titled(o, keysOf.get(o) ?? []), titled(it, keys)));
     if (!prior) {
       out.push(it);
       keysOf.set(it, keys);
@@ -81,6 +86,30 @@ export function mergeSameRecord(items: RawSource[]): { kept: RawSource[]; merged
     for (const k of all) owner.set(k, win);
   }
   return { kept: out, merged };
+}
+
+const TITLE_SHARE = 1 / 3;
+const TEXT_SHARE = 1 / 2;
+/** Above this, the text settles it whatever the title says. */
+const FULL_TEXT_SHARE = 0.8;
+
+/**
+ * The records an API returned that share too few of the question's words: under
+ * a third in the title and most of the others missing from the text. The worst
+ * go first, and never so many that fewer than `floor` sources stay.
+ */
+export function barelyMatching(items: RawSource[], question: string, floor: number): RawSource[] {
+  const matcher = buildMatcher(question, Number.POSITIVE_INFINITY);
+  const total = matcher.matchLine(question).size;
+  if (total < 4) return [];
+  const share = (s: string): number => matcher.matchLine(s).size / total;
+  return items
+    .filter((it) => it.backend !== "host")
+    .map((it) => ({ it, title: share(it.title), text: share(`${it.title}\n${it.text || it.snippet}`) }))
+    .filter((r) => r.text < TEXT_SHARE || (r.title < TITLE_SHARE && r.text <= FULL_TEXT_SHARE))
+    .sort((a, b) => a.title + a.text - (b.title + b.text))
+    .slice(0, Math.max(0, items.length - floor))
+    .map((r) => r.it);
 }
 
 // The backends whose `text` is a record's title + abstract, not a page read:
@@ -1032,7 +1061,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
     withContent = sameRecord.kept;
     if (sameRecord.merged)
       hydrateNotes.push(
-        `Merged ${sameRecord.merged} source(s) that were the same paper under another address (same DOI, PMID, PMCID or arXiv id, or the same page).`,
+        `Merged ${sameRecord.merged} source(s) that were the same paper under another address (same DOI, PMID, PMCID or arXiv id, same title, or the same page).`,
       );
 
     const docs: Bm25Doc[] = withContent.map((it) => ({
@@ -1137,6 +1166,12 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
         else delete it.offTopic;
       }
     }
+    // The clinical indexes are asked with a loosened query (`relaxedQuery`), and
+    // their tail is off the question: a run on vitamin D and colds kept trials on
+    // hepatitis C and preeclampsia, and cited none of them. A page the agent
+    // picked is never touched, and the recall floor holds.
+    const barely = options.mode === "clinical" ? barelyMatching(kept, options.question, floor) : [];
+    if (barely.length) kept.splice(0, kept.length, ...kept.filter((it) => !barely.includes(it)));
     const near = dedupeNearDuplicates(kept);
     // Break up topical monopolies before handing the list over. Measured on a
     // real `topic` pool: eight content-marketing pages rewriting each other held
@@ -1161,6 +1196,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       notFetched,
       nearDropped: near.dropped,
       floorDropped,
+      barely,
       queryTerms: bm25.queryTerms,
     };
   }
@@ -1272,6 +1308,15 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
     ...(r.nearDropped > 0 ? [`Collapsed ${r.nearDropped} near-duplicate (syndicated) page(s).`] : []),
     ...(homonymNote ? [homonymNote] : []),
     ...(r.floorDropped > 0 ? [`Relevance floor dropped ${r.floorDropped} off-topic result(s) with no meaningful query-term overlap.`] : []),
+    ...(r.barely.length > 0
+      ? [
+          `Left out ${r.barely.length} record(s) from the medical indexes that barely match the question, such as ` +
+            `${r.barely
+              .slice(0, 4)
+              .map((it) => `"${it.title.slice(0, 60)}"`)
+              .join(", ")}.`,
+        ]
+      : []),
     ...(r.notFetched > 0
       ? [
           `Discovery found ${r.notFetched} more candidate(s) than this run fetched — \`--max-sources ${options.maxSources}\` is the FETCH budget ` +

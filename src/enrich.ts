@@ -20,7 +20,7 @@ import { firecrawlLocalTried, looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWal
 import { type HarnessName, harnessMaxReads, readVia, worthAHarness } from "./harness.js";
 import { ncbiDocument, readNcbiDocument } from "./providers/ncbi.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
-import { identityKeys, readFromEutils } from "./identity.js";
+import { identityKeys, readFromEutils, sameTitledPaper } from "./identity.js";
 import { hostMeta, humanCheckIn, notedCheck, unusableHostText } from "./human-check.js";
 import { type BrowserHumanHandoff, type BrowserHumanOutcome, firecrawlText } from "./engine.js";
 
@@ -588,10 +588,21 @@ async function prepareSource(
   // the same paper banked under another address is the same source.
   if (p.ok && !existing) {
     const keys = identityKeys(p.raw.url, p.raw.meta, readFromEutils(p.raw.meta?.textVia) ? p.text : undefined);
-    const twin = keys.map((k) => state.byIdentity.get(k)).find(Boolean);
+    const read = { title: p.raw.title, keys, year: p.raw.meta?.year };
+    const twin =
+      keys.map((k) => state.byIdentity.get(k)).find(Boolean) ??
+      state.sources.find((s) => sameTitledPaper({ title: s.title, keys: sourceKeys(state.dir, s), year: s.meta?.year }, read));
     if (twin) {
       const twinWeak = weakness(state.dir, twin);
-      if (!twinWeak) return { ok: false, result: { id: twin.id, added: false, note: `already in dossier as ${twin.id} (the same paper: ${keys.join(", ")})` } };
+      if (!twinWeak)
+        return {
+          ok: false,
+          result: {
+            id: twin.id,
+            added: false,
+            note: `already in dossier as ${twin.id} (the same paper${keys.length ? `: ${keys.join(", ")}` : ", by its title"})`,
+          },
+        };
       p = {
         ...p,
         replaces: twin,
