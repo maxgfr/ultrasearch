@@ -924,10 +924,10 @@ var init_npx = __esm({
 function enginesFromEnv(name, known) {
   const raw = env(name)?.trim();
   if (!raw) return void 0;
-  const asked = raw.toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
-  if (asked.length === 1 && asked[0] === "none") return [];
-  const picked = [...new Set(asked.filter((s) => known.includes(s)))];
-  const unknown = asked.filter((s) => !known.includes(s));
+  const asked2 = raw.toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+  if (asked2.length === 1 && asked2[0] === "none") return [];
+  const picked = [...new Set(asked2.filter((s) => known.includes(s)))];
+  const unknown = asked2.filter((s) => !known.includes(s));
   if (unknown.length && !warnedEngineValues.has(`${name}=${raw}`)) {
     warnedEngineValues.add(`${name}=${raw}`);
     const fallback = picked.length ? "" : " \u2014 using the full ladder";
@@ -3870,10 +3870,10 @@ function fuse(lists, keyOf = (item) => canonicalizeUrl(item.url)) {
     }
   }
   for (const [key2, it] of best) it.meta = { ...it.meta, foundBy: foundBy.get(key2) ?? 1 };
-  const merged = [...best.values()];
-  for (const it of merged) it.score = fused.get(keyOf(it)) ?? 0;
-  merged.sort((a, b) => b.score - a.score || byCodeUnit(a.url, b.url));
-  return merged;
+  const merged2 = [...best.values()];
+  for (const it of merged2) it.score = fused.get(keyOf(it)) ?? 0;
+  merged2.sort((a, b) => b.score - a.score || byCodeUnit(a.url, b.url));
+  return merged2;
 }
 function coverageWindow(nTerms) {
   return Math.max(10, nTerms);
@@ -5071,9 +5071,9 @@ function detectBrowserBinary(opts = {}) {
   }
   let only = opts.kind;
   if (!only && !opts.prefer) {
-    const asked = (opts.env ? opts.env("BROWSER_KIND") : env("BROWSER_KIND"))?.trim().toLowerCase();
-    if (asked && !isBrowserKind(asked)) throw new Error(`${envName("BROWSER_KIND")} is "${asked}", not one of ${ORDER.join(", ")}`);
-    if (asked && isBrowserKind(asked)) only = asked;
+    const asked2 = (opts.env ? opts.env("BROWSER_KIND") : env("BROWSER_KIND"))?.trim().toLowerCase();
+    if (asked2 && !isBrowserKind(asked2)) throw new Error(`${envName("BROWSER_KIND")} is "${asked2}", not one of ${ORDER.join(", ")}`);
+    if (asked2 && isBrowserKind(asked2)) only = asked2;
   }
   const prefer = opts.prefer;
   const kinds = only ? [only] : prefer ? [prefer, ...ORDER.filter((k) => k !== prefer)] : ORDER;
@@ -5613,9 +5613,9 @@ function readWindowSize(deps) {
 }
 function wantedKind(deps, kind, profile) {
   if (kind) return kind;
-  const asked = deps.env("BROWSER_KIND")?.trim().toLowerCase();
-  if (asked && !isBrowserKind(asked)) throw new UsageError(`${envName("BROWSER_KIND")} is "${asked}", not one of chrome, brave, chromium, edge`);
-  return asked && isBrowserKind(asked) ? asked : readProfileKind(profile);
+  const asked2 = deps.env("BROWSER_KIND")?.trim().toLowerCase();
+  if (asked2 && !isBrowserKind(asked2)) throw new UsageError(`${envName("BROWSER_KIND")} is "${asked2}", not one of chrome, brave, chromium, edge`);
+  return asked2 && isBrowserKind(asked2) ? asked2 : readProfileKind(profile);
 }
 async function launch(deps, binary, profile, headless, kind, quiet) {
   const wanted = binary ? void 0 : wantedKind(deps, kind, profile);
@@ -9419,10 +9419,10 @@ function mapScrapeResponse(json2) {
   if (!markdown) return null;
   const meta = data.metadata && typeof data.metadata === "object" ? data.metadata : {};
   const rawTitle = typeof meta.title === "string" ? cleanInline(meta.title) : "";
-  const asked = typeof meta.sourceURL === "string" && meta.sourceURL ? meta.sourceURL : void 0;
+  const asked2 = typeof meta.sourceURL === "string" && meta.sourceURL ? meta.sourceURL : void 0;
   const landed = typeof meta.url === "string" && meta.url ? meta.url : void 0;
-  const src = asked ?? landed;
-  const final = landed ?? asked;
+  const src = asked2 ?? landed;
+  const final = landed ?? asked2;
   const status = typeof meta.statusCode === "number" ? meta.statusCode : void 0;
   return {
     markdown,
@@ -12377,13 +12377,13 @@ async function harnessVersion(h) {
 }
 async function resolveHarnesses(spec, env2 = process.env) {
   const current2 = detectHarness(env2);
-  const asked = (spec ?? "none").trim().toLowerCase();
-  if (!asked || asked === "none") return { ...current2 ? { current: current2 } : {}, use: [], notes: [] };
+  const asked2 = (spec ?? "none").trim().toLowerCase();
+  if (!asked2 || asked2 === "none") return { ...current2 ? { current: current2 } : {}, use: [], notes: [] };
   const notes = [];
   let wanted;
-  if (asked === "auto") wanted = ALL_HARNESSES.filter((h) => h !== current2);
+  if (asked2 === "auto") wanted = ALL_HARNESSES.filter((h) => h !== current2);
   else {
-    const names = asked.split(/[\s,]+/).filter(Boolean);
+    const names = asked2.split(/[\s,]+/).filter(Boolean);
     const unknown = names.filter((n) => !ALL_HARNESSES.includes(n));
     if (unknown.length) notes.push(`--harnesses: unknown harness(es) ${unknown.join(", ")} \u2014 known: ${ALL_HARNESSES.join(", ")}.`);
     wanted = [...new Set(names.filter((n) => ALL_HARNESSES.includes(n)))];
@@ -14062,8 +14062,8 @@ async function route(req, res, adapter, opts, slots) {
   };
   const single = Array.isArray(parsed) ? void 0 : parsed;
   const token = single?.params?._meta;
-  const asked = typeof single?.id === "string" || typeof single?.id === "number";
-  if (asked && token?.progressToken !== void 0 && accept.includes("text/event-stream")) {
+  const asked2 = typeof single?.id === "string" || typeof single?.id === "number";
+  if (asked2 && token?.progressToken !== void 0 && accept.includes("text/event-stream")) {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", ...corsHeaders(origin) });
     const event = (m) => {
       if (!res.writableEnded && !res.destroyed) res.write(`event: message
@@ -14543,9 +14543,22 @@ function offer(input, now) {
   if (!verified && !displayed) throw new Error("Missing observed quote.");
   return { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed: quote(displayed, now), verified: quote(verified, now) };
 }
-function latest(a, b) {
+var readAt = (q) => q ? Date.parse(q.observedAt) : Number.NEGATIVE_INFINITY;
+var asked = (q, passengers) => q.requiredExtrasEUR === null ? Number.POSITIVE_INFINITY : q.amountEUR * (q.priceBasis === "party" ? 1 : passengers) + q.requiredExtrasEUR;
+function latest(a, b, passengers) {
   if (!a || !b) return a ?? b;
-  return Date.parse(b.observedAt) >= Date.parse(a.observedAt) ? b : a;
+  return (readAt(b) - readAt(a) || asked(b, passengers) - asked(a, passengers)) > 0 ? b : a;
+}
+var seenAt = (o) => Math.max(readAt(o.displayed), readAt(o.verified));
+function merged(rows) {
+  const { passengers } = rows[0];
+  const transfer = rows.filter((o) => o.extraTransferEUR != null).sort((a, b) => seenAt(b) - seenAt(a) || b.extraTransferEUR - a.extraTransferEUR)[0];
+  return {
+    ...rows[0],
+    displayed: rows.map((o) => o.displayed).reduce((a, b) => latest(a, b, passengers)),
+    verified: rows.map((o) => o.verified).reduce((a, b) => latest(a, b, passengers)),
+    extraTransferEUR: (transfer ?? rows[0]).extraTransferEUR
+  };
 }
 function rankFlightOffers(input, now = Date.now()) {
   if (!Array.isArray(input)) throw new Error("Expected an array of observed offers.");
@@ -14556,16 +14569,19 @@ function rankFlightOffers(input, now = Date.now()) {
     if (party !== void 0 && party !== item.passengers) throw new Error("Compare the same party on every offer.");
     party = item.passengers;
     const key2 = JSON.stringify([item.itinerary, item.seller, item.conditions, item.variant]);
-    const prior = offers.get(key2);
-    offers.set(key2, { ...item, displayed: latest(prior?.displayed, item.displayed), verified: latest(prior?.verified, item.verified) });
+    offers.set(key2, [...offers.get(key2) ?? [], item]);
   }
-  const rows = [...offers.values()].map((item) => {
+  const old = (q) => now - readAt(q) > MAX_AGE_MS;
+  const rows = [...offers.values()].map((observed) => {
+    const given = merged(observed);
+    const { verified, ...rest } = given;
+    const item = verified && given.displayed && old(verified) && !old(given.displayed) ? rest : given;
     const price = item.verified ?? item.displayed;
     const fareEUR = price.requiredExtrasEUR === null ? null : (Math.round(price.amountEUR * 100) * (price.priceBasis === "party" ? 1 : item.passengers) + Math.round(price.requiredExtrasEUR * 100)) / 100;
     const totalEUR = fareEUR === null ? null : Math.round((fareEUR + (item.extraTransferEUR ?? 0)) * 100) / 100;
     return { ...item, fareEUR, totalEUR, status: item.verified ? "seller" : "comparator", airfareOnly: item.variant && item.extraTransferEUR == null };
   });
-  const stale = (row) => now - Date.parse((row.verified ?? row.displayed).observedAt) > MAX_AGE_MS;
+  const stale = (row) => old(row.verified ?? row.displayed);
   const comparable = rows.filter((row) => row.totalEUR !== null && !stale(row)).sort((a, b) => a.totalEUR - b.totalEUR || Number(Boolean(b.verified)) - Number(Boolean(a.verified)));
   const exact = comparable.filter((row) => !row.variant).slice(0, 3);
   const baseline = exact[0]?.totalEUR;
@@ -15456,13 +15472,13 @@ function annotateCodes(text, meta, opts, about = "") {
   if (opts.merchant && !namesMerchant(`${about} ${text}`, opts.merchant)) return meta;
   const extracted = extractCodes(text, opts);
   if (!extracted.length) return meta;
-  const merged = /* @__PURE__ */ new Map();
-  for (const c of meta?.codes ?? []) merged.set(c.code, c);
+  const merged2 = /* @__PURE__ */ new Map();
+  for (const c of meta?.codes ?? []) merged2.set(c.code, c);
   for (const c of extracted) {
-    const prev = merged.get(c.code);
-    merged.set(c.code, prev ? mergeMention(prev, c) : c);
+    const prev = merged2.get(c.code);
+    merged2.set(c.code, prev ? mergeMention(prev, c) : c);
   }
-  return { ...meta, codes: [...merged.values()] };
+  return { ...meta, codes: [...merged2.values()] };
 }
 function isoDaysBefore(day, n) {
   const t = Date.parse(`${day}T00:00:00Z`) - n * 864e5;
@@ -16975,8 +16991,8 @@ function readSummary(run, url) {
   return read2;
 }
 var wikipediaBackend = async (ctx) => {
-  const asked = (ctx.options.lang || "en").split("-")[0].toLowerCase();
-  const lang = /^[a-z]{2,12}$/.test(asked) ? asked : "en";
+  const asked2 = (ctx.options.lang || "en").split("-")[0].toLowerCase();
+  const lang = /^[a-z]{2,12}$/.test(asked2) ? asked2 : "en";
   const host = `https://${lang}.wikipedia.org`;
   const limit = Math.max(3, Math.min(10, ctx.options.perSource));
   const searchUrl = `${host}/w/rest.php/v1/search/page?q=${encodeURIComponent(ctx.question)}&limit=${limit}`;
@@ -17460,11 +17476,11 @@ async function withBackoff(call2, opts = {}) {
       continue;
     }
     if (i >= attempts) return { result, attempts: i, waitedMs, rateLimited: true };
-    const asked = result.retryAfterMs;
-    if (asked !== void 0 && asked > capMs) {
-      return { result, attempts: i, waitedMs, rateLimited: true, gaveUpOnRetryAfterMs: asked };
+    const asked2 = result.retryAfterMs;
+    if (asked2 !== void 0 && asked2 > capMs) {
+      return { result, attempts: i, waitedMs, rateLimited: true, gaveUpOnRetryAfterMs: asked2 };
     }
-    const wait = asked ?? baseMs * 2 ** (i - 1);
+    const wait = asked2 ?? baseMs * 2 ** (i - 1);
     if (wait > 0) await pause(wait);
     waitedMs += wait;
   }
@@ -18427,12 +18443,12 @@ async function runBackends(kinds, ctx) {
         return { ...res, ms: Date.now() - t0 };
       }
       const perVariant = await fanOutVariants(handler, ctx, variants, POLITE_SEQUENTIAL.has(kind));
-      const merged = mergeVariants(
+      const merged2 = mergeVariants(
         kind,
         perVariant.map((r) => r.items),
         perVariant.flatMap((r) => r.notes)
       );
-      return { ...merged, ms: Date.now() - t0 };
+      return { ...merged2, ms: Date.now() - t0 };
     } catch (e) {
       return { backend: kind, items: [], notes: [`${kind} backend failed: ${e.message}`], ms: Date.now() - t0 };
     }
@@ -18954,7 +18970,7 @@ function mergeSameRecord(items) {
     keys: keys.filter((k) => !k.startsWith("url:")),
     year: it.meta?.year
   });
-  let merged = 0;
+  let merged2 = 0;
   for (const it of items) {
     const keys = [...identityKeys(it.url, it.meta, readFromEutils(it.meta?.textVia) ? it.text : void 0), `url:${urlIdentity(it.url)}`];
     const prior = keys.map((k) => owner.get(k)).find(Boolean) ?? out.find((o) => sameTitledPaper(titled(o, keysOf.get(o) ?? []), titled(it, keys)));
@@ -18964,7 +18980,7 @@ function mergeSameRecord(items) {
       for (const k of keys) owner.set(k, it);
       continue;
     }
-    merged++;
+    merged2++;
     const [win, lose] = better(it, prior) ? [it, prior] : [prior, it];
     const also = [.../* @__PURE__ */ new Set([...win.meta?.alsoAt ?? [], lose.url, ...lose.meta?.alsoAt ?? []])].filter(
       (u) => urlIdentity(u) !== urlIdentity(win.url)
@@ -18977,7 +18993,7 @@ function mergeSameRecord(items) {
     keysOf.set(win, all);
     for (const k of all) owner.set(k, win);
   }
-  return { kept: out, merged };
+  return { kept: out, merged: merged2 };
 }
 var TITLE_SHARE = 1 / 3;
 var TEXT_SHARE = 1 / 2;
@@ -19120,8 +19136,8 @@ function ignoredByExplicitBackends(options) {
   return out;
 }
 function resolveSearchProfile(options) {
-  const asked = options.search ?? "auto";
-  if (asked !== "auto") return asked;
+  const asked2 = options.search ?? "auto";
+  if (asked2 !== "auto") return asked2;
   if (options.webResults?.length && options.webEngine === "auto") return "light";
   return "full";
 }
@@ -19303,18 +19319,18 @@ async function runGather(options) {
   };
   async function assemble(rawLists) {
     const hydrateNotes = [];
-    let merged2 = fuseSources(rawLists.map((l) => l.map(atNcbiPage)));
-    const droppedDup = rawLists.reduce((n, l) => n + l.length, 0) - merged2.length;
-    if (options.excludeDomains.length) merged2 = merged2.filter(excluded);
-    const searchPages = merged2.filter((it) => searchPageOf(it.url));
+    let merged3 = fuseSources(rawLists.map((l) => l.map(atNcbiPage)));
+    const droppedDup = rawLists.reduce((n, l) => n + l.length, 0) - merged3.length;
+    if (options.excludeDomains.length) merged3 = merged3.filter(excluded);
+    const searchPages = merged3.filter((it) => searchPageOf(it.url));
     if (searchPages.length) {
-      merged2 = merged2.filter((it) => !searchPageOf(it.url));
+      merged3 = merged3.filter((it) => !searchPageOf(it.url));
       hydrateNotes.push(`Dropped ${searchPages.length} search results page(s) \u2014 not documents: ${searchPages.map((it) => it.url).join(", ")}.`);
     }
     const overshoot = OVERSHOOT[options.depth] ?? 10;
-    const budget = options.maxSources === void 0 ? merged2.length : Math.min(merged2.length, options.maxSources + overshoot);
-    const pool = merged2.slice(0, budget);
-    const notFetched = merged2.length - pool.length;
+    const budget = options.maxSources === void 0 ? merged3.length : Math.min(merged3.length, options.maxSources + overshoot);
+    const pool = merged3.slice(0, budget);
+    const notFetched = merged3.length - pool.length;
     const arxivNote = await arxivRecordsFor(pool);
     if (arxivNote) hydrateNotes.push(arxivNote);
     for (const it of pool) applyArxivRecord(it);
@@ -19589,7 +19605,7 @@ ${text}` : text;
       gapNote = `Gap round searched "${gapQuery}" for under-covered term(s): ${gaps.join(", ")}.`;
     }
   }
-  const merged = r.merged;
+  const merged2 = r.merged;
   const backendsUsed = [...new Set(results.filter((res) => res.items.length > 0).map((res) => res.backend))];
   const silent = unanswered(results);
   const enginesFused = [...new Set(backendsUsed.filter((b) => DISCOVERY.includes(b) || b === "host" || b === "firecrawl"))];
@@ -19597,12 +19613,12 @@ ${text}` : text;
   for (const res of results) if (res.ms !== void 0) timings[res.backend] = (timings[res.backend] ?? 0) + res.ms;
   timings.total = Date.now() - t0;
   const floor = Math.min(RECALL_FLOORS[options.depth], options.maxSources ?? Number.POSITIVE_INFINITY);
-  const thin = merged.length < floor;
+  const thin = merged2.length < floor;
   const coverageTerms = termCoverage(r.withContent, r.queryTerms);
   const under = underCovered(coverageTerms);
   const ignoredFlags = ignoredByExplicitBackends(options);
   const supplied = options.webResults?.length ?? 0;
-  const laneKept = merged.filter((it) => it.backend === "host").length;
+  const laneKept = merged2.filter((it) => it.backend === "host").length;
   const webSearch = { supplied, rejected: options.webResultsRejected ?? 0, kept: laneKept };
   const bridge = options.stdout ? "and read those pages directly before answering" : "and fold the round in with `ingest --web-results` before writing";
   const searxngHits = results.filter((res) => res.backend === "searxng").reduce((n, res) => n + res.items.length, 0);
@@ -19698,7 +19714,7 @@ ${text}` : text;
     // says what they actually did. Without it a container can be up for weeks,
     // never be queried, and leave no trace of the fact anywhere.
     `Helpers: ${describeServices(services)}`,
-    ...thin ? [`Thin dossier: only ${merged.length} on-topic source(s) (recall floor ${floor}). Enrich the thin areas with your own web search ${bridge}.`] : [],
+    ...thin ? [`Thin dossier: only ${merged2.length} on-topic source(s) (recall floor ${floor}). Enrich the thin areas with your own web search ${bridge}.`] : [],
     ...under.length ? [
       `Under-covered term(s): ${under.join(", ")} \u2014 fewer than ${UNDER_COVERED_MIN} of the top sources mention them. Search these yourself ${bridge}, or say so under "Open questions".`
     ] : [],
@@ -19719,7 +19735,7 @@ ${text}` : text;
     ...enginesFused.length ? { enginesFused } : {},
     webSearch,
     searchProfile: profile,
-    sourceCount: merged.length,
+    sourceCount: merged2.length,
     maxSources: options.maxSources,
     builtAt: (/* @__PURE__ */ new Date()).toISOString(),
     slug: `${options.mode}-${slugify(options.question, RUN_SLUG)}`,
@@ -19727,13 +19743,13 @@ ${text}` : text;
     extras: mode2.extras,
     notes,
     timings,
-    ...thin ? { recallFloor: { count: merged.length, floor } } : {},
+    ...thin ? { recallFloor: { count: merged2.length, floor } } : {},
     ...coverageTerms.length ? { coverage: { terms: coverageTerms, under } } : {},
     cache: { enabled: !!options.cache, hits: cacheHits },
     services
   };
   const dir = options.out ?? defaultRunDir(options.mode, options.question);
-  const { sources } = writeDossier(dir, merged, manifest, templateFor(manifest));
+  const { sources } = writeDossier(dir, merged2, manifest, templateFor(manifest));
   return { dir, sources, manifest: { ...manifest, sourceCount: sources.length } };
 }
 
@@ -19787,13 +19803,13 @@ function blankMeta(v) {
   return v === void 0 || v === null || v === "" || Array.isArray(v) && v.length === 0;
 }
 function mergeRepairMeta(old, read2) {
-  const merged = {};
-  for (const [k, v] of Object.entries(read2 ?? {})) if (!blankMeta(v)) merged[k] = v;
+  const merged2 = {};
+  for (const [k, v] of Object.entries(read2 ?? {})) if (!blankMeta(v)) merged2[k] = v;
   for (const [k, v] of Object.entries(old ?? {})) {
     if (READ_META.includes(k) || blankMeta(v)) continue;
-    merged[k] = v;
+    merged2[k] = v;
   }
-  return Object.keys(merged).length ? merged : void 0;
+  return Object.keys(merged2).length ? merged2 : void 0;
 }
 function repair(dir, state, p, old) {
   const raw = {
@@ -21364,13 +21380,13 @@ function bindToWorklist(dir, verdicts, opts = {}) {
 }
 function applyVerdicts(dir, verdictsPath) {
   const paths = Array.isArray(verdictsPath) ? verdictsPath : [verdictsPath];
-  const merged = /* @__PURE__ */ new Map();
+  const merged2 = /* @__PURE__ */ new Map();
   for (const p of paths) {
     for (const v of parseVerdictFile(p)) {
-      merged.set(`${v.claimId} ${v.sourceId}`, v);
+      merged2.set(`${v.claimId} ${v.sourceId}`, v);
     }
   }
-  const binding = bindToWorklist(dir, [...merged.values()]);
+  const binding = bindToWorklist(dir, [...merged2.values()]);
   if (binding.stale.length) {
     throw new Error(
       `${binding.stale.length} verdict(s) judged text that has changed since the worklist was generated (${binding.stale.slice(0, 6).join(", ")}${binding.stale.length > 6 ? ", \u2026" : ""}): REPORT.md and/or the cited extract were edited after \`verify\`. Re-run \`verify\` and re-adjudicate the regenerated worklist, then \`verify --apply\` \u2014 a verdict cannot be transferred to text nobody judged (nothing was written).`
@@ -22705,8 +22721,8 @@ function runMerge(options) {
   }
   const fused = fuseSources(lists);
   const deduped = dedupeNearDuplicates(fused);
-  const merged = deduped.items;
-  for (const it of merged) {
+  const merged2 = deduped.items;
+  for (const it of merged2) {
     const prov = (provByKey.get(identityKey(it)) ?? []).slice().sort((a, b) => a.runDir.localeCompare(b.runDir) || a.subQuestion.localeCompare(b.subQuestion));
     it.meta = { ...it.meta, provenance: prov };
   }
@@ -22725,14 +22741,14 @@ function runMerge(options) {
     lang: dossiers[0].manifest.lang ?? "en",
     backends: [...new Set(dossiers.flatMap((d) => d.manifest.backends))],
     backendsUsed: [...new Set(dossiers.flatMap((d) => d.manifest.backendsUsed))],
-    sourceCount: merged.length,
-    maxSources: merged.length,
+    sourceCount: merged2.length,
+    maxSources: merged2.length,
     builtAt,
     slug: `${modeName}-${slugify(question, RUN_SLUG)}`,
     tiers: ["SUMMARY.md", "REPORT.md"],
     extras: mode2.extras,
     notes: [
-      `Merged ${dossiers.length} sub-dossier(s) \u2192 ${merged.length} source(s) (${deduped.dropped} near-duplicate(s) collapsed).`,
+      `Merged ${dossiers.length} sub-dossier(s) \u2192 ${merged2.length} source(s) (${deduped.dropped} near-duplicate(s) collapsed).`,
       // Route D's gate on a deep master; route S's on a standard one, where
       // `--semantic` can only fail closed (no adjudicated VERIFY.json).
       depth === "deep" ? "agent: write the report against THIS master dossier's [S#] ids; then verify + check --semantic --require-verify." : "agent: write the report against THIS master dossier's [S#] ids; then render + check.",
@@ -22743,7 +22759,7 @@ function runMerge(options) {
     subQuestions
   };
   const dir = options.master ?? defaultRunDir(modeName, question);
-  const { sources } = writeDossier(dir, merged, manifest, templateFor(manifest));
+  const { sources } = writeDossier(dir, merged2, manifest, templateFor(manifest));
   return { dir, sources, manifest: { ...manifest, sourceCount: sources.length } };
 }
 

@@ -70,24 +70,52 @@ function offer(input: unknown, now: number): Offer {
   return { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed: quote(displayed, now), verified: quote(verified, now) };
 }
 
-function latest(a?: Quote, b?: Quote): Quote | undefined {
+const readAt = (q?: Quote): number => (q ? Date.parse(q.observedAt) : Number.NEGATIVE_INFINITY);
+/** What a quote asks the party for, to choose between two read at the same moment. */
+const asked = (q: Quote, passengers: number): number =>
+  q.requiredExtrasEUR === null ? Number.POSITIVE_INFINITY : q.amountEUR * (q.priceBasis === "party" ? 1 : passengers) + q.requiredExtrasEUR;
+
+/** The later of two quotes; read at the same moment, the dearer one: an order of rows decides nothing. */
+function latest(a: Quote | undefined, b: Quote | undefined, passengers: number): Quote | undefined {
   if (!a || !b) return a ?? b;
-  return Date.parse(b.observedAt) >= Date.parse(a.observedAt) ? b : a;
+  return (readAt(b) - readAt(a) || asked(b, passengers) - asked(a, passengers)) > 0 ? b : a;
+}
+
+const seenAt = (o: Offer): number => Math.max(readAt(o.displayed), readAt(o.verified));
+
+/**
+ * One offer from every row that describes it: the latest quote of each kind, and
+ * the transfer as the latest row that knows it. A row that leaves it out takes
+ * nothing away from one that states it: the airport is as far as it was.
+ */
+function merged(rows: Offer[]): Offer {
+  const { passengers } = rows[0]!;
+  const transfer = rows.filter((o) => o.extraTransferEUR != null).sort((a, b) => seenAt(b) - seenAt(a) || b.extraTransferEUR! - a.extraTransferEUR!)[0];
+  return {
+    ...rows[0]!,
+    displayed: rows.map((o) => o.displayed).reduce((a, b) => latest(a, b, passengers)),
+    verified: rows.map((o) => o.verified).reduce((a, b) => latest(a, b, passengers)),
+    extraTransferEUR: (transfer ?? rows[0]!).extraTransferEUR,
+  };
 }
 
 export function rankFlightOffers(input: unknown, now = Date.now()) {
   if (!Array.isArray(input)) throw new Error("Expected an array of observed offers.");
-  const offers = new Map<string, Offer>();
+  const offers = new Map<string, Offer[]>();
   let party: number | undefined;
   for (const row of input) {
     const item = offer(row, now);
     if (party !== undefined && party !== item.passengers) throw new Error("Compare the same party on every offer.");
     party = item.passengers;
     const key = JSON.stringify([item.itinerary, item.seller, item.conditions, item.variant]);
-    const prior = offers.get(key);
-    offers.set(key, { ...item, displayed: latest(prior?.displayed, item.displayed), verified: latest(prior?.verified, item.verified) });
+    offers.set(key, [...(offers.get(key) ?? []), item]);
   }
-  const rows = [...offers.values()].map((item) => {
+  const old = (q: Quote): boolean => now - readAt(q) > MAX_AGE_MS;
+  const rows = [...offers.values()].map((observed) => {
+    const given = merged(observed);
+    // Yesterday's seller page must not hide a price read since: that offer is a comparator's again.
+    const { verified, ...rest } = given;
+    const item: Offer = verified && given.displayed && old(verified) && !old(given.displayed) ? rest : given;
     const price = (item.verified ?? item.displayed)!;
     const fareEUR =
       price.requiredExtrasEUR === null
@@ -96,7 +124,7 @@ export function rankFlightOffers(input: unknown, now = Date.now()) {
     const totalEUR = fareEUR === null ? null : Math.round((fareEUR + (item.extraTransferEUR ?? 0)) * 100) / 100;
     return { ...item, fareEUR, totalEUR, status: item.verified ? "seller" : "comparator", airfareOnly: item.variant && item.extraTransferEUR == null };
   });
-  const stale = (row: (typeof rows)[number]) => now - Date.parse((row.verified ?? row.displayed)!.observedAt) > MAX_AGE_MS;
+  const stale = (row: (typeof rows)[number]) => old((row.verified ?? row.displayed)!);
   const comparable = rows
     .filter((row) => row.totalEUR !== null && !stale(row))
     .sort((a, b) => a.totalEUR! - b.totalEUR! || Number(Boolean(b.verified)) - Number(Boolean(a.verified)));

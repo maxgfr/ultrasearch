@@ -16,7 +16,7 @@ When the destination or dates are open, resolve the departure city to its actual
 
 ## Rank and report
 
-For one trip at a time, pass comparable observations to `flights --offers -` as a JSON array on stdin, or as the MCP tool's offers array. Use the same itinerary identifier across languages (flight numbers, airports, dates and local times), named seller and normalized fare conditions. Supply the actual source URL and read time for each quote. A read time in the future is refused, and an offer read more than 24 hours ago is returned under `stale`, outside the ranking: read it again before presenting it. The following illustrates the input shape with a fictional seller.
+For one trip at a time, pass comparable observations to `flights --offers -` as a JSON array on stdin, or as the MCP tool's offers array. Use the same itinerary identifier across languages (flight numbers, airports, dates and local times), named seller and normalized fare conditions. Supply the actual source URL and read time for each quote. A read time in the future is refused, and an offer read more than 24 hours ago is returned under `stale`, outside the ranking: read it again before presenting it. Several rows on one offer are merged, whatever their order: the latest price counts, and so does the latest transfer cost that was stated. The following illustrates the input shape with a fictional seller.
 
 ```json
 [{
