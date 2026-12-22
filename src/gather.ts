@@ -96,16 +96,20 @@ const FULL_TEXT_SHARE = 0.8;
 /**
  * The records an API returned that share too few of the question's words: under
  * a third in the title and most of the others missing from the text. The worst
- * go first, and never so many that fewer than `floor` sources stay.
+ * go first, and never so many that fewer than `floor` sources stay. A word that
+ * no two records hold counts for none: a question in French has few in English
+ * records, and would leave out the very paper it is about.
  */
 export function barelyMatching(items: RawSource[], question: string, floor: number): RawSource[] {
   const matcher = buildMatcher(question, Number.POSITIVE_INFINITY);
-  const total = matcher.matchLine(question).size;
-  if (total < 4) return [];
-  const share = (s: string): number => matcher.matchLine(s).size / total;
-  return items
+  const records = items
     .filter((it) => it.backend !== "host")
-    .map((it) => ({ it, title: share(it.title), text: share(`${it.title}\n${it.text || it.snippet}`) }))
+    .map((it) => ({ it, inTitle: matcher.matchLine(it.title), inText: matcher.matchLine(`${it.title}\n${it.text || it.snippet}`) }));
+  const shared = [...matcher.matchLine(question)].filter((t) => records.filter((r) => r.inText.has(t)).length > 1);
+  if (shared.length < 4) return [];
+  const share = (held: ReadonlySet<string>): number => shared.filter((t) => held.has(t)).length / shared.length;
+  return records
+    .map(({ it, inTitle, inText }) => ({ it, title: share(inTitle), text: share(inText) }))
     .filter((r) => r.text < TEXT_SHARE || (r.title < TITLE_SHARE && r.text <= FULL_TEXT_SHARE))
     .sort((a, b) => a.title + a.text - (b.title + b.text))
     .slice(0, Math.max(0, items.length - floor))

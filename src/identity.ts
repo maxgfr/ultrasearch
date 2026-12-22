@@ -51,6 +51,15 @@ const yearOf = (r: TitledRecord): number | undefined => {
   return typeof r.year === "number" ? r.year : said ? Number(said) : undefined;
 };
 
+// What a title's last part says of the paper itself, which no site's name does:
+// "– Part 2", "- a randomised controlled trial", "- Study protocol".
+const OF_THE_PAPER =
+  /\d|(?<!\p{L})(?:protocol|trial|review|meta-analysis|study|analysis|cohort|survey|part|correction|corrigendum|erratum|retraction|reply|response|comment|update|protocole|essai|revue|étude|partie|réponse)(?!\p{L})/iu;
+const bareTitle = (title: string): string => {
+  const m = /^(.*\S)\s+[|–—-]\s+([^|–—]{2,60})$/.exec(title);
+  return m && !/^\p{Ll}+\s/u.test(m[2]!) && !OF_THE_PAPER.test(m[2]!) ? bareTitle(m[1]!) : title;
+};
+
 /**
  * A paper's title as a key, or undefined when it is too short, or cut, to name
  * one paper. A publisher's page adds its name ("… | The BMJ", "… - PMC").
@@ -63,7 +72,7 @@ function titleKey(title: string | undefined): string | undefined {
       .normalize("NFKD")
       .toLowerCase()
       .match(/[\p{L}\p{N}]+/gu) ?? [];
-  const bare = given.replace(/(?:\s+[|–—-]\s+[^|–—]{2,60})+$/, "");
+  const bare = bareTitle(given);
   const w = words(words(bare).length >= MIN_TITLE_WORDS ? bare : given);
   return w.length >= MIN_TITLE_WORDS ? w.join(" ") : undefined;
 }

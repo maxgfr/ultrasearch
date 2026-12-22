@@ -22,6 +22,9 @@ describe("the report outline", () => {
     for (const [question, lang] of [
       ["¿Cuál es el precio de la vivienda que se vende en la ciudad?", "es"],
       ["Qual è l'età d'oro della pittura e la sua fine?", "it"],
+      ["¿Cuánto nos cuesta al mes la luz?", "es"],
+      ["¿Cuánto les pagan al mes a los enfermeros?", "es"],
+      ["Quanto custa por mes a internet para nos?", "pt"],
       ["Was kostet die Reparatur des Daches und wer zahlt?", "de"],
     ] as const)
       expect(outlineLanguage({ question, lang }), question).not.toBe("fr");

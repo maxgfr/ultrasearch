@@ -40,6 +40,20 @@ describe("one paper under two addresses", () => {
     expect(sameTitledPaper({ title: "Vitamin D and infections", keys: ["doi:10.1/a"] }, { title: "Vitamin D and infections", keys: [] })).toBe(false);
     expect(sameTitledPaper({ title: BMJ, keys: [] }, { title: BMJ, keys: [] })).toBe(false);
   });
+
+  it("drops the name of a site from a title, never what tells two papers apart", () => {
+    const T = "Effect of vitamin D supplementation on acute respiratory infections in older adults";
+    const same = (a: string, b: string) => sameTitledPaper({ title: T + a, keys: ["doi:10.1/a"] }, { title: T + b, keys: [] });
+    for (const site of [" - PubMed", " - PMC", " | The BMJ", " | medRxiv", " | BMJ Open | The BMJ"]) expect(same("", site), site).toBe(true);
+    for (const [a, b] of [
+      [" - a randomised controlled trial", " - a systematic review and meta-analysis"],
+      ["", " - study protocol"],
+      ["", " – Study protocol | Trials"],
+      [" – Part 1", " – Part 2"],
+      ["", " - Correction"],
+    ] as const)
+      expect(same(a, b), `${a} / ${b}`).toBe(false);
+  });
 });
 
 describe("records that barely match a clinical question", () => {
@@ -71,5 +85,10 @@ describe("records that barely match a clinical question", () => {
   it("stay when leaving them out would thin the dossier, and when the question is too short to judge by", () => {
     expect(barelyMatching([...good, ...noise, page], Q, 6)).toHaveLength(1);
     expect(barelyMatching([...good, ...noise, page], "vitamin D colds", 0)).toEqual([]);
+  });
+
+  it("stay when the question is in another language than the indexes", () => {
+    const fr = "La supplémentation en vitamine D permet-elle la prévention des rhumes, de la grippe et des infections respiratoires aiguës ?";
+    expect(barelyMatching([...good, ...noise, page], fr, 0)).toEqual([]);
   });
 });

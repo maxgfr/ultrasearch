@@ -29,7 +29,7 @@ export function linksAsCitations(text: string, sources: Source[]): string {
       const id = idOf(url);
       return id ? `${label} [${id}]` : raw;
     })
-    .replace(/(?<!\]\()<?(https?:\/\/[^\s<>()[\]"'`|]+)>?/g, (raw, url: string) => {
+    .replace(/(?<!\]\()<?(https?:\/\/(?:[^\s<>()[\]"'`|]|\([^\s<>()[\]"'`|]*\))+)>?/g, (raw, url: string) => {
       const end = /[.,;:!?*_]+$/.exec(url)?.[0] ?? "";
       const id = idOf(end ? url.slice(0, -end.length) : url);
       return id ? `[${id}]${raw.endsWith(">") ? "" : end}` : raw;
@@ -62,12 +62,12 @@ const TOKENS = /\[(?:S\d+|M)\]/g;
 
 /**
  * An answer in a chat has no `#` headings: a bold line on its own is one. Not
- * when it reads as a statement: a figure, a quotation, a full stop, or more
- * words than a title has.
+ * when it reads as a statement: a figure, a quotation, a full stop, more words
+ * than a title has, or a yes or no and what follows it.
  */
 function isLabel(line: string): boolean {
   const label = BOLD_LINE.exec(line)?.[1]?.replace(TOKENS, "").trim();
-  return !!label && !/[\d"“”«».!?]/.test(label) && label.split(/\s+/).length <= 12;
+  return !!label && !/[\d"“”«».!?]|^(?:yes|no|oui|non)\s*[,:–—-]/i.test(label) && label.split(/\s+/).length <= 12;
 }
 
 /**

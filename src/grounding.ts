@@ -201,8 +201,13 @@ export const sentencesOf = (text: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-/** A timestamp's day, in the form `Evidence.dates` uses. */
-export const dayOf = (iso: string | undefined): string | undefined => [...evidenceOf(iso?.slice(0, 10) ?? "").dates][0];
+/** A timestamp's day, in UTC and on this machine's clock, in the form `Evidence.dates` uses. */
+export function daysOf(iso: string | undefined): string[] {
+  const at = new Date(iso ?? "");
+  if (Number.isNaN(at.getTime())) return [];
+  const local = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  return [...evidenceOf(`${at.toISOString().slice(0, 10)} ${local}`).dates];
+}
 
 // The words a sentence may be made of when it only points at the text around it.
 // Closed on purpose: a sentence that says anything of the subject needs a word

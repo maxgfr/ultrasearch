@@ -15878,7 +15878,7 @@ var fr_default = {
 
 // src/outline.ts
 var OUTLINES = { fr: fr_default };
-var FRENCH = new RegExp("(?<!\\p{L})(?:les|une|est|sont|quel(?:le)?s?|combien|comment|pourquoi|quand|pour|dans|avec|qui|o\xF9|aux|cette|vous|votre|nos|mes)(?!\\p{L})", "giu");
+var FRENCH = new RegExp("(?<!\\p{L})(?:les|une|est|sont|quel(?:le)?s?|combien|comment|pourquoi|quand|pour|dans|avec|qui|o\xF9|aux|cette|vous|votre)(?!\\p{L})", "giu");
 var ENGLISH = new RegExp("(?<!\\p{L})(?:the|is|are|was|does|do|did|what|which|how|why|when|where|who|of|for|in|and|or|to|with|from|should|can)(?!\\p{L})", "giu");
 function outlineLanguage(manifest) {
   const q = manifest.question ?? "";
@@ -18682,11 +18682,16 @@ var yearOf = (r) => {
   const said = TITLE_YEAR.exec(r.title ?? "")?.[1];
   return typeof r.year === "number" ? r.year : said ? Number(said) : void 0;
 };
+var OF_THE_PAPER = new RegExp("\\d|(?<!\\p{L})(?:protocol|trial|review|meta-analysis|study|analysis|cohort|survey|part|correction|corrigendum|erratum|retraction|reply|response|comment|update|protocole|essai|revue|\xE9tude|partie|r\xE9ponse)(?!\\p{L})", "iu");
+var bareTitle = (title) => {
+  const m = /^(.*\S)\s+[|–—-]\s+([^|–—]{2,60})$/.exec(title);
+  return m && !new RegExp("^\\p{Ll}+\\s", "u").test(m[2]) && !OF_THE_PAPER.test(m[2]) ? bareTitle(m[1]) : title;
+};
 function titleKey(title) {
   const given = withoutYear(title).trim();
   if (!given || /(?:…|\.{3})$/.test(given)) return void 0;
   const words = (t) => t.normalize("NFKD").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const bare2 = given.replace(/(?:\s+[|–—-]\s+[^|–—]{2,60})+$/, "");
+  const bare2 = bareTitle(given);
   const w = words(words(bare2).length >= MIN_TITLE_WORDS ? bare2 : given);
   return w.length >= MIN_TITLE_WORDS ? w.join(" ") : void 0;
 }
@@ -18979,11 +18984,12 @@ var TEXT_SHARE = 1 / 2;
 var FULL_TEXT_SHARE = 0.8;
 function barelyMatching(items, question, floor) {
   const matcher = buildMatcher(question, Number.POSITIVE_INFINITY);
-  const total = matcher.matchLine(question).size;
-  if (total < 4) return [];
-  const share = (s) => matcher.matchLine(s).size / total;
-  return items.filter((it) => it.backend !== "host").map((it) => ({ it, title: share(it.title), text: share(`${it.title}
-${it.text || it.snippet}`) })).filter((r) => r.text < TEXT_SHARE || r.title < TITLE_SHARE && r.text <= FULL_TEXT_SHARE).sort((a, b) => a.title + a.text - (b.title + b.text)).slice(0, Math.max(0, items.length - floor)).map((r) => r.it);
+  const records = items.filter((it) => it.backend !== "host").map((it) => ({ it, inTitle: matcher.matchLine(it.title), inText: matcher.matchLine(`${it.title}
+${it.text || it.snippet}`) }));
+  const shared = [...matcher.matchLine(question)].filter((t) => records.filter((r) => r.inText.has(t)).length > 1);
+  if (shared.length < 4) return [];
+  const share = (held2) => shared.filter((t) => held2.has(t)).length / shared.length;
+  return records.map(({ it, inTitle, inText }) => ({ it, title: share(inTitle), text: share(inText) })).filter((r) => r.text < TEXT_SHARE || r.title < TITLE_SHARE && r.text <= FULL_TEXT_SHARE).sort((a, b) => a.title + a.text - (b.title + b.text)).slice(0, Math.max(0, items.length - floor)).map((r) => r.it);
 }
 var ABSTRACT_BACKENDS = /* @__PURE__ */ new Set(["crossref", "europepmc", "semanticscholar", "openalex", "dblp", "zenodo"]);
 var OVERSHOOT = { summary: 5, standard: 10, deep: 20 };
@@ -21110,7 +21116,12 @@ function claimUrls(claim) {
   return [...new Set([...stripInlineCode(claim).matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)].map((m) => m[0].replace(/[.,;:!?*_]+$/, "")))];
 }
 var sentencesOf = (text) => text.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“«*_])/u).map((s) => s.trim()).filter(Boolean);
-var dayOf = (iso3) => [...evidenceOf(iso3?.slice(0, 10) ?? "").dates][0];
+function daysOf(iso3) {
+  const at = new Date(iso3 ?? "");
+  if (Number.isNaN(at.getTime())) return [];
+  const local2 = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  return [...evidenceOf(`${at.toISOString().slice(0, 10)} ${local2}`).dates];
+}
 var LINKING = new Set(
   "a an the this that these those here there is are was were be it they we i you in on of for from to by with and or as at each both two three four five six seven eight nine ten first second third next last following below above point points reason reasons table list row rows line lines section sections part parts paragraph question questions answer answers order turn detail details summary conclusion conclusions result results follow follows come comes see listed given summarised summarized read page pages source sources le la les l un une des du de d ce cet cette ces voici ici est sont ont ete il elle ils elles on nous en dans sur pour par avec et ou a au aux chaque deux trois quatre cinq sept huit neuf dix premier premiere suivant suivante suivants suivantes ci dessous dessus raison raisons tableau liste ligne lignes partie parties paragraphe reponse reponses ordre resume resultat resultats decoule decoulent suit suivent ressort ressortent lu lue lus lues".split(" ")
 );
@@ -21454,7 +21465,7 @@ function linksAsCitations(text, sources) {
   return text.replace(IN_WORDS, "[M] ($1").replace(/\[((?:[^[\]]|\[[^\]]*\])*)\]\(\s*<?(https?:\/\/(?:[^\s()<>]|\([^\s()]*\))+)>?(?:\s+"[^"]*")?\s*\)/g, (raw, label, url) => {
     const id = idOf(url);
     return id ? `${label} [${id}]` : raw;
-  }).replace(/(?<!\]\()<?(https?:\/\/[^\s<>()[\]"'`|]+)>?/g, (raw, url) => {
+  }).replace(/(?<!\]\()<?(https?:\/\/(?:[^\s<>()[\]"'`|]|\([^\s<>()[\]"'`|]*\))+)>?/g, (raw, url) => {
     const end = /[.,;:!?*_]+$/.exec(url)?.[0] ?? "";
     const id = idOf(end ? url.slice(0, -end.length) : url);
     return id ? `[${id}]${raw.endsWith(">") ? "" : end}` : raw;
@@ -21475,7 +21486,7 @@ var BOLD_LINE = /^\s*\*\*([^*]+)\*\*\s*:?\s*$/;
 var TOKENS = /\[(?:S\d+|M)\]/g;
 function isLabel(line) {
   const label = BOLD_LINE.exec(line)?.[1]?.replace(TOKENS, "").trim();
-  return !!label && !/[\d"“”«».!?]/.test(label) && label.split(/\s+/).length <= 12;
+  return !!label && !/[\d"“”«».!?]|^(?:yes|no|oui|non)\s*[,:–—-]/i.test(label) && label.split(/\s+/).length <= 12;
 }
 function answerForCheck(text, sources) {
   let above = [];
@@ -21659,7 +21670,7 @@ function runCheck(dir, opts = {}) {
   if (!present.some(isHard)) {
     return blank(false, [`No REPORT.md in ${dir} \u2014 write the report tier, then re-run check.`]);
   }
-  const readOn = new Set(sources.map((s) => dayOf(s.fetchedAt)).filter((d) => d !== void 0));
+  const readOn = new Set(sources.flatMap((s) => daysOf(s.fetchedAt)));
   const needsNoSource = (unit) => isLinkingSentence(unit, readOn) || answering && sentencesOf(unit).every((s) => isPlainGap(s) || isLinkingSentence(s, readOn));
   const analyses = answering ? [analyzeFile(ANSWER, answerForCheck(opts.answer, sources), needsNoSource)] : present.map((f) => analyzeFile(f, readFileSync17(join23(dir, f), "utf8"), needsNoSource));
   const danglingSet = /* @__PURE__ */ new Set();

@@ -14,7 +14,7 @@ import {
   absentQuotes,
   carriesQuote,
   claimUrls,
-  dayOf,
+  daysOf,
   type Evidence,
   evidenceOf,
   isLinkingSentence,
@@ -306,7 +306,7 @@ export function runCheck(
     return blank(false, [`No REPORT.md in ${dir} — write the report tier, then re-run check.`]);
   }
 
-  const readOn = new Set(sources.map((s) => dayOf(s.fetchedAt)).filter((d) => d !== undefined));
+  const readOn = new Set(sources.flatMap((s) => daysOf(s.fetchedAt)));
   const needsNoSource = (unit: string): boolean =>
     isLinkingSentence(unit, readOn) || (answering && sentencesOf(unit).every((s) => isPlainGap(s) || isLinkingSentence(s, readOn)));
   const analyses = answering

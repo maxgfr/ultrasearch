@@ -2,7 +2,7 @@
 // `check --answer` checks the text the user reads. Recorded need: on a price, a
 // date or one rule, a full run cost 2.5 to 3.5 times a plain web search.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPlainGap, linksAsCitations } from "../src/answer.js";
@@ -123,6 +123,8 @@ describe("check --answer", () => {
     expect(check(`${head}**Ce que je n'ai pas pu vérifier dans ces pages**\n\n- Je n'ai pas pu ouvrir la page de Mouser.`).ok).toBe(true);
     expect(check(`${head}**La carte est en rupture partout en France aujourd'hui.**`).ok).toBe(false);
     expect(check(`${head}**La carte coûte plus de 700 € chez les autres marchands**`).ok).toBe(false);
+    expect(check(`${head}**Oui, la carte est encore vendue partout en France**`).ok).toBe(false);
+    expect(check(`${head}**Yes, the board is still sold everywhere in France**`).ok).toBe(false);
   });
 
   it("lets the page linked above a list back its items, and looks for their figures there", () => {
@@ -155,6 +157,17 @@ describe("check --answer", () => {
     expect(said(`Aujourd'hui (${day(y!)})`)).toBeUndefined();
     expect(said(`Aujourd'hui (${day(y! - 1)})`)).toBeDefined();
     expect(said(`Depuis la hausse du ${day(y!)}`)).toBeDefined();
+  });
+
+  it("takes the reader's own day when the clock in UTC is on another", () => {
+    const file = join(dir, "sources.json");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/"fetchedAt": "[^"]+"/g, '"fetchedAt": "2026-12-21T23:30:00.000Z"'));
+    vi.stubEnv("TZ", "Europe/Paris");
+    const said = (day: string) => check(`Aujourd'hui (${day} décembre 2026), la carte coûte [420 €](https://shop.test/pi5) chez ce marchand.`).numeralIssues;
+    expect(said("22")).toBeUndefined();
+    expect(said("21")).toBeUndefined();
+    expect(said("20")).toBeDefined();
+    vi.unstubAllEnvs();
   });
 
   it("does not ask a source for a figure declared as the writer's own", () => {
@@ -203,5 +216,10 @@ describe("linksAsCitations", () => {
     expect(linksAsCitations("See [x](https://nowhere.test/a).", sources)).toBe("See [x](https://nowhere.test/a).");
     expect(linksAsCitations("See https://shop.test/pi5.", sources)).toBe("See [S1].");
     expect(linksAsCitations("See <https://shop.test/pi5>.", sources)).toBe("See [S1].");
+    const at = "https://wiki.test/Mercury_(planet)";
+    const planet = [{ ...sources[0]!, url: at, canonicalUrl: at }];
+    expect(linksAsCitations("See https://wiki.test/Mercury_(planet).", planet)).toBe("See [S1].");
+    expect(linksAsCitations("(See <https://wiki.test/Mercury_(planet)>)", planet)).toBe("(See [S1])");
+    expect(linksAsCitations("(see https://shop.test/pi5)", sources)).toBe("(see [S1])");
   });
 });

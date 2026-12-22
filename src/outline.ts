@@ -7,7 +7,7 @@ const OUTLINES: Record<string, Record<string, string>> = { fr };
 
 // Words no neighbour shares: "de", "la" and "que" are Spanish too, elisions ("l'", "d'") are Italian.
 // Two of these settle it; an elision is not one, nor is "des", which German has.
-const FRENCH = /(?<!\p{L})(?:les|une|est|sont|quel(?:le)?s?|combien|comment|pourquoi|quand|pour|dans|avec|qui|où|aux|cette|vous|votre|nos|mes)(?!\p{L})/giu;
+const FRENCH = /(?<!\p{L})(?:les|une|est|sont|quel(?:le)?s?|combien|comment|pourquoi|quand|pour|dans|avec|qui|où|aux|cette|vous|votre)(?!\p{L})/giu;
 const ENGLISH = /(?<!\p{L})(?:the|is|are|was|does|do|did|what|which|how|why|when|where|who|of|for|in|and|or|to|with|from|should|can)(?!\p{L})/giu;
 
 /**
