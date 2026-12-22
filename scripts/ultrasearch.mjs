@@ -20595,8 +20595,9 @@ var MONTH_FIRST = new RegExp("(?<!\\p{L})(\\p{L}{3,10})\\.?\\s+(\\d{1,2})(?:st|n
 var NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
 var key = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : void 0;
 var lettersOnly = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+var pointDecimals = (s) => s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2");
 function evidenceOf(extract, title = "") {
-  const text = sourceTextWithoutPassageLabels(extract);
+  const text = pointDecimals(sourceTextWithoutPassageLabels(extract));
   const dates = /* @__PURE__ */ new Set();
   const days = /* @__PURE__ */ new Set();
   const add2 = (y, m, ds) => {
@@ -20634,7 +20635,7 @@ function absentFigures(claim, evidence) {
     out.push(raw.trim());
     return " ";
   };
-  const rest = stripInlineCode(claim).replace(ISO_DATE, (raw, y, m, d) => judge(raw, y, Number(m), [d])).replace(DAY_FIRST, (raw, d0, d, word, y) => judge(raw, y, monthOf(word), [d0, d])).replace(MONTH_FIRST, (raw, word, d, d2, y) => judge(raw, y, monthOf(word), [d, d2]));
+  const rest = pointDecimals(stripInlineCode(claim)).replace(ISO_DATE, (raw, y, m, d) => judge(raw, y, Number(m), [d])).replace(DAY_FIRST, (raw, d0, d, word, y) => judge(raw, y, monthOf(word), [d0, d])).replace(MONTH_FIRST, (raw, word, d, d2, y) => judge(raw, y, monthOf(word), [d, d2]));
   for (const n of extractNumerals(rest, Number.POSITIVE_INFINITY)) {
     if (!evidence.some((e) => hasNumeral(e.numerals, trimDecimalZeros(n)))) out.push(n);
   }

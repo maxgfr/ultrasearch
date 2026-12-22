@@ -147,3 +147,27 @@ describe("addresses and trailing sentences", () => {
     );
   });
 });
+
+// Recorded from a real run on vitamin D and colds: The Lancet prints its decimals
+// with a middle dot, and `check` called 42 correct figures unattributed.
+describe("the middle-dot decimal of medical journals", () => {
+  const LANCET = evidenceOf(
+    "The intervention did not reduce ARI risk overall (OR 0·94 [95% CI 0·88–1·00], p=0·057; 40 studies). Of 23 364 participants, 14 332 [61·3%] had one or more ARIs.",
+  );
+
+  it("is the decimal point a report writes", () => {
+    expect(absentFigures("The pooled odds ratio was 0.94 (0.88 to 1.00, p = 0.057), and 61.3% caught at least one [S1].", [LANCET])).toEqual([]);
+  });
+
+  it("reads the same in a claim that keeps the journal's own notation", () => {
+    expect(absentFigures("The pooled odds ratio was 0·94, against 0·92 before [S1].", [LANCET])).toEqual(["0.92"]);
+  });
+
+  it("still finds the figure the paper does not carry", () => {
+    expect(absentFigures("The pooled odds ratio was 0.88, or 0.82 in children, with 57 trials [S1].", [LANCET])).toEqual(["0.82", "57"]);
+  });
+
+  it("leaves a product of three factors alone", () => {
+    expect(absentFigures("The measure is 3.5 here [S1].", [evidenceOf("The block is 3·5·7 units wide.")])).toEqual(["3.5"]);
+  });
+});

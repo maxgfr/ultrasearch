@@ -49,8 +49,11 @@ const lettersOnly = (s: string): string =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
+/** Medical journals print a decimal with a middle dot ("0·94"): the same figure as "0.94". A run of dots ("3·5·7") is a product. */
+const pointDecimals = (s: string): string => s.replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2");
+
 export function evidenceOf(extract: string, title = ""): Evidence {
-  const text = sourceTextWithoutPassageLabels(extract);
+  const text = pointDecimals(sourceTextWithoutPassageLabels(extract));
   const dates = new Set<string>();
   const days = new Set<string>();
   const add = (y: string | undefined, m: number | undefined, ds: (string | undefined)[]) => {
@@ -101,7 +104,7 @@ export function absentFigures(claim: string, evidence: Evidence[]): string[] {
     out.push(raw.trim());
     return " ";
   };
-  const rest = stripInlineCode(claim)
+  const rest = pointDecimals(stripInlineCode(claim))
     .replace(ISO_DATE, (raw, y, m, d) => judge(raw, y, Number(m), [d]))
     .replace(DAY_FIRST, (raw, d0, d, word, y) => judge(raw, y, monthOf(word), [d0, d]))
     .replace(MONTH_FIRST, (raw, word, d, d2, y) => judge(raw, y, monthOf(word), [d, d2]));
