@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { dropSources, formatDropReport } from "../src/drop.js";
 import { addSource } from "../src/enrich.js";
@@ -132,7 +133,7 @@ describe("dropSources", () => {
   // citing it, because its template's prose outvoted its one strong phrase.
   it("finds an Anubis proof-of-work page by its wording, and check refuses a claim on it", () => {
     const dir = dossier();
-    writeFileSync(join(dir, "sources/S1.md"), `# S1\n${readFileSync(join(import.meta.dirname, "fixtures/anubis-challenge.txt"), "utf8")}`);
+    writeFileSync(join(dir, "sources/S1.md"), `# S1\n${readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures/anubis-challenge.txt"), "utf8")}`);
     expect(dropSources(dir, { where: "wall", dryRun: true }).dropped).toContainEqual(
       expect.objectContaining({ id: "S1", reason: "a anti-bot proof-of-work challenge" }),
     );
