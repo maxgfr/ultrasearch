@@ -342,11 +342,12 @@ not hand control back mid-retrieval.
    silently. Discarding a page you judge worthless is a legitimate reading
    decision — the engine deliberately did not make it for you.
 
-   Every source carries three **measured facts**: how many external sources it
-   cites, how many engines independently surfaced it, and whether it declares a
-   persistent identity (DOI/arXiv/canonical). They are counts, not verdicts — a
-   page citing nothing can be the primary source (a spec, an API reference), and
-   a page citing plenty can be a rewrite. Use them to choose what to open first.
+   Every source carries three **measured facts**: how many external sources its
+   extract links to (`unknown` when the reader kept no link), how many engines
+   independently surfaced it, and whether it declares a persistent identity
+   (DOI/arXiv/canonical). They are counts, not verdicts: use them to choose what
+   to open first. A source that `shares most of its text with S#` is a copy or a
+   syndication — cite the original, and never count the two as two confirmations.
 
    The order you receive is **relevance, then diversity**: when several sources
    restate each other, the later restatements are pushed down so the top of the

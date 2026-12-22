@@ -74,12 +74,59 @@ export function sourceSignals(opts: { url: string; text: string; corroboration?:
   // escape hatch, which is the shape of a heuristic defending a claim it
   // should not have made.
   //
-  // Three counts, each of them simply true, are strictly more useful and
-  // cannot be false. The agent reads them next to the extract and draws the
-  // conclusion — which is the party that was going to be right anyway.
+  // Three counts are strictly more useful. The agent reads them next to the
+  // extract and draws the conclusion — which is the party that was going to be
+  // right anyway.
+  //
+  // Zero is not one of them. The built-in reader keeps a page's words and drops
+  // its links, so an announcement linking to the CA/Browser Forum, the IETF and
+  // GitHub was printed as "cites 0 external source(s)". No link in the extract
+  // means the links are unknown.
+  const cites = hosts.size ? `cites ${hosts.size} external source(s)` : "external links unknown (none in the extracted text)";
   const notes = [
-    `cites ${hosts.size} external source(s) · surfaced by ${corroboration} engine(s) · ${selfIdentified ? "declares a persistent identity (DOI/arXiv/canonical)" : "declares no persistent identity"}`,
+    `${cites} · surfaced by ${corroboration} engine(s) · ${selfIdentified ? "declares a persistent identity (DOI/arXiv/canonical)" : "declares no persistent identity"}`,
   ];
 
   return { refDiversity: hosts.size, selfIdentified, corroboration, notes };
+}
+
+const SHINGLE_WORDS = 8;
+// Enough shared text to be a copy with its own header and footer, and enough of
+// it to be an article: two pages quoting one paragraph stay two sources.
+const COPY_SHARE = 0.6;
+const MIN_SHINGLES = 60;
+
+function shingles(text: string): Set<string> {
+  const words =
+    text
+      .slice(0, 40_000)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  const out = new Set<string>();
+  for (let i = 0; i + SHINGLE_WORDS <= words.length; i++) out.add(words.slice(i, i + SHINGLE_WORDS).join(" "));
+  return out;
+}
+
+/**
+ * Which sources carry mostly the same text: for each index, the others.
+ *
+ * The near-duplicate collapse removes pages that are identical but for a few
+ * words. A syndicated copy wrapped in another site's page survives it, and then
+ * reads as a second, independent confirmation of the first.
+ */
+export function sharedText(texts: readonly string[]): number[][] {
+  const sets = texts.map(shingles);
+  const out: number[][] = texts.map(() => []);
+  for (let i = 0; i < sets.length; i++) {
+    for (let j = i + 1; j < sets.length; j++) {
+      const [small, large] = sets[i]!.size <= sets[j]!.size ? [sets[i]!, sets[j]!] : [sets[j]!, sets[i]!];
+      if (small.size < MIN_SHINGLES) continue;
+      let shared = 0;
+      for (const s of small) if (large.has(s)) shared++;
+      if (shared / small.size < COPY_SHARE) continue;
+      out[i]!.push(j);
+      out[j]!.push(i);
+    }
+  }
+  return out;
 }

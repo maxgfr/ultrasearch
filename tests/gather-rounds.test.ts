@@ -223,7 +223,7 @@ describe("gather --rounds 2: a Wayback rescue is folded into the hydrate cache",
             },
             "score": 0.9,
             "signals": [
-              "cites 0 external source(s) · surfaced by 2 engine(s) · declares no persistent identity",
+              "external links unknown (none in the extracted text) · surfaced by 2 engine(s) · declares no persistent identity",
             ],
             "snippet": "token bucket only",
             "title": "Token bucket",
