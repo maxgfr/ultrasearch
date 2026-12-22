@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+# [1.54.0](https://github.com/maxgfr/ultrasearch/compare/v1.53.0...v1.54.0) (2026-12-22)
+
+### Bug Fixes
+
+* **check:** keep the figures of neighbouring table cells apart ([0dbaa5f](https://github.com/maxgfr/ultrasearch/commit/0dbaa5fd0192cdfe7eca951a655550a394340c24))
+* **check:** know the year of a source and decimals without a zero ([2c5c1d3](https://github.com/maxgfr/ultrasearch/commit/2c5c1d36843b702c0f572f5b05ce648402f72e42))
+* **check:** read the middle-dot decimal of medical journals ([8c4e026](https://github.com/maxgfr/ultrasearch/commit/8c4e026f56f8d783398f34c2ede29200a8aa1219))
+* **clinical:** find records for a question asked in plain words ([47a1db6](https://github.com/maxgfr/ultrasearch/commit/47a1db6cb1db3dbbba01b967e4e83828af02057e))
+* **cli:** say what to do when a route or a run directory is refused ([d93319b](https://github.com/maxgfr/ultrasearch/commit/d93319bb51665cb96d84641e3f599d6da6bba74c))
+* **gather:** keep pages whose title names the subject on topic ([3b93d71](https://github.com/maxgfr/ultrasearch/commit/3b93d716e642877aa739845be3e8977f0bc27fbe))
+
+### Features
+
+* **fetch:** add the passages of a held page on another aspect ([648fcfe](https://github.com/maxgfr/ultrasearch/commit/648fcfef45a48a7991f0cb92ef532e6d7d52882b))
+* **ingest:** take back a page the host read past a human check ([c5235bd](https://github.com/maxgfr/ultrasearch/commit/c5235bd20742eb76b46857cae219bed77cb4f981))
+
 # [1.53.0](https://github.com/maxgfr/ultrasearch/compare/v1.52.4...v1.53.0) (2026-12-22)
 
 ### Features
