@@ -3,8 +3,18 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdirSync } from "node:fs";
-import { readJson, buildSource, readSourceText } from "../src/dossier.js";
+import { readDossier, readJson, buildSource, readSourceText } from "../src/dossier.js";
 import type { RawSource, Source } from "../src/types.js";
+
+// Recorded: an agent ran `fetch --out` on an empty directory eight times in a row;
+// "sources.json could not be read: ENOENT" did not say that a run starts with gather.
+describe("readDossier", () => {
+  it("says how to start a dossier when the directory holds none", () => {
+    const dir = mkdtempSync(join(tmpdir(), "us-nodossier-"));
+    expect(() => readDossier(dir)).toThrow(/^no dossier in .*ultrasearch gather --q/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
 
 // readJson names WHAT + WHERE in both failure modes so main().catch prints a
 // clean message instead of a raw stack. Cover both the read error and the

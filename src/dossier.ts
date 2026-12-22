@@ -492,6 +492,7 @@ export function upgradeLegacyManifest(manifest: Manifest): Manifest {
 
 // Read back a persisted dossier (for check / render / enrich).
 export function readDossier(dir: string): { sources: Source[]; manifest: Manifest } {
+  if (!existsSync(join(dir, "sources.json"))) throw new Error(`no dossier in ${dir}: \`ultrasearch gather --q "<question>" --out ${dir}\` starts one.`);
   const sources = upgradeLegacySources(readJson<Source[]>(join(dir, "sources.json"), "sources.json"));
   const identityError = sourceIdentityError(sources);
   if (identityError) throw new Error(`sources.json in ${dir} ${identityError} — re-run \`ultrasearch gather\`.`);

@@ -75,6 +75,10 @@ export function flightLinks(opts: FlightLookup): Array<{ offset: number; google:
   const cabinCode = cabins.indexOf(cabin) + 1;
   if (!cabinCode) throw new Error("Unknown cabin: " + cabin);
   const route = /^([a-z]{3})\s+([a-z]{3})\s+(\d{4}-\d{2}-\d{2})(?:\s+(\d{4}-\d{2}-\d{2}))?$/i.exec(query);
+  if (!route && /^[a-z]{3}(?:,[a-z]{3})+\s|^[a-z]{3}\s+[a-z]{3},/i.test(query))
+    throw new Error(
+      "One code per end of a dated route: use the city code, which covers its airports (PAR for CDG, ORY and BVA), or one search per airport. A list only works with ANY.",
+    );
   if (!route) throw new Error("Use FROM TO YYYY-MM-DD [YYYY-MM-DD] or a Google Flights search URL.");
   const from = route[1]!.toUpperCase();
   const to = route[2]!.toUpperCase();

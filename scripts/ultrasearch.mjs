@@ -14298,6 +14298,10 @@ function flightLinks(opts) {
   const cabinCode = cabins.indexOf(cabin) + 1;
   if (!cabinCode) throw new Error("Unknown cabin: " + cabin);
   const route2 = /^([a-z]{3})\s+([a-z]{3})\s+(\d{4}-\d{2}-\d{2})(?:\s+(\d{4}-\d{2}-\d{2}))?$/i.exec(query);
+  if (!route2 && /^[a-z]{3}(?:,[a-z]{3})+\s|^[a-z]{3}\s+[a-z]{3},/i.test(query))
+    throw new Error(
+      "One code per end of a dated route: use the city code, which covers its airports (PAR for CDG, ORY and BVA), or one search per airport. A list only works with ANY."
+    );
   if (!route2) throw new Error("Use FROM TO YYYY-MM-DD [YYYY-MM-DD] or a Google Flights search URL.");
   const from = route2[1].toUpperCase();
   const to = route2[2].toUpperCase();
@@ -16136,6 +16140,7 @@ function upgradeLegacyManifest(manifest) {
   return manifest;
 }
 function readDossier(dir) {
+  if (!existsSync4(join8(dir, "sources.json"))) throw new Error(`no dossier in ${dir}: \`ultrasearch gather --q "<question>" --out ${dir}\` starts one.`);
   const sources = upgradeLegacySources(readJson3(join8(dir, "sources.json"), "sources.json"));
   const identityError = sourceIdentityError(sources);
   if (identityError) throw new Error(`sources.json in ${dir} ${identityError} \u2014 re-run \`ultrasearch gather\`.`);

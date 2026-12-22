@@ -33,6 +33,8 @@ describe("live flight comparison", () => {
     const payload = Buffer.from(new URL(dates[0]!.google).searchParams.get("tfs")!, "base64url");
     // Root protobuf field 8 repeats once per passenger. Field 9 is cabin.
     expect([...payload.subarray(-9)]).toEqual([64, 1, 64, 1, 72, 3, 152, 1, 1]);
+    // An agent that followed the ANY example for a dated trip was only shown the syntax.
+    expect(() => flightLinks({ ...opts, query: "CDG,ORY,BVA LIS 2027-02-12 2027-02-16" })).toThrow(/city code.*PAR/);
     expect(() => flightLinks({ ...opts, query: "HAM CFE 2027-02-30" })).toThrow();
   });
   it("reads prices only from identifiable EUR flight cards and sorts independent of display order", () => {
