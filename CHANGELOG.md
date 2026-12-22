@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+# [1.53.0](https://github.com/maxgfr/ultrasearch/compare/v1.52.4...v1.53.0) (2026-12-22)
+
+### Features
+
+* **cli:** print one command's flags with '<command> --help' ([0e95f7e](https://github.com/maxgfr/ultrasearch/commit/0e95f7e7a8bd1f6ebbdf4c3da34888e130b0986a))
+* **skill:** keep in SKILL.md what most runs need, 56 KB down to 8 ([e1da9a8](https://github.com/maxgfr/ultrasearch/commit/e1da9a86c089ee4e58ac5feefff3ef91adb68aff))
+
 ## [1.52.4](https://github.com/maxgfr/ultrasearch/compare/v1.52.3...v1.52.4) (2026-12-22)
 
 ### Bug Fixes
