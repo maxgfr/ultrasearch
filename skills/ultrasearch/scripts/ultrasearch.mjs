@@ -14359,6 +14359,10 @@ function googleCards(html) {
   }
   return rows.sort((a, b) => a.displayedEUR - b.displayedEUR);
 }
+var GATE = /\/(?:sgsync|sorry)(?:[/?]|$)|\/captcha|^https:\/\/consent\./i;
+function gateNote(finalUrl) {
+  return finalUrl && GATE.test(finalUrl.split("?")[0]) ? "The site answered with a verification or consent page instead of results: whether it has offers is unknown" : void 0;
+}
 async function observe(url, source2, browser) {
   const base3 = { source: source2, url };
   let reason = "No readable flight offers on this page";
@@ -14378,6 +14382,7 @@ async function observe(url, source2, browser) {
     if (response.ok) {
       const result = extract(response.body);
       if (result) return result;
+      reason = gateNote(response.url) ?? reason;
     } else reason = response.error || "HTTP " + response.status;
   }
   if (browser !== "off") {
@@ -14385,7 +14390,7 @@ async function observe(url, source2, browser) {
       const rendered = await readRenderedPage(url, { keepHtml: true, timeoutMs: 18e3 });
       const result = rendered.status < 400 && extract(rendered.html ?? "");
       if (result) return result;
-      reason = rendered.note || "No readable itinerary cards in the rendered page";
+      reason = gateNote(rendered.finalUrl) ?? (rendered.note || "No readable itinerary cards in the rendered page");
     } catch (error) {
       reason = String(error);
     }
@@ -14411,17 +14416,20 @@ function matchedPricesDiffer(first, second) {
   }
   return false;
 }
-function searchFlights(opts) {
+var earliestDeparture = (now) => new Date(now - DAY2).toISOString().slice(0, 10);
+function searchFlights(opts, now = Date.now()) {
   if (/\sANY\s/i.test(opts.query)) {
     if ((opts.adults ?? 1) !== 1 || (opts.cabin ?? "economy") !== "economy" || opts.flex || opts.compareLang)
       throw new Error("ANY calendar searches support one adult in economy. Set nights to vary stay length.");
     return searchFlightCalendar(opts.query, opts.nights);
   }
   if (opts.nights !== void 0) throw new Error("Use nights with an ANY calendar query.");
-  return lookupFlights(opts);
+  const date = flightLinks({ ...opts, flex: false })[0].date;
+  if (date && date < earliestDeparture(now)) throw new Error(`Departure ${date} is in the past.`);
+  return lookupFlights(opts, observe, now);
 }
-async function lookupFlights(opts, read2 = observe) {
-  const searches = flightLinks(opts);
+async function lookupFlights(opts, read2 = observe, now = 0) {
+  const searches = flightLinks(opts).filter((s) => !s.offset || !s.date || s.date >= earliestDeparture(now));
   const nearby = opts.flex && searches[0]?.skyscanner ? lookupNearbyAirports(opts.query.trim().toUpperCase().split(/\s+/).slice(0, 2)) : void 0;
   async function readSource2(url, source2) {
     try {
@@ -14452,6 +14460,7 @@ async function lookupFlights(opts, read2 = observe) {
   return {
     pages,
     nearbyAirports: await nearby,
+    priceBasis: "Google Flights shows displayedEUR for the whole party searched, not per person, and for a return trip as the lowest total before the return flight is chosen. Bags are not included unless the card says so.",
     next: "Displayed fares are leads. Verify the exact flights, seller, baggage and party total before ranking. For a shared link, confirm the trip on screen and run the matching Skyscanner and flexible searches."
   };
 }
@@ -14464,16 +14473,20 @@ function object(value) {
 function money(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
-function quote(input) {
+var MAX_AGE_MS = 24 * 36e5;
+var CLOCK_SKEW_MS = 5 * 6e4;
+function quote(input, now) {
   if (input === void 0) return;
   const { url, observedAt, amountEUR, priceBasis, requiredExtrasEUR } = object(input);
   if (typeof url !== "string" || !/^https?:$/.test(new URL(url).protocol) || typeof observedAt !== "string" || !Number.isFinite(Date.parse(observedAt)))
     throw new Error("Every quote needs a source URL and observation time.");
+  if (Date.parse(observedAt) > now + CLOCK_SKEW_MS)
+    throw new Error(`observedAt ${observedAt} is in the future: give the time the price was read, not the flight's.`);
   if (!money(amountEUR) || amountEUR <= 0 || priceBasis !== "party" && priceBasis !== "per-person" || !(requiredExtrasEUR === null || money(requiredExtrasEUR)))
     throw new Error("Supply amountEUR, priceBasis and whole-party requiredExtrasEUR (null if unknown).");
   return { url, observedAt, amountEUR, priceBasis, requiredExtrasEUR };
 }
-function offer(input) {
+function offer(input, now) {
   const { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed, verified } = object(input);
   if (typeof itinerary !== "string" || !itinerary.trim() || typeof seller !== "string" || !seller.trim() || typeof conditions !== "string" || !conditions.trim())
     throw new Error("Each offer needs its itinerary, named seller and fare conditions.");
@@ -14481,18 +14494,18 @@ function offer(input) {
     throw new Error("Specify variant and the positive party size.");
   if (extraTransferEUR != null && !money(extraTransferEUR)) throw new Error("Invalid extra transfer cost.");
   if (!verified && !displayed) throw new Error("Missing observed quote.");
-  return { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed: quote(displayed), verified: quote(verified) };
+  return { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed: quote(displayed, now), verified: quote(verified, now) };
 }
 function latest(a, b) {
   if (!a || !b) return a ?? b;
   return Date.parse(b.observedAt) >= Date.parse(a.observedAt) ? b : a;
 }
-function rankFlightOffers(input) {
+function rankFlightOffers(input, now = Date.now()) {
   if (!Array.isArray(input)) throw new Error("Expected an array of observed offers.");
   const offers = /* @__PURE__ */ new Map();
   let party;
   for (const row of input) {
-    const item = offer(row);
+    const item = offer(row, now);
     if (party !== void 0 && party !== item.passengers) throw new Error("Compare the same party on every offer.");
     party = item.passengers;
     const key2 = JSON.stringify([item.itinerary, item.seller, item.conditions, item.variant]);
@@ -14505,11 +14518,12 @@ function rankFlightOffers(input) {
     const totalEUR = fareEUR === null ? null : Math.round((fareEUR + (item.extraTransferEUR ?? 0)) * 100) / 100;
     return { ...item, fareEUR, totalEUR, status: item.verified ? "seller" : "comparator", airfareOnly: item.variant && item.extraTransferEUR == null };
   });
-  const comparable = rows.filter((row) => row.totalEUR !== null).sort((a, b) => a.totalEUR - b.totalEUR || Number(Boolean(b.verified)) - Number(Boolean(a.verified)));
+  const stale = (row) => now - Date.parse((row.verified ?? row.displayed).observedAt) > MAX_AGE_MS;
+  const comparable = rows.filter((row) => row.totalEUR !== null && !stale(row)).sort((a, b) => a.totalEUR - b.totalEUR || Number(Boolean(b.verified)) - Number(Boolean(a.verified)));
   const exact = comparable.filter((row) => !row.variant).slice(0, 3);
   const baseline = exact[0]?.totalEUR;
   const variants = comparable.filter((row) => row.variant && (baseline == null || row.totalEUR < baseline)).slice(0, 3).map((row) => ({ ...row, savingEUR: baseline == null ? null : Math.round((baseline - row.totalEUR) * 100) / 100 }));
-  return { exact, variants, incomplete: rows.filter((row) => row.totalEUR === null) };
+  return { exact, variants, incomplete: rows.filter((row) => row.totalEUR === null && !stale(row)), stale: rows.filter(stale) };
 }
 
 // src/cli.ts
@@ -24798,7 +24812,7 @@ function getPrompt(name, args = {}) {
   return { description: decl.description, messages: [{ role: "user", content: { type: "text", text } }] };
 }
 var CORE_RULE = `Answer only from the sources this dossier actually fetched. Your training data is stale, and on a fast-moving topic it is confidently wrong. If the dossier does not cover something, say so and gather more \u2014 never fill the gap from memory and decorate it with a nearby citation.`;
-var GATE = `\`ultrasearch_check\` returning \`ok: false\` is a VERDICT, not a tool failure. Read the errors, fix the report, and check again. Do not report a document that has not passed.`;
+var GATE2 = `\`ultrasearch_check\` returning \`ok: false\` is a VERDICT, not a tool failure. Read the errors, fix the report, and check again. Do not report a document that has not passed.`;
 var THIN = `**If the dossier comes back thin**, do not write around it. Either gather again with different wording \u2014 the topic's own vocabulary, not yours \u2014 or find pages yourself and ingest each one with \`ultrasearch_fetch\` so it becomes a citable [S#]. A thin dossier honestly reported beats a full-looking report resting on four sources.`;
 function researchTopic(args) {
   const question = str3(args.question);
@@ -24821,7 +24835,7 @@ ${THIN}
 
 **Where sources disagree, say so and cite both.** A synthesis that silently picks a side is the failure this whole pipeline is built to prevent.
 
-${GATE}`;
+${GATE2}`;
 }
 function debugError(args) {
   const error = str3(args.error);
@@ -24844,7 +24858,7 @@ ${CORE_RULE}
 
 **Check the version.** A fix from a 2019 answer for a library now on v5 is not evidence about v5. If the sources do not say which version they apply to, say so \u2014 that is a real limit on the answer, not a detail to smooth over.
 
-${GATE}`;
+${GATE2}`;
 }
 function literatureReview(args) {
   const question = str3(args.question);
@@ -24866,7 +24880,7 @@ ${THIN}
 
 **Attribute findings to specific papers, with their limits.** "Studies show X" citing four papers is weaker than one sentence naming what one study measured, in what population, and what it did not establish. Where the literature disagrees, that disagreement IS the finding.
 
-${GATE}`;
+${GATE2}`;
 }
 function findCoupons(args) {
   const merchant = str3(args.merchant);
@@ -24895,7 +24909,7 @@ ${CORE_RULE}
 
 ${THIN}
 
-${GATE}`;
+${GATE2}`;
 }
 function str3(v) {
   return typeof v === "string" && v.trim() !== "" ? v : void 0;

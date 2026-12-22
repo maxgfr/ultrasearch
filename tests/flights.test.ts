@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { flightLinks, googleCards, lookupFlights } from "../src/flights.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { flightLinks, gateNote, googleCards, lookupFlights, searchFlights } from "../src/flights.js";
 import { nearbyAirports } from "../src/flight-airports.js";
 import { rankFlightOffers } from "../src/flight-offers.js";
+import { installFetchMock } from "./fetchmock.js";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const shared =
   "https://www.google.com/travel/flights/search?tfs=CBwQAhojEgoyMDI3LTAxLTMwagwIAxIIL20vMDNocnpyBwgBEgNDRkVAAUgBcAGCAQsI____________AZgBAg&tfu=EgoIABAAGAAgAigB&hl=fr&gl=DE";
@@ -68,13 +71,16 @@ describe("live flight comparison", () => {
   it("uses the seller's revised total and keeps unknown bag charges out of the ranking", () => {
     const verified = { ...displayed, amountEUR: 210, priceBasis: "party", requiredExtrasEUR: 0 };
     const second = { ...row, seller: "Agency" };
-    const r = rankFlightOffers([
-      row,
-      second,
-      { ...row, verified },
-      { ...row, seller: "Unknown fee", displayed: { ...displayed, amountEUR: 10, requiredExtrasEUR: null } },
-      { ...row, variant: true, extraTransferEUR: null, displayed: { ...displayed, amountEUR: 70 } },
-    ]);
+    const r = rankFlightOffers(
+      [
+        row,
+        second,
+        { ...row, verified },
+        { ...row, seller: "Unknown fee", displayed: { ...displayed, amountEUR: 10, requiredExtrasEUR: null } },
+        { ...row, variant: true, extraTransferEUR: null, displayed: { ...displayed, amountEUR: 70 } },
+      ],
+      Date.parse(stamp),
+    );
     expect(r.exact.map((x) => [x.seller, x.totalEUR])).toEqual([
       ["Agency", 180],
       ["Airline", 210],
@@ -82,5 +88,39 @@ describe("live flight comparison", () => {
     expect(r.variants[0]).toMatchObject({ savingEUR: 20, airfareOnly: true });
     expect(r.incomplete).toHaveLength(1);
     expect(rankFlightOffers([]).exact).toEqual([]);
+  });
+  it("ranks only prices read in the last day, and refuses one read in the future", () => {
+    const now = Date.parse(stamp);
+    const at = (hours: number) => ({ ...row, displayed: { ...displayed, observedAt: new Date(now + hours * 3_600_000).toISOString() } });
+    const old = { ...at(-30), seller: "Cheap but old", displayed: { ...at(-30).displayed, amountEUR: 1 } };
+    const r = rankFlightOffers([at(-2), old], now);
+    expect(r.exact.map((x) => x.seller)).toEqual([row.seller]);
+    expect(r.stale.map((x) => x.seller)).toEqual(["Cheap but old"]);
+    expect(() => rankFlightOffers([at(24)], now)).toThrow(/future/);
+  });
+  it("calls a verification page unknown, not a route without flights", () => {
+    for (const url of [
+      "https://www.skyscanner.fr/sttc/px/captcha-v2/index.html?url=x",
+      "https://www.google.com/sorry/index?continue=x",
+      "https://www.google.com/sgsync?x=1",
+      "https://consent.google.com/m?continue=x",
+    ])
+      expect(gateNote(url), url).toMatch(/unknown/);
+    expect(gateNote("https://www.google.com/travel/flights?q=captcha/sorry")).toBeUndefined();
+    expect(gateNote("https://www.skyscanner.fr/transport/vols/cdg/jfk/270301/")).toBeUndefined();
+    expect(gateNote(undefined)).toBeUndefined();
+  });
+  it("refuses a departure in the past and skips the flexible dates that are", async () => {
+    const now = Date.parse("2026-12-22T12:00:00Z");
+    expect(() => searchFlights({ query: "CDG JFK 2020-01-05", lang: "en", region: "FR", browser: "off" }, now)).toThrow(/in the past/);
+    installFetchMock(() => ({ status: 503, body: "" })); // the nearby-airport table
+    const r = await lookupFlights(
+      { query: "CDG JFK 2026-12-22", lang: "en", region: "FR", browser: "off", flex: true },
+      async (url, source) => ({ url, source, observedAt: stamp, unavailable: "x" }),
+      now,
+    );
+    expect(r.pages.map((p) => p.date)).not.toContain("2026-12-20");
+    expect(r.pages.map((p) => p.date)).toEqual(expect.arrayContaining(["2026-12-21", "2026-12-22", "2026-12-23"]));
+    expect(r.priceBasis).toMatch(/whole party/);
   });
 });

@@ -154,6 +154,16 @@ export function googleCards(html: string) {
   return rows.sort((a, b) => a.displayedEUR - b.displayedEUR);
 }
 
+// A verification page answers 200 like any other: Google's "Verifying…"
+// interstitial, its consent and rate-limit pages, Skyscanner's CAPTCHA. Read as
+// "no offers", they told the traveller a route had no flights.
+const GATE = /\/(?:sgsync|sorry)(?:[/?]|$)|\/captcha|^https:\/\/consent\./i;
+export function gateNote(finalUrl: string | undefined): string | undefined {
+  return finalUrl && GATE.test(finalUrl.split("?")[0]!)
+    ? "The site answered with a verification or consent page instead of results: whether it has offers is unknown"
+    : undefined;
+}
+
 async function observe(url: string, source: "Google Flights" | "Skyscanner", browser: BrowserMode) {
   const base = { source, url };
   let reason = "No readable flight offers on this page";
@@ -177,6 +187,7 @@ async function observe(url: string, source: "Google Flights" | "Skyscanner", bro
     if (response.ok) {
       const result = extract(response.body);
       if (result) return result;
+      reason = gateNote(response.url) ?? reason;
     } else reason = response.error || "HTTP " + response.status;
   }
   if (browser !== "off") {
@@ -184,7 +195,7 @@ async function observe(url: string, source: "Google Flights" | "Skyscanner", bro
       const rendered = await readRenderedPage(url, { keepHtml: true, timeoutMs: 18000 });
       const result = rendered.status < 400 && extract(rendered.html ?? "");
       if (result) return result;
-      reason = rendered.note || "No readable itinerary cards in the rendered page";
+      reason = gateNote(rendered.finalUrl) ?? (rendered.note || "No readable itinerary cards in the rendered page");
     } catch (error) {
       reason = String(error);
     }
@@ -215,18 +226,24 @@ function matchedPricesDiffer(first: Observation, second: Observation) {
   return false;
 }
 
-export function searchFlights(opts: FlightLookup & { nights?: string }) {
+/** Yesterday in UTC: still today somewhere, so the earliest departure date worth asking for. */
+const earliestDeparture = (now: number): string => new Date(now - DAY).toISOString().slice(0, 10);
+
+export function searchFlights(opts: FlightLookup & { nights?: string }, now = Date.now()) {
   if (/\sANY\s/i.test(opts.query)) {
     if ((opts.adults ?? 1) !== 1 || (opts.cabin ?? "economy") !== "economy" || opts.flex || opts.compareLang)
       throw new Error("ANY calendar searches support one adult in economy. Set nights to vary stay length.");
     return searchFlightCalendar(opts.query, opts.nights);
   }
   if (opts.nights !== undefined) throw new Error("Use nights with an ANY calendar query.");
-  return lookupFlights(opts);
+  const date = flightLinks({ ...opts, flex: false })[0]!.date;
+  if (date && date < earliestDeparture(now)) throw new Error(`Departure ${date} is in the past.`);
+  return lookupFlights(opts, observe, now);
 }
 
-export async function lookupFlights(opts: FlightLookup, read = observe) {
-  const searches = flightLinks(opts);
+export async function lookupFlights(opts: FlightLookup, read = observe, now = 0) {
+  // Flexible dates around a near departure reach back before today.
+  const searches = flightLinks(opts).filter((s) => !s.offset || !s.date || s.date >= earliestDeparture(now));
   const nearby = opts.flex && searches[0]?.skyscanner ? lookupNearbyAirports(opts.query.trim().toUpperCase().split(/\s+/).slice(0, 2)) : undefined;
   async function readSource(url: string, source: "Google Flights" | "Skyscanner"): Promise<Observation> {
     try {
@@ -257,6 +274,8 @@ export async function lookupFlights(opts: FlightLookup, read = observe) {
   return {
     pages,
     nearbyAirports: await nearby,
+    priceBasis:
+      "Google Flights shows displayedEUR for the whole party searched, not per person, and for a return trip as the lowest total before the return flight is chosen. Bags are not included unless the card says so.",
     next: "Displayed fares are leads. Verify the exact flights, seller, baggage and party total before ranking. For a shared link, confirm the trip on screen and run the matching Skyscanner and flexible searches.",
   };
 }

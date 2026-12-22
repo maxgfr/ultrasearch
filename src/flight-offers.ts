@@ -30,11 +30,18 @@ function money(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-function quote(input: unknown): Quote | undefined {
+// Fares move within the day: past this a quote is history, not an offer.
+const MAX_AGE_MS = 24 * 3_600_000;
+// Two clocks, not a forecast.
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+function quote(input: unknown, now: number): Quote | undefined {
   if (input === undefined) return;
   const { url, observedAt, amountEUR, priceBasis, requiredExtrasEUR } = object(input);
   if (typeof url !== "string" || !/^https?:$/.test(new URL(url).protocol) || typeof observedAt !== "string" || !Number.isFinite(Date.parse(observedAt)))
     throw new Error("Every quote needs a source URL and observation time.");
+  if (Date.parse(observedAt) > now + CLOCK_SKEW_MS)
+    throw new Error(`observedAt ${observedAt} is in the future: give the time the price was read, not the flight's.`);
   if (
     !money(amountEUR) ||
     amountEUR <= 0 ||
@@ -45,7 +52,7 @@ function quote(input: unknown): Quote | undefined {
   return { url, observedAt, amountEUR, priceBasis, requiredExtrasEUR };
 }
 
-function offer(input: unknown): Offer {
+function offer(input: unknown, now: number): Offer {
   const { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed, verified } = object(input);
   if (
     typeof itinerary !== "string" ||
@@ -60,7 +67,7 @@ function offer(input: unknown): Offer {
     throw new Error("Specify variant and the positive party size.");
   if (extraTransferEUR != null && !money(extraTransferEUR)) throw new Error("Invalid extra transfer cost.");
   if (!verified && !displayed) throw new Error("Missing observed quote.");
-  return { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed: quote(displayed), verified: quote(verified) };
+  return { itinerary, seller, conditions, variant, passengers, extraTransferEUR, displayed: quote(displayed, now), verified: quote(verified, now) };
 }
 
 function latest(a?: Quote, b?: Quote): Quote | undefined {
@@ -68,12 +75,12 @@ function latest(a?: Quote, b?: Quote): Quote | undefined {
   return Date.parse(b.observedAt) >= Date.parse(a.observedAt) ? b : a;
 }
 
-export function rankFlightOffers(input: unknown) {
+export function rankFlightOffers(input: unknown, now = Date.now()) {
   if (!Array.isArray(input)) throw new Error("Expected an array of observed offers.");
   const offers = new Map<string, Offer>();
   let party: number | undefined;
   for (const row of input) {
-    const item = offer(row);
+    const item = offer(row, now);
     if (party !== undefined && party !== item.passengers) throw new Error("Compare the same party on every offer.");
     party = item.passengers;
     const key = JSON.stringify([item.itinerary, item.seller, item.conditions, item.variant]);
@@ -89,8 +96,9 @@ export function rankFlightOffers(input: unknown) {
     const totalEUR = fareEUR === null ? null : Math.round((fareEUR + (item.extraTransferEUR ?? 0)) * 100) / 100;
     return { ...item, fareEUR, totalEUR, status: item.verified ? "seller" : "comparator", airfareOnly: item.variant && item.extraTransferEUR == null };
   });
+  const stale = (row: (typeof rows)[number]) => now - Date.parse((row.verified ?? row.displayed)!.observedAt) > MAX_AGE_MS;
   const comparable = rows
-    .filter((row) => row.totalEUR !== null)
+    .filter((row) => row.totalEUR !== null && !stale(row))
     .sort((a, b) => a.totalEUR! - b.totalEUR! || Number(Boolean(b.verified)) - Number(Boolean(a.verified)));
   const exact = comparable.filter((row) => !row.variant).slice(0, 3);
   const baseline = exact[0]?.totalEUR;
@@ -98,5 +106,5 @@ export function rankFlightOffers(input: unknown) {
     .filter((row) => row.variant && (baseline == null || row.totalEUR! < baseline))
     .slice(0, 3)
     .map((row) => ({ ...row, savingEUR: baseline == null ? null : Math.round((baseline - row.totalEUR!) * 100) / 100 }));
-  return { exact, variants, incomplete: rows.filter((row) => row.totalEUR === null) };
+  return { exact, variants, incomplete: rows.filter((row) => row.totalEUR === null && !stale(row)), stale: rows.filter(stale) };
 }
