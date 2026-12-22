@@ -35,6 +35,7 @@ const CITE_KEYS = ["citeUrl", "cite_url", "citeURL", "cite"];
 const PAGE_KEYS = ["pageText", "page_text", "fullText", "full_text", "body"];
 const LONG_SNIPPET_KEYS = ["text", "content"];
 const PAGE_MIN_CHARS = 500;
+const READ_AS_KEYS = ["readAs", "read_as"];
 
 function firstString(o: Record<string, unknown>, keys: string[]): string | undefined {
   for (const k of keys) {
@@ -84,7 +85,8 @@ function hitFrom(entry: unknown): WebSearchHit | undefined {
     title: firstString(o, TITLE_KEYS),
     snippet: snippet ?? (text ? text.slice(0, 300) : undefined),
     ...(citeUrl ? { citeUrl } : {}),
-    ...(text ? { text } : {}),
+    // Anything but a plain "verbatim" is a digest: when unsure, no quotation rests on it.
+    ...(text ? { text, readAs: firstString(o, READ_AS_KEYS)?.toLowerCase() === "verbatim" ? ("verbatim" as const) : ("digest" as const) } : {}),
   };
 }
 
@@ -173,7 +175,7 @@ export const websearchBackend: Backend = async (ctx): Promise<BackendResult> => 
     // evidentiary standard. The snippet is only the fallback when it fails.
     // A page text the agent's own reader supplied waits in `meta.agentText`,
     // used only when every reader of the ladder is refused.
-    ...(h.text ? { meta: { agentText: h.text } } : {}),
+    ...(h.text ? { meta: { agentText: h.text, ...(h.readAs === "verbatim" ? { agentReadAs: h.readAs } : {}) } } : {}),
   }));
   return {
     backend: "host",

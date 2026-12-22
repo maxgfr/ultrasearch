@@ -268,6 +268,17 @@ describe("gather --harnesses", () => {
   });
 });
 
+describe("a supplied page text the run did not need", () => {
+  it("leaves no copy of the page in sources.json", async () => {
+    installFetchMock(routes([["open.test", { body: `<title>JW PEI</title><article><p>${PAGE}</p></article>` }]]));
+    const dir = mkdtempSync(join(tmpdir(), "us-harness-"));
+    const hits = parseWebResults(JSON.stringify([{ url: "https://open.test/jw-pei", title: "JW PEI", pageText: PAGE }])).hits;
+    await runGather(gatherOpts({ webResults: hits, out: dir }));
+    expect(readFileSync(join(dir, "sources.json"), "utf8")).not.toContain("agentText");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("ingest --harnesses / supplied text", () => {
   it("adds a walled page from the agent's own read instead of refusing it", async () => {
     installFetchMock(

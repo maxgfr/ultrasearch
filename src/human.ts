@@ -45,12 +45,12 @@
 // `ultrasearch human` itself does not ask: running it is the request to hand
 // the pages over, and the skill has the agent ask the person before it does.
 
-import { readDossier, readSourceText } from "./dossier.js";
+import { readDossier } from "./dossier.js";
 import { addSources } from "./enrich.js";
 import { askHuman, canShowBrowserWindow, type HumanAnswer, type HumanAskPage, humanAskMode, notifyHumanDone } from "./engine.js";
 import { identityKeys } from "./identity.js";
+import { checkBehind, humanCheckIn, mentions } from "./human-check.js";
 import type { BrowserMode, Manifest, Source } from "./types.js";
-import { wallPattern } from "./walls.js";
 
 export interface HumanCandidate {
   id: string;
@@ -72,15 +72,6 @@ export interface HumanResult extends HumanCandidate {
 // engine's challenge note ("cloudflare challenge — open it with …"), a CAPTCHA,
 // an anti-bot interstitial, a sign-in wall. A 404 or a timeout is nobody's to fix.
 const HUMAN_NOTE = /\b(?:[a-z]+ )?challenge\b|\b(?:re)?captcha\b|\banti-bot\b|\bbot check\b|\b(?:login|log-in|sign-in|signin) wall\b/i;
-
-/** True when `note` names `url` itself — not a longer URL it is the start of. */
-function mentions(note: string, url: string): boolean {
-  for (let i = note.indexOf(url); i >= 0; i = note.indexOf(url, i + 1)) {
-    const next = note.slice(i + url.length, i + url.length + 2);
-    if (next === "" || /^[\s`'"),;]/.test(next) || /^\.(?:\s|$)/.test(next)) return true;
-  }
-  return false;
-}
 
 /**
  * The sources a human could unblock: every ⛔ wall, and every snippet-only
@@ -133,6 +124,8 @@ export interface WorklistOptions {
   stdout?: boolean;
   /** Pages the run refused for a challenge, not in the dossier: listed by url. */
   refused?: HumanCandidate[];
+  /** Addresses already handed to the host's own reader (human-check.ts): not listed twice. */
+  except?: ReadonlySet<string>;
 }
 
 /**
@@ -144,8 +137,10 @@ export interface WorklistOptions {
  * caller prefixes them.
  */
 export function webSearchWorklist(dir: string, sources: Source[], manifest: Pick<Manifest, "notes">, opts: WorklistOptions = {}): string[] {
-  const candidates = humanCandidates(sources, manifest);
-  const refused = (opts.refused ?? []).filter((c, i, all) => !sources.some((s) => s.url === c.url) && all.findIndex((x) => x.url === c.url) === i);
+  const candidates = humanCandidates(sources, manifest).filter((c) => !opts.except?.has(c.url));
+  const refused = (opts.refused ?? []).filter(
+    (c, i, all) => !opts.except?.has(c.url) && !sources.some((s) => s.url === c.url) && all.findIndex((x) => x.url === c.url) === i,
+  );
   const items: string[] = [];
   for (const c of candidates) {
     const s = sources.find((x) => x.id === c.id);
@@ -168,10 +163,10 @@ export function webSearchWorklist(dir: string, sources: Source[], manifest: Pick
 }
 
 /** webSearchWorklist for a dossier on disk; empty when it holds no such page (or cannot be read). */
-export function webSearchHint(dir: string, refused?: HumanCandidate[]): string[] {
+export function webSearchHint(dir: string, refused?: HumanCandidate[], except?: ReadonlySet<string>): string[] {
   try {
     const { sources, manifest } = readDossier(dir);
-    return webSearchWorklist(dir, sources, manifest, refused?.length ? { refused } : {});
+    return webSearchWorklist(dir, sources, manifest, { ...(refused?.length ? { refused } : {}), ...(except ? { except } : {}) });
   } catch {
     return [];
   }
@@ -296,13 +291,9 @@ export function humanTimeoutMs(env: Record<string, string | undefined> = process
   return Math.min(3_600_000, Math.max(10_000, Math.trunc(n)));
 }
 
-// What a person at the window can get past right now: a CAPTCHA, an anti-bot
-// check. Not a sign-in wall, nor a consent wall.
-const CHALLENGE = /\bchallenge\b|\b(?:re|h)?captcha\b|\banti-bot\b|\bbot check\b|\bverify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human\b/i;
-
 /** The CAPTCHA or anti-bot check `text` names, or undefined. */
 export function challengeIn(text: string | undefined): string | undefined {
-  return text ? CHALLENGE.exec(text)?.[0] : undefined;
+  return humanCheckIn({ note: text });
 }
 
 /**
@@ -312,13 +303,8 @@ export function challengeIn(text: string | undefined): string | undefined {
 export function challengeCandidates(dir: string, sources: Source[], manifest: Pick<Manifest, "notes">): HumanCandidate[] {
   return humanCandidates(sources, manifest).filter((c) => {
     if (challengeIn(c.why)) return true;
-    if ((manifest.notes ?? []).some((n) => mentions(n, c.url) && challengeIn(n))) return true;
     const s = sources.find((x) => x.id === c.id);
-    try {
-      return !!s && !!challengeIn(wallPattern(readSourceText(dir, s)));
-    } catch {
-      return false;
-    }
+    return !!s && !!checkBehind(dir, s, manifest.notes);
   });
 }
 

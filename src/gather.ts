@@ -4,7 +4,9 @@ import { merchantOf, namesMerchant } from "./codes.js";
 import { siteBannerText } from "./banner.js";
 import { detectHarness, type HarnessName, harnessMaxReads, readVia, resolveHarnesses, worthAHarness } from "./harness.js";
 import { VERSION, RECALL_FLOORS, PAGES_PER_DEPTH, WEB_BREADTH_PER_DEPTH } from "./types.js";
+import { hostMeta } from "./human-check.js";
 import type {
+  SourceMeta,
   BackendKind,
   BackendResult,
   GatherOptions,
@@ -588,10 +590,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // down), so a second assemble pass reuses the RECOVERED page rather than
   // re-paying archive.org for the same dead link. A fold carries the snapshot id
   // so a later cache hit can re-apply the `meta` + note the rescue itself wrote.
-  const hydrateCache = new Map<
-    string,
-    Promise<ExtractResult & { cached?: boolean; waybackSnapshot?: string; harnessVia?: { textVia: string; relayed: boolean } }>
-  >();
+  const hydrateCache = new Map<string, Promise<ExtractResult & { cached?: boolean; waybackSnapshot?: string; harnessVia?: SourceMeta }>>();
   // Pages served from the on-disk cache instead of the network, across every
   // round of this run. Recorded on the manifest so a dossier is self-describing
   // about how fresh its page bodies are.
@@ -966,15 +965,16 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       let via = res.harnessVia;
       if (!text || junk) {
         const supplied = typeof it.meta?.agentText === "string" ? it.meta.agentText : "";
+        const readAs = it.meta?.agentReadAs === "verbatim" ? "verbatim" : "digest";
         if (it.meta && "agentText" in it.meta) {
           // Read once, never persisted: sources.json is no place for a page copy.
-          const { agentText: _page, ...rest } = it.meta;
+          const { agentText: _page, agentReadAs: _as, ...rest } = it.meta;
           it.meta = rest;
         }
         if (supplied.trim() && usefulChars(supplied) >= MIN_USEFUL_CHARS && !looksLikeWall(supplied)) {
           text = supplied;
           junk = undefined;
-          via = { textVia: "agent", relayed: true };
+          via = hostMeta(readAs);
           hydrateNotes.push(`Used the page text the agent's own reader supplied for ${it.url}: the built-in read was refused.`);
         } else if (harnessUse.length && worthAHarness(res.status, !!junk || !!challenge) && !harnessTried.has(key) && harnessRescues < harnessMaxReads()) {
           harnessTried.add(key); // reserved before the await, like the browser rung
@@ -986,7 +986,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
             text = got.text;
             junk = undefined;
             title = title || got.title;
-            via = { textVia: `harness:${h}`, relayed: got.relayed };
+            via = { textVia: `harness:${h}`, ...(got.relayed ? { relayed: true } : {}) };
             tallyExtractor({ extractor: `harness:${h}` });
             hydrateCache.set(key, Promise.resolve({ ...res, text: got.text, title, harnessVia: via }));
             break;
@@ -995,7 +995,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       }
 
       if (text && !junk) {
-        if (via) it.meta = { ...it.meta, textVia: via.textVia, ...(via.relayed ? { relayed: true } : {}) };
+        if (via) it.meta = { ...it.meta, ...via };
         const banner = shopBanner(it.url, res.html);
         it.text = banner && !text.includes(banner.split("\n")[0]!) ? `Site banner:\n${banner}\n\n${text}` : text;
         it.fullText = true;

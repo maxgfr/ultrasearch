@@ -47,7 +47,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   search: ["backend", "q", "url", "mode", "depth", "lang", "region", "since", "per-source", "pages", "searxng", "firecrawl", "browser", "json"],
   fetch: FETCH,
   "add-source": FETCH,
-  ingest: ["run", "web-results", "urls", "files", "q", "template", "browser", "harnesses", "firecrawl", "no-cache", "json"],
+  ingest: ["run", "web-results", "urls", "files", "url", "text", "as", "q", "template", "browser", "harnesses", "firecrawl", "no-cache", "json"],
   refcheck: ["refs", "citing", "out", "offline", "force", "json"],
   render: ["run", "out", "no-html", "no-md", "stdout", "json"],
   check: ["run", "semantic", "require-verify", "strict-numerals", "fail-on-wall", "min-sources", "json"],

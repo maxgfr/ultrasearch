@@ -20,7 +20,19 @@ import {
 // Re-exported for scripts/verify-skill-bundle.mjs, which imports the built
 // bundle and cross-checks the documented flag surface against these tables.
 export { ALL_WEB_ENGINES, ALL_SEARCH_PROFILES };
-import type { BackendKind, BrowserMode, Depth, GatherOptions, Manifest, ModeName, SearchProfile, TemplateName, WebEngine, WebSearchHit } from "./types.js";
+import type {
+  BackendKind,
+  BrowserMode,
+  Depth,
+  GatherOptions,
+  Manifest,
+  ModeName,
+  ReadAs,
+  SearchProfile,
+  TemplateName,
+  WebEngine,
+  WebSearchHit,
+} from "./types.js";
 import { parseWebResults } from "./backends/websearch.js";
 import { runGather, ignoredByExplicitBackends, type GatherResult } from "./gather.js";
 import { runBackends } from "./backends/registry.js";
@@ -45,6 +57,7 @@ import {
   closeBrowserReads,
   openBrowserSession,
   parseArgs,
+  DEFAULT_MAX_RESPONSE_BYTES,
   runStdioServer,
   startHttpServer,
   UsageError,
@@ -64,6 +77,7 @@ import {
   type HumanCandidate,
   type HumanResult,
 } from "./human.js";
+import { HOST_READ_CAP, hostReadLines, humanCheckIn, type PageToRead, pagesToReadYourself } from "./human-check.js";
 import { ultrasearchAdapter } from "./mcp/adapter.js";
 import { isNoWrite, setNoWrite, takeArtifacts } from "./no-write.js";
 import { probeServices, formatServices, stackControl, describeWebSearchLane } from "./services.js";
@@ -99,6 +113,7 @@ Usage:
   ultrasearch search --backend <kind> --q "<query>" [options]
   ultrasearch fetch  --url <u> --out <dossier-dir> [--q "<question>"] [--title <s>] [--cite-url <page>] [--harnesses <spec>]
   ultrasearch ingest --run <dossier-dir> [--web-results <f.json|->] [--urls <u,...>] [--files <p,...>] [--template <t>] [--harnesses <spec>] [--json]
+  ultrasearch ingest --run <dossier-dir> --url <page> --text <file|-> [--as digest|verbatim]
   ultrasearch refcheck --refs <list.txt|.docx|.pdf|.bib> [--citing <text.md|.docx>] [--out <dir>] [--offline] [--force] [--json]
   ultrasearch render --run <dossier-dir> [--no-html] [--no-md]
   ultrasearch check  --run <dossier-dir> [--semantic] [--require-verify] [--strict-numerals] [--fail-on-wall] [--min-sources <n>]
@@ -297,6 +312,13 @@ Options:
   --url <u,...>        URLs for the 'generic' backend / 'fetch' / 'relink', or
                        the shared Google Flights search for 'flights'
   --urls <u,...>       For 'ingest': the URLs to add (alternative to --web-results)
+  --text <file|->      For 'ingest', with --url: the text of ONE page that answered
+                       with a human check, read with your own tools. Stored under
+                       the page's [S#]; not a way past a sign-in or a paywall
+  --as <how>           digest (default) | verbatim   how that text was obtained:
+                       verbatim is the page's own words (browser page text, raw
+                       content), digest a model's summary, which 'check' never
+                       lets a quotation rest on
   --files <p,...>      For 'ingest': local documents to add — PDFs, office files
                        (.docx/.pptx/.xlsx/.odt/…) and plain text. Their contents
                        enter the dossier and any report rendered from it.
@@ -456,6 +478,8 @@ export const VALUE_FLAGS = new Set([
   "search",
   "urls",
   "files",
+  "text",
+  "as",
   "url",
   "cite-url",
   "id",
@@ -761,7 +785,11 @@ export function gatherReport(r: GatherResult, options: GatherOptions): { lines: 
   // Pages behind a wall or a human check (a CAPTCHA, a sign-in): first the web
   // search worklist — another copy is usually one search away — then, once, the
   // command that hands what is still walled to the person.
-  const worklist = webSearchWorklist(r.dir, r.sources, r.manifest, { stdout: !!options.stdout });
+  // The few of them a human check stopped and the answer needs go to the agent's
+  // own reader first (human-check.ts), and are not listed twice.
+  const toRead = pagesToReadYourself(r.dir, r.sources, r.manifest);
+  const hostRead = hostReadLines(r.dir, toRead, { stdout: !!options.stdout });
+  const worklist = webSearchWorklist(r.dir, r.sources, r.manifest, { stdout: !!options.stdout, except: new Set(toRead.map((p) => p.url)) });
   const needHuman = options.stdout ? 0 : humanCandidates(r.sources, r.manifest).length;
   // Say which lane drove discovery, and say it when there was none: an agent
   // that owns a web search tool and did not use it should learn that from the
@@ -788,6 +816,7 @@ export function gatherReport(r: GatherResult, options: GatherOptions): { lines: 
               (options.stdout ? "" : `; clear them: ultrasearch drop --run ${r.dir} --where offtopic`),
           ]
         : []),
+      ...(hostRead.length ? [`  check:    ${hostRead[0]}`, ...hostRead.slice(1).map((l) => `            ${l}`)] : []),
       ...(worklist.length ? [`  walled:   ${worklist[0]}`, ...worklist.slice(1).map((l) => `            ${l}`)] : []),
       ...(needHuman ? [`  human:    ${needHuman} page(s) need a human: ultrasearch human --run ${r.dir}`] : []),
       // What the mode's extras found (the codes to try, for deals), up front.
@@ -1002,13 +1031,61 @@ const say = (line: string): void => void process.stderr.write(`${line}\n`);
  * past: not in the dossier, still worth a search.
  */
 function sayWalled(dir: string, refused: HumanCandidate[]): void {
-  const [head, ...rest] = webSearchHint(dir, refused);
+  // What THIS command met goes to the agent's own reader, once: a later command
+  // does not list it again.
+  const toRead = refused.slice(0, HOST_READ_CAP).map((c) => pageRefused(dir, c));
+  const [first, ...lines] = hostReadLines(dir, toRead);
+  if (first) {
+    say(`ultrasearch: ${first}`);
+    for (const l of lines) say(`  ${l}`);
+  }
+  const [head, ...rest] = webSearchHint(dir, refused, new Set(toRead.map((p) => p.url)));
   if (head) {
     say(`ultrasearch: ${head}`);
     for (const l of rest) say(`  ${l}`);
   }
   const hint = humanHint(dir);
   if (hint) say(`ultrasearch: ${hint}`);
+}
+
+/** A page this command was refused for a check, under its [S#] when the dossier holds it. */
+function pageRefused(dir: string, c: HumanCandidate): PageToRead {
+  const s = readDossier(dir).sources.find((x) => x.url === c.url);
+  return { ...(s ? { id: s.id, title: s.title } : {}), url: c.url, check: humanCheckIn({ note: c.check }) ?? c.why };
+}
+
+/**
+ * `ingest --url <page> --text <file|-> [--as verbatim|digest]`: the text of a
+ * page that answered with a human check, read by the agent's own tools. Ends
+ * without any worklist: a page that failed here is not offered again.
+ */
+async function ingestHostRead(p: Parsed, dir: string): Promise<void> {
+  const url = p.values.url;
+  const spec = p.values.text;
+  if (!url || !spec) fail("--text <file|-> goes with --url <page>: the text of ONE page a human check stopped");
+  const readAs = p.values.as === undefined ? "digest" : oneOf<ReadAs>("as", p.values.as, ["digest", "verbatim"]);
+  if (spec !== "-" && !existsSync(spec)) fail(`--text file not found: ${spec}`);
+  // Bounded like a fetched page: what is past the cap is not read.
+  const text = readFileSync(spec === "-" ? 0 : spec)
+    .subarray(0, DEFAULT_MAX_RESPONSE_BYTES)
+    .toString("utf8");
+  if (!text.trim()) fail(`--text ${spec} is empty`);
+  const r = await addSources(dir, [{ url, text, readAs, ...(p.values.title ? { title: p.values.title } : {}) }], {
+    question: p.values.q ?? p.values.question,
+    cache: !p.bools.has("no-cache"),
+    firecrawl: p.values.firecrawl,
+    browser: browserMode(p),
+    hostRead: true,
+  });
+  const o = r.results[0]!;
+  if (p.bools.has("json")) process.stdout.write(JSON.stringify(r, null, 2) + "\n");
+  else process.stdout.write(o.added || o.repaired ? `${o.id}\t${o.url}${o.repaired ? "\trepaired" : ""}\n` : `-\t${o.url}\t${o.note ?? "not added"}\n`);
+  if (o.added || o.repaired)
+    say(`ultrasearch: ${o.id} holds ${readAs === "verbatim" ? "the page's own words" : "a digest: cite it for a claim, never for a quotation"}`);
+  else {
+    say(`ultrasearch: ${o.note ?? "not added"}`);
+    await exitClosed(1);
+  }
 }
 
 async function dispatch(p: Parsed): Promise<void> {
@@ -1426,6 +1503,12 @@ async function dispatch(p: Parsed): Promise<void> {
       const spec = p.values["web-results"];
       const listed = p.values.urls ? parseList(p.values.urls) : [];
       const files = p.values.files ? parseList(p.values.files) : [];
+      if (p.values.text !== undefined || p.values.as !== undefined) {
+        await ingestHostRead(p, resolve(dir));
+        return;
+      }
+      // One address that may hold a comma, which --urls would split.
+      if (p.values.url) listed.push(p.values.url);
       // --template switches the report template the dossier asks for; alone, it
       // is all this ingest does.
       const template = templateOf(p);
@@ -1435,7 +1518,8 @@ async function dispatch(p: Parsed): Promise<void> {
         process.stderr.write(`ultrasearch: ${resolve(dir)} now asks for the ${template} template (DOSSIER.md rewritten)\n`);
         if (!spec && !listed.length && !files.length) return;
       }
-      if (!spec && !listed.length && !files.length) fail("missing --web-results <f.json|->, --urls <u,...>, --files <p,...> or --template <t>");
+      if (!spec && !listed.length && !files.length)
+        fail("missing --web-results <f.json|->, --urls <u,...>, --files <p,...>, --url <page> --text <file> or --template <t>");
 
       const hits: (string | WebSearchHit)[] = [...listed];
       if (spec) {

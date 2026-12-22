@@ -1,3 +1,4 @@
+import { HOST_READ_CAP, humanCheckIn, type PageToRead, pagesToReadYourself } from "../human-check.js";
 import { searchFlights } from "../flights.js";
 import { rankFlightOffers } from "../flight-offers.js";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -421,6 +422,28 @@ async function handleSearch(args: Record<string, unknown>): Promise<unknown> {
   };
 }
 
+/** The few pages a human check stopped, for the caller's own reader: human-check.ts's rules, as data. */
+function humanChecks(pages: PageToRead[]): Record<string, unknown> {
+  if (!pages.length) return {};
+  return {
+    human_checks: {
+      pages,
+      next:
+        "Read the ones the answer needs with your own web fetch tool, then with a browser tool already connected to the user's browser, and pass each to ultrasearch_ingest " +
+        "as web_results [{url, pageText, readAs}] — readAs 'verbatim' only for the page's own words, else 'digest'. If the check shows there too, stop: never click through it, never retry.",
+    },
+  };
+}
+
+function refusedForCheck(outcomes: { url: string; id?: string; note?: string }[]): PageToRead[] {
+  return outcomes
+    .flatMap((o) => {
+      const check = humanCheckIn({ note: o.note });
+      return check ? [{ ...(o.id ? { id: o.id } : {}), url: o.url, check }] : [];
+    })
+    .slice(0, HOST_READ_CAP);
+}
+
 async function handleGather(args: Record<string, unknown>): Promise<unknown> {
   const options = gatherOptions(args);
   refuseOverReport(options.out, !!options.force, RENUMBERS("gather"));
@@ -433,6 +456,7 @@ async function handleGather(args: Record<string, unknown>): Promise<unknown> {
     // The mode's own result, inline — for deals, the codes to try with their [S#].
     ...Object.fromEntries(extraSummaries(res.sources, res.manifest).map((s) => [s.key, s.data])),
     ...(res.manifest.notes?.length ? { notes: res.manifest.notes } : {}),
+    ...humanChecks(pagesToReadYourself(res.dir, res.sources, res.manifest)),
   };
   // Under no-write there is no dossier to point ultrasearch_read at, so the
   // dossier IS the result: the brief plus every source extract, keyed by the
@@ -523,7 +547,7 @@ async function handleFetch(args: Record<string, unknown>, run: string): Promise<
     browser: browserArg(args),
     ...(harnessUse.length ? { harnessUse } : {}),
   });
-  return { run, url, ...res };
+  return { run, url, ...res, ...humanChecks(res.added || res.repaired ? [] : refusedForCheck([{ url, ...res }])) };
 }
 
 async function handleRefcheck(args: Record<string, unknown>): Promise<unknown> {
@@ -601,6 +625,8 @@ async function handleIngest(args: Record<string, unknown>, run: string): Promise
     run,
     ...res,
     ...(web?.rejected ? { rejected: web.rejected } : {}),
+    // A page whose text was handed over and refused is not offered a second time.
+    ...humanChecks(refusedForCheck(res.results.filter((o) => !o.added && !o.repaired && !web?.hits.some((h) => h.url === o.url && h.text)))),
     // Say what to do next, and only when there IS something to do: a partial
     // ingest is normal (walls, dead links), and the caller needs to know which
     // URLs never became citable rather than assume all of them did.

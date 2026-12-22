@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { BackendKind, Manifest, RawSource, Source } from "./types.js";
+import type { BackendKind, Manifest, RawSource, Source, SourceMeta } from "./types.js";
 import { UNDER_COVERED_MIN, canonicalBackend } from "./types.js";
 import { canonicalizeUrl, domainOf, trustScore } from "./util.js";
 import { sharedText, sourceSignals } from "./authority.js";
@@ -103,6 +103,15 @@ export function nextSourceId(sources: Source[], dropped: readonly string[] = [])
 // extract's header out of the place `readSourceText` looks for it.
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 
+// The page text an agent hands over with a hit waits in `meta` for the case where
+// the engine cannot read the page. It is no part of the record: a page that was
+// read normally left a second copy of itself in sources.json.
+function withoutHandedText(meta: SourceMeta | undefined): SourceMeta | undefined {
+  if (!meta || !("agentText" in meta || "agentReadAs" in meta)) return meta;
+  const { agentText: _text, agentReadAs: _as, ...rest } = meta;
+  return Object.keys(rest).length ? rest : undefined;
+}
+
 // Build a Source record (no file written) from a backend's RawSource.
 export function buildSource(rs: RawSource, id: string, builtAt: string, question: string): Source {
   const text = rs.text ?? rs.snippet ?? "";
@@ -130,7 +139,7 @@ export function buildSource(rs: RawSource, id: string, builtAt: string, question
     // A richer multi-sentence digest snippet when we have full text; a backend's
     // own snippet (already short) is used as-is. Capped modestly for the digest.
     snippet: (rs.snippet || focusedSnippet(text, question, { maxChars: 480, maxSentences: 3 })).slice(0, 480),
-    meta: rs.meta,
+    meta: withoutHandedText(rs.meta),
     // Only record the flag when we positively know the page fetch failed; absent
     // (the common case, incl. enrich/search callers) means full text on file.
     ...(rs.fullText === false ? { fullText: false } : {}),
@@ -431,8 +440,10 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
     const textVia = typeof s.meta?.textVia === "string" && /^(?:agent|harness:)/.test(s.meta.textVia) ? s.meta.textVia : undefined;
     const via = textVia
       ? s.meta?.relayed
-        ? ` · 🤖 read via ${textVia} (model-relayed — confirm before citing)`
-        : ` · read via ${textVia} (its fetch tool's own output)`
+        ? ` · 🤖 read via ${textVia} (model-relayed — a digest: confirm before citing, never quote it)`
+        : s.meta?.readAs === "verbatim"
+          ? ` · read via ${textVia} (the page's own words)`
+          : ` · read via ${textVia} (its fetch tool's own output)`
       : "";
     out.push(`url: ${s.url} · backend: ${s.backend} · trust: ${s.trust} · ${where}${quality}${off}${via}`);
     // Measured facts about the document, on their own line. Never a verdict —

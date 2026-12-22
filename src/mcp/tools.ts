@@ -62,7 +62,9 @@ const webResultsProp: JsonSchemaProp = {
   description:
     "Your own web-search hits — [{url, title, snippet}, …], the main way to find pages. " +
     "Search first; the engine then fetches, ranks and dedupes the pages. " +
-    "A bare list of URL strings works too. For ultrasearch_ingest, a hit may add citeUrl: the text is read from url and that page is cited.",
+    "A bare list of URL strings works too. For ultrasearch_ingest, a hit may add citeUrl: the text is read from url and that page is cited. " +
+    "A page that answered with a human check (`human_checks` in a result) comes back as {url, pageText, readAs}: its text as your own fetch or browser tool read it, " +
+    "readAs 'verbatim' only for the page's own words, else 'digest' (a tool's summary: it supports a claim, never a quotation).",
 };
 const searchProfileProp: JsonSchemaProp = {
   type: "string",

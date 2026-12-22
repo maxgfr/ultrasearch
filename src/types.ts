@@ -273,6 +273,11 @@ export type SearchProfile = (typeof ALL_SEARCH_PROFILES)[number];
 export const ALL_BROWSER_MODES = ["fallback", "always", "off"] as const;
 export type BrowserMode = (typeof ALL_BROWSER_MODES)[number];
 
+// How a page another reader read reached the dossier: its own words (a browser's
+// page text, raw content), or a digest — a model's retelling, which can support
+// a claim but never a quotation.
+export type ReadAs = "verbatim" | "digest";
+
 // One hit from the agent's own web search tool, as handed to `--web-results`.
 // Only `url` is required — a hit with no title falls back to the URL, and a
 // missing snippet just means the excerpt comes from the hydrated page.
@@ -285,8 +290,10 @@ export interface WebSearchHit {
   citeUrl?: string;
   // The page's text as the agent's OWN reader got it (its web fetch tool), for
   // a page the built-in reader is refused: used only when the page is walled,
-  // and marked `textVia: "agent"` / `relayed` — never mistaken for a fetch.
+  // and marked `textVia: "agent"` with how it was read — never mistaken for a fetch.
   text?: string;
+  // How that text was obtained; a digest unless the agent says otherwise.
+  readAs?: ReadAs;
 }
 
 // Optional, backend-specific metadata carried on a source.
@@ -306,6 +313,7 @@ export interface SourceMeta {
   waybackSnapshot?: string; // timestamp of the Wayback snapshot a dead link was recovered from
   textVia?: string; // API endpoint the text was hydrated from when the landing page was walled (the source url stays the page); "agent" / "harness:<name>" for a page another reader got past a wall
   relayed?: boolean; // the text came through a model (an agent's or a harness's retelling), not a fetch: confirm before citing
+  readAs?: ReadAs; // on a page the host agent read itself: its own words, or a digest (then `relayed` too)
   foundBy?: number; // independent backend lists that surfaced this source (cross-engine corroboration)
   alsoAt?: string[]; // other addresses of the same paper (same DOI / PMID / PMCID), merged into this source
   // The score's components, kept so a re-weighting can be replayed exactly
@@ -575,7 +583,7 @@ export interface CheckResult {
   unknownTokens: string[]; // bracketed non-citations (informational)
   errors: string[];
   warnings: string[];
-  quoteIssues?: { file: string; claim: string; quote: string; sourceIds: string[]; foundIn?: string[] }[]; // quotations absent from every cited extract; `foundIn` names the sources that do carry them
+  quoteIssues?: { file: string; claim: string; quote: string; sourceIds: string[]; foundIn?: string[]; digest?: true }[]; // quotations absent from every cited extract; `foundIn` names the sources that do carry them, `digest` says only a digest could have
   numeralIssues?: { file: string; claim: string; numeral: string; sourceIds: string[] }[]; // claim numerals absent from every cited extract (advisory; --strict-numerals fails)
   semantic?: VerifyResult; // populated only by `check --semantic` (folds VERIFY.json)
   walledCited?: { id: string; wall: string }[]; // cited sources whose extract is a wall — always an error

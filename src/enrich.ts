@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { BackendKind, BrowserMode, Manifest, RawSource, Source, SourceMeta, WebSearchHit } from "./types.js";
+import type { BackendKind, BrowserMode, Manifest, RawSource, ReadAs, Source, SourceMeta, WebSearchHit } from "./types.js";
 import { readDossier, readSourceText, buildSource, writeSourceExtract, writeDossierIndex, maxSourceId } from "./dossier.js";
 import { templateFor } from "./templates.js";
 import { annotateExtras } from "./extras.js";
@@ -20,6 +20,7 @@ import { type HarnessName, harnessMaxReads, readVia, worthAHarness } from "./har
 import { ncbiDocument, readNcbiDocument } from "./providers/ncbi.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
 import { identityKeys, readFromEutils } from "./identity.js";
+import { hostMeta, humanCheckIn, notedCheck, unusableHostText } from "./human-check.js";
 import { type BrowserHumanHandoff, type BrowserHumanOutcome, firecrawlText } from "./engine.js";
 
 export interface EnrichResult {
@@ -145,7 +146,7 @@ function commit(dir: string, state: IngestState, p: Prepared): EnrichResult {
 // Wayback snapshot it was recovered from. A repair writes a new extract, so the
 // new read alone decides these — the old source's (if any) described a text that
 // is gone.
-const READ_META = ["textVia", "extractor", "waybackSnapshot"] as const;
+const READ_META = ["textVia", "extractor", "waybackSnapshot", "relayed", "readAs"] as const;
 
 /** A meta value that says nothing: absent, an empty string, an empty list. */
 function blankMeta(v: unknown): boolean {
@@ -203,6 +204,17 @@ function flushIndex(dir: string, state: IngestState): void {
   writeDossierIndex(dir, state.sources, state.manifest, state.template);
 }
 
+// A page refused for a human check leaves its mark in the run's notes: DOSSIER.md
+// then says it was not read, and a text the host hands over for it later is
+// taken without asking the site again. True when the note is new.
+function noteCheck(state: IngestState, url: string, why: string | undefined): boolean {
+  if (state.byCanon.has(urlIdentity(url)) || notedCheck(url, state.manifest.notes)) return false;
+  const check = humanCheckIn({ note: why });
+  if (!check) return false;
+  state.manifest = { ...state.manifest, notes: [...(state.manifest.notes ?? []), `Not read: ${url} — it answered with a human check (${check}).`] };
+  return true;
+}
+
 // Ingest a BATCH of URLs into one dossier — the whole point being that a
 // web search that returned twelve good pages costs ONE process, not twelve.
 //
@@ -231,6 +243,8 @@ export async function addSources(
     human?: BrowserHumanHandoff;
     /** `--harnesses`, resolved: other agent CLIs that may read a page every rung was refused. */
     harnessUse?: string[];
+    /** `ingest --text`: the hits carry the text of pages a human check stopped. */
+    hostRead?: boolean;
   } = {},
 ): Promise<IngestResult> {
   // Resolved once for the whole batch, not once per URL — and so is the browser
@@ -243,6 +257,7 @@ export async function addSources(
   let state: IngestState | undefined;
   const stateOf = (): IngestState => (state ??= loadState(dir));
   let committed = 0;
+  let noted = false;
   // The arXiv papers of the batch: their records (title, authors, year, DOI) in
   // one request, so each lands in refs.bib under its own title rather than the
   // search hit's paraphrase. A failed lookup only costs those fields.
@@ -250,14 +265,14 @@ export async function addSources(
   const arxiv = arxivIds.length ? (await readArxivRecords(arxivIds)).records : new Map<string, ArxivRecord>();
   try {
     for (const hit of hits) {
-      const { url, title, citeUrl, text: agentText } = typeof hit === "string" ? { url: hit, title: undefined, citeUrl: undefined, text: undefined } : hit;
+      const { url, title, citeUrl, text: agentText, readAs }: WebSearchHit = typeof hit === "string" ? { url: hit } : hit;
       // A hit's own citeUrl is `fetch --cite-url` for that hit: the text comes
       // from `url`, the citation is the page. Without one, the provider decides.
       const p = await prepareSource(stateOf, url, {
         ...opts,
         title,
         ...(citeUrl ? { citeUrl } : {}),
-        ...(agentText ? { agentText } : {}),
+        ...(agentText ? { agentText, readAs: readAs ?? ("digest" as const) } : {}),
         rescues,
         harnessBudget,
       });
@@ -268,6 +283,7 @@ export async function addSources(
         committed++;
       } else {
         r = p.result;
+        noted = noteCheck(stateOf(), url, r.note) || noted;
       }
       results.push({ ...r, url });
     }
@@ -278,7 +294,7 @@ export async function addSources(
     // nothing at all, which is how it behaved when each URL wrote its own index.
     // A throw from here would REPLACE the in-flight error — the reason the mode
     // lookup moved to `loadState`, leaving only the index write itself.
-    if (state && committed > 0) flushIndex(dir, state);
+    if (state && (committed > 0 || noted)) flushIndex(dir, state);
   }
   return tally(results);
 }
@@ -437,7 +453,10 @@ export async function addSource(
 ): Promise<EnrichResult> {
   const state = loadState(dir);
   const p = await prepareSource(() => state, url, { ...opts, harnessBudget: { left: 1 } });
-  if (!p.ok) return p.result;
+  if (!p.ok) {
+    if (noteCheck(state, url, p.result.note)) flushIndex(dir, state);
+    return p.result;
+  }
   // An arXiv paper gets its record (title, authors, year, DOI) as it does in a
   // batch ingest — without it the source has no authors or year and is left
   // out of refs.bib. Asked only once the page is known to be new to the
@@ -470,6 +489,9 @@ async function prepareSource(
     rescues?: { left: number };
     /** The page's text as the agent's own reader got it — used only when every rung is refused. */
     agentText?: string;
+    readAs?: ReadAs;
+    /** `ingest --text`: the text of a page a human check stopped, not a hit's fallback. */
+    hostRead?: boolean;
     harnessUse?: string[];
     harnessBudget?: { left: number };
   },
@@ -517,11 +539,21 @@ async function prepareSource(
   // wall, a snippet): then this read is the repair `check` asks for ("re-fetch
   // the page"), and a good text replaces the weak one under the SAME id, so
   // every [S#] already written keeps pointing at the same document.
-  const weak = existing ? weakness(state.dir, existing) : undefined;
+  // The page's own words replace a digest of it, under the same id.
+  const weak = existing
+    ? (weakness(state.dir, existing) ?? (existing.meta?.relayed && opts.agentText && opts.readAs === "verbatim" ? "a digest" : undefined))
+    : undefined;
   if (existing && !weak) {
     return { ok: false, result: { id: existing.id, added: false, note: `already in dossier as ${existing.id}` } };
   }
-  let p = await readSource(state, url, citeUrl, supplied, provider, ncbi, question, { ...opts, repairs: existing?.id });
+  // A page a human check is known to have stopped, or one held as a digest: the
+  // text is in hand, and asking the site again could only meet the check again.
+  const known =
+    notedCheck(url, state.manifest.notes) ?? (existing && notedCheck(existing.url, state.manifest.notes)) ?? (weak === "a digest" ? weak : undefined);
+  let p =
+    opts.agentText && known
+      ? hostRead(citeUrl, opts, question)
+      : await readSource(state, url, citeUrl, supplied, provider, ncbi, question, { ...opts, repairs: existing?.id });
   // The text read may name the paper (an E-utilities record's DOI and PMID):
   // the same paper banked under another address is the same source.
   if (p.ok && !existing) {
@@ -554,6 +586,28 @@ async function prepareSource(
     replaces: existing,
     note: `repaired ${existing.id}: it was ${weak}, it now holds the text${p.raw.meta?.textVia ? ` read from ${p.raw.meta.textVia}` : ""}.`,
   };
+}
+
+// The text of a page the HOST agent read itself (`ingest --text`), as a source.
+// It gets no more trust than a fetched page: the same wall check and the same
+// limits, and its markup, scripts and hidden parts go the way a page's do.
+function hostRead(citeUrl: string, opts: { agentText?: string; readAs?: ReadAs; title?: string; backend?: BackendKind }, question: string): PrepareResult {
+  const given = opts.agentText ?? "";
+  const html = /^\s*(?:<!doctype html|<html[\s>])/i.test(given);
+  const text = (html ? htmlToText(extractMainHtml(given)) : given).trim();
+  const unusable = unusableHostText(text);
+  if (unusable) return { ok: false, result: { id: "", added: false, note: `the text given for ${citeUrl} was refused: ${unusable}` } };
+  const backend: BackendKind = opts.backend ?? "host";
+  const raw: RawSource = {
+    url: citeUrl,
+    title: givenTitle(opts.title) || titleFromText(text) || citeUrl,
+    backend,
+    score: 0,
+    snippet: bestExcerpt(text, question),
+    text,
+    meta: hostMeta(opts.readAs),
+  };
+  return { ok: true, raw, backend, text, question };
 }
 
 /**
@@ -604,6 +658,9 @@ async function readSource(
     rescues?: { left: number };
     repairs?: string;
     agentText?: string;
+    readAs?: ReadAs;
+    /** `ingest --text`: the text of a page a human check stopped, not a hit's fallback. */
+    hostRead?: boolean;
     harnessUse?: string[];
     harnessBudget?: { left: number };
   },
@@ -751,12 +808,22 @@ async function readSource(
   // handed back its fetch tool's raw output.
   if (!text?.trim() || wall) {
     const readable = (t: string | undefined): t is string => !!t?.trim() && usefulChars(t) >= MIN_USEFUL_CHARS && !looksLikeWall(t);
-    if (readable(opts.agentText)) {
+    // `ingest --text` is for a human check, never a way around a sign-in page, a
+    // paywall or a dead link. A refusal the notes do not explain (a bare 403 with
+    // no browser to say more) gets the benefit of the doubt.
+    const refusal = `${fetched.note ?? ""} ${wall ?? ""}`;
+    const notACheck =
+      opts.hostRead &&
+      !humanCheckIn({ note: refusal }) &&
+      (![403, 429, 503].includes(fetched.status) || /\b(?:log-?in|sign-?in|subscri|paywall)/i.test(refusal));
+    if (notACheck) note = `--text is only for a page a human check stopped; this one was not (HTTP ${fetched.status}).`;
+    const handed = opts.hostRead && !notACheck ? hostRead(citeUrl, opts, question) : undefined;
+    if (handed) return handed;
+    if (!opts.hostRead && readable(opts.agentText)) {
       text = opts.agentText;
       wall = undefined;
       rendered = false;
-      meta.textVia = "agent";
-      meta.relayed = true;
+      Object.assign(meta, hostMeta(opts.readAs));
       note = `Used the page text the agent's own reader supplied for ${readUrl}: the built-in read was refused.`;
     } else if (opts.harnessUse?.length && worthAHarness(fetched.status, !!wall) && (opts.harnessBudget?.left ?? 0) > 0) {
       opts.harnessBudget!.left--;

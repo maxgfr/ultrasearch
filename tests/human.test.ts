@@ -527,10 +527,13 @@ describe("main() — human", () => {
     const hint = `2 page(s) need a human: ultrasearch human --run ${out}`;
     const g = await run(["gather", "--q", "rate limiting", "--backends", "host", "--web-results", web, "--out", out, "--browser", "fallback"]);
     expect(g.err).toContain(`  human:    ${hint}`);
-    // The web-search worklist comes first: each page, then how to fold a copy in.
+    // The page a human check stopped goes to the agent's own reader (human-check.ts);
+    // the other is worth another copy. Each is listed once, before the person.
     const search = "page(s) stopped at a wall or a human check — look for another copy with your web search first:";
-    expect(g.err).toContain(`  walled:   2 ${search}`);
-    expect(g.err).toMatch(/\n {12}S\d+ · "Rate limiting explained" · snippet only — cloudflare challenge · https:\/\/cf\.test\/rate-limits\n/);
+    expect(g.err).toContain("  check:    1 page(s) answered with a human check");
+    expect(g.err).toMatch(/\n {12}S\d+ · "Rate limiting explained" · challenge · https:\/\/cf\.test\/rate-limits\n/);
+    expect(g.err).toContain(`  walled:   1 ${search}`);
+    expect(g.err).toMatch(/\n {12}S\d+ · "Rate limiting explained" · ⛔ wall · https:\/\/walled\.test\/article\n/);
     expect(g.err).toContain(`ultrasearch ingest --run ${out} --web-results <copies.json>, each hit carrying "citeUrl": "<walled url>"`);
     expect(g.err.indexOf("  walled:")).toBeLessThan(g.err.indexOf("  human:"));
     const f = await run(["fetch", "--out", out, "--url", "https://walled.test/other"]);
@@ -555,12 +558,13 @@ describe("main() — human", () => {
     const i = await run(["ingest", "--run", out, "--urls", "https://cf.test/third", "--browser", "fallback"]);
     for (const r of [g, f, i]) {
       expect(r.err).not.toContain("stopped at a human check (a CAPTCHA");
-      expect(r.err).toContain("look for another copy with your web search first");
+      expect(r.err).toContain("answered with a human check");
+      expect(r.err).toContain("look for another copy with your web search");
     }
     expect(fetchPage.mock.calls.filter((c) => c[1]?.human)).toEqual([]);
     // A page fetch refused is not in the dossier, and is still worth a search.
-    expect(f.err).toMatch(/\n {2}not in the dossier · refused — challenge · https:\/\/cf\.test\/fresh\n/);
+    expect(f.err).toMatch(/\n {2}not in the dossier · challenge · https:\/\/cf\.test\/fresh\n/);
     expect(f.exit).toBe(1);
-    expect(i.err).toContain("not in the dossier · refused — challenge · https://cf.test/third");
+    expect(i.err).toContain("not in the dossier · challenge · https://cf.test/third");
   });
 });

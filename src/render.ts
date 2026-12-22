@@ -1,3 +1,4 @@
+import { readAsOf } from "./human-check.js";
 import { existsSync, readFileSync } from "node:fs";
 import { writeArtifact } from "./no-write.js";
 import { join } from "node:path";
@@ -463,6 +464,12 @@ function subQuestionsSection(manifest: Manifest, sources: Source[]): string {
   return `<section id="subquestions"><h1>Sub-questions</h1><ol class="subq">${items}</ol></section>`;
 }
 
+/** How a page another reader opened was read, for the reader of the report; undefined for a page fetched here. */
+function readNote(s: Source): string | undefined {
+  const as = readAsOf(s);
+  return as === "digest" ? "read as a digest (a model's summary of the page)" : as ? "read by the assistant, in the page's own words" : undefined;
+}
+
 function sourcesSection(sources: Source[], cited: Set<string>): string {
   // Only distinguish cited/uncited once at least one citation exists — a
   // pre-report render (empty `cited`) must not dim every source.
@@ -479,6 +486,9 @@ function sourcesSection(sources: Source[], cited: Set<string>): string {
           : s.fullText === false
             ? [`<span class="snippet-only" title="page fetch failed — snippet only">⚠ snippet only</span>`]
             : []),
+        ...(readNote(s)
+          ? [`<span class="snippet-only" title="another reader opened this page: it answered this tool with a human check or a wall">${readNote(s)}</span>`]
+          : []),
         ...(uncited ? [`<span class="chip-uncited" title="never cited by any report tier">uncited</span>`] : []),
       ].join(" · ");
       const cls = uncited ? ` class="s-uncited"` : "";
@@ -567,7 +577,7 @@ export function buildReportMarkdown(dirOrCtx: string | RenderContext): string {
     const cited = ctx.cited;
     const mark = cited.size > 0;
     for (const s of sources) {
-      const flag = s.wall ? " · ⛔ wall" : s.fullText === false ? " · ⚠ snippet only" : "";
+      const flag = (s.wall ? " · ⛔ wall" : s.fullText === false ? " · ⚠ snippet only" : "") + (readNote(s) ? ` · ${readNote(s)}` : "");
       const uncited = mark && !cited.has(s.id) ? " · uncited" : "";
       parts.push(`- **[${s.id}]** [${mdLinkText(s.title)}](${s.url}) — ${s.backend} · ${s.domain} · trust ${s.trust}${flag}${uncited}`);
     }

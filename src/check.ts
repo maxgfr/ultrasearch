@@ -1,3 +1,4 @@
+import { readAsOf } from "./human-check.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult, Manifest, Source, VerifyResult } from "./types.js";
@@ -457,8 +458,24 @@ export function runCheck(
     known.add(canonicalizeUrl(url));
     return true;
   };
+  // A digest holds a model's words, not the page's: it carries no quotation.
+  const isDigest = (id: string): boolean => readAsOf(bySourceId.get(id) ?? {}) === "digest";
   for (const a of analyses) {
-    if (!HARD_FILES.includes(a.file)) continue;
+    if (!HARD_FILES.includes(a.file)) {
+      // The other tiers are checked leniently, but the reader opens SUMMARY
+      // first: quotation marks resting on a digest are refused there too.
+      for (const u of a.units) {
+        for (const claim of u.kind === "text" ? [u.text] : u.items) {
+          const cited = unitSourceTokens(claim).filter((id) => ids.has(id));
+          if (u.noNumerals || !cited.some(isDigest)) continue;
+          const pages = cited.filter((id) => !isDigest(id)).map(evidenceFor);
+          if (pages.includes(null)) continue; // an unreadable extract is unknown, not absent
+          for (const quote of absentQuotes(claim, pages as Evidence[]))
+            quoteIssues.push({ file: a.file, claim: claim.trim().slice(0, 120), sourceIds: cited, quote: quote.slice(0, 200), digest: true });
+        }
+      }
+      continue;
+    }
     for (const u of a.units) {
       for (const claim of u.kind === "text" ? [u.text] : u.items) {
         const cited = unitSourceTokens(claim).filter((id) => ids.has(id));
@@ -474,14 +491,21 @@ export function runCheck(
         if (!texts.length) continue;
         const at = { file: a.file, claim: claim.trim().slice(0, 120), sourceIds: cited };
         for (const numeral of absentFigures(claim, texts)) numeralIssues.push({ ...at, numeral });
-        for (const quote of absentQuotes(claim, texts)) {
+        const pages = cited.filter((id) => !isDigest(id)).map(evidenceFor);
+        for (const quote of absentQuotes(
+          claim,
+          pages.filter((t): t is Evidence => t !== null),
+        )) {
+          // Only digests are left to carry it, unless a cited page could not be read (unknown, not absent).
+          const digest = cited.some(isDigest) && !pages.includes(null);
+          if (!digest && !absentQuotes(claim, texts).includes(quote)) continue;
           const foundIn = sources
             .filter((s) => {
-              const e = cited.includes(s.id) ? null : evidenceFor(s.id);
+              const e = cited.includes(s.id) || isDigest(s.id) ? null : evidenceFor(s.id);
               return e !== null && carriesQuote(e, quote);
             })
             .map((s) => s.id);
-          quoteIssues.push({ ...at, quote: quote.slice(0, 200), ...(foundIn.length ? { foundIn } : {}) });
+          quoteIssues.push({ ...at, quote: quote.slice(0, 200), ...(foundIn.length ? { foundIn } : {}), ...(digest ? { digest: true } : {}) });
         }
       }
     }
@@ -504,6 +528,10 @@ export function runCheck(
     const msg =
       `${quoteIssues.length} quotation(s) not found in the source(s) cited for them ` +
       `(e.g. "${eg.quote.slice(0, 80)}" cited to ${eg.sourceIds.join(", ")}${eg.foundIn ? `, but it is in ${eg.foundIn.join(", ")}` : ""}). ` +
+      (quoteIssues.some((q) => q.digest)
+        ? `${[...new Set(quoteIssues.filter((q) => q.digest).flatMap((q) => q.sourceIds.filter(isDigest)))].join(", ")} was read as a digest, a model's summary of the page: ` +
+          `it supports a claim, never a quotation. Paraphrase without quote marks, or ingest the page's own words (\`ingest --text … --as verbatim\`). `
+        : "") +
       `Copy the words from the extract, cite the source that carries them, or paraphrase without quote marks.`;
     if (manifest?.template === "verification") warnings.push(msg);
     else errors.push(msg);
