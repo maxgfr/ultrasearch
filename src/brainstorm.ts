@@ -1,8 +1,9 @@
 import { ensureDir, writeArtifact } from "./no-write.js";
 import { join } from "node:path";
-import type { BackendKind, GatherOptions, ModeName, RunContext } from "./types.js";
+import type { BackendKind, GatherOptions, ModeName, RunContext, Unanswered } from "./types.js";
 import { getMode } from "./modes/registry.js";
-import { runBackends } from "./backends/registry.js";
+import { partlyAnswered, runBackends, unanswered } from "./backends/registry.js";
+import { redactDeep } from "./redact.js";
 import { fuseSources } from "./gather.js";
 import { defaultRunDir } from "./gather.js";
 import { keywords, foldTerm, domainOf, extractIdentifiers } from "./util.js";
@@ -36,7 +37,7 @@ export interface BrainstormResult {
   question: string;
   mode: ModeName;
   dir: string;
-  probe: { backendsUsed: BackendKind[]; results: BrainstormProbeResult[]; notes: string[] };
+  probe: { backendsUsed: BackendKind[]; results: BrainstormProbeResult[]; notes: string[]; unanswered?: Unanswered[]; partial?: Unanswered[] };
   signals: BrainstormSignals;
   angles: BrainstormAngle[];
   candidateQuestions: { question: string; facet: string; rationale: string }[];
@@ -161,6 +162,7 @@ export async function runBrainstorm(options: GatherOptions): Promise<BrainstormR
   const ctx: RunContext = { question: options.question, mode, options: { ...options, perSource: 5 }, variants: [options.question] };
   const backendResults = await runBackends(backends, ctx);
   const notes = backendResults.flatMap((r) => r.notes);
+  const [silent, partial] = [unanswered(backendResults), partlyAnswered(backendResults)];
   const fused = fuseSources(backendResults.map((r) => r.items)).slice(0, PROBE_CAP);
   const results: BrainstormProbeResult[] = fused.map((s) => ({ title: s.title, url: s.url, domain: domainOf(s.url) }));
 
@@ -183,16 +185,23 @@ export async function runBrainstorm(options: GatherOptions): Promise<BrainstormR
     question: options.question,
     mode: options.mode,
     dir,
-    probe: { backendsUsed: backends, results, notes },
+    probe: {
+      backendsUsed: backends,
+      results,
+      notes,
+      ...(silent.length ? { unanswered: silent } : {}),
+      ...(partial.length ? { partial } : {}),
+    },
     signals,
     angles,
     candidateQuestions,
     userQuestions,
   };
   ensureDir(dir);
-  writeArtifact(join(dir, "BRAINSTORM.json"), JSON.stringify(result, null, 2));
-  writeArtifact(join(dir, "BRAINSTORM.md"), renderBrainstormMd(result));
-  return result;
+  const safe = redactDeep(result);
+  writeArtifact(join(dir, "BRAINSTORM.json"), JSON.stringify(safe, null, 2));
+  writeArtifact(join(dir, "BRAINSTORM.md"), renderBrainstormMd(safe));
+  return safe;
 }
 
 function renderBrainstormMd(r: BrainstormResult): string {

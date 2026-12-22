@@ -2,6 +2,7 @@ import type { Manifest, Source } from "./types.js";
 import { readDossier, readSourceText, writeSourceExtract, writeDossierIndex } from "./dossier.js";
 import { templateFor } from "./templates.js";
 import { deriveCitableUrl, isCitableUrl } from "./citable.js";
+import { redactUrl } from "./redact.js";
 import { canonicalizeUrl, domainOf, titleFromText, trustScore } from "./util.js";
 import { wallPattern } from "./walls.js";
 
@@ -211,7 +212,7 @@ function applyRelink(
   if (idx < 0) return { result: { id, relinked: false, note: `${id} is not in this dossier` } };
   const target = state.sources[idx]!;
 
-  const next = url.trim();
+  const next = redactUrl(url.trim());
   if (!isCitableUrl(next)) {
     return { result: { id, relinked: false, note: `${next} is not a citable page url — a citation must open in a browser` } };
   }

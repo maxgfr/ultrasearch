@@ -36,13 +36,13 @@ import type {
 import { parseWebResults } from "./backends/websearch.js";
 import { defaultRunDir, runGather, ignoredByExplicitBackends, type GatherResult } from "./gather.js";
 import { formatLookup, runLookup } from "./lookup.js";
-import { runBackends } from "./backends/registry.js";
+import { partlyAnswered, runBackends, unanswered } from "./backends/registry.js";
 import { getMode, listModes } from "./modes/registry.js";
 import { buildSource, readDossier, upgradeLegacyManifest } from "./dossier.js";
 import { extraFiles, extraSummaries } from "./extras.js";
 import { addSource, addSources, addFiles, type IngestResult } from "./enrich.js";
 import { loadRenderContext, writeHtml, writeReportMarkdown } from "./render.js";
-import { runCheck, formatCheckReport } from "./check.js";
+import { answerHasNoVerdicts, runCheck, formatCheckReport } from "./check.js";
 import { autoRelink, listIssues, relink } from "./relink.js";
 import { DROP_WHERE, type DropWhere, dropSources, formatDropReport } from "./drop.js";
 import { runPlan } from "./plan.js";
@@ -87,7 +87,8 @@ import { setDossierTemplate } from "./templates.js";
 import { withDossierLock } from "./dossier-lock.js";
 import { defaultRunOutside } from "./mcp/confine.js";
 import { resolveHarnesses } from "./harness.js";
-import { helpFor } from "./command-help.js";
+import { ACCEPTED_FLAGS, helpFor, PREVIEW_FLAG } from "./command-help.js";
+import { redactText, redactUrl, withRedactedOutput } from "./redact.js";
 
 // `--harnesses` for ingest / fetch: the other agent CLIs the wall rung may ask,
 // resolved once per command. Never under --stdout (those commands refuse it).
@@ -150,7 +151,8 @@ Commands:
   queries  Print the web search worklist: how many DISTINCT queries to run for
            this depth, the mode's angles, and some starting points. Run them in
            your own web search and pass the hits to gather --web-results.
-  search   Drill ONE backend and print ranked results (writes nothing).
+  search   Drill ONE backend and print ranked results (writes nothing). Exits 1
+           when it did not answer, or only in part.
   fetch    Ingest ONE URL into an existing dossier (alias: add-source). Prints
            the new source id (S#).
   ingest   Ingest MANY URLs into an existing dossier in a single process — the
@@ -174,9 +176,11 @@ Commands:
            --require-verify makes a missing/empty VERIFY.json a hard failure —
            the deep-tier exit gate; --min-sources <n> fails a too-thin dossier).
            A CITED source whose extract is a wall (cookie, consent, anti-bot)
-           always fails; one holding only a snippet warns (--fail-on-wall fails).
+           always fails, and so does one whose extract is missing; one holding
+           only a snippet warns (--fail-on-wall fails).
            --answer checks the text the user will read instead of the report
-           files: a link to a page of the dossier counts as its citation.
+           files: a link to a page of the dossier counts as its citation. The
+           verdicts are about the report, so it takes no --semantic.
   relink   Repair source CITATIONS in place (no re-fetch, no network). Bare, it
            rewrites every source whose own text names where it lives (canonical
            link, DOI, arXiv id, PMID) and then prints what it could not prove.
@@ -433,6 +437,10 @@ Grounding:
   like [S1], flagging your own knowledge as [M] or '> [model-hint]'. Then:
     ultrasearch render --run <dir>   # → index.html + index.md
     ultrasearch check  --run <dir>   # exit≠0 if a claim is ungrounded
+
+A flag that belongs to another command exits 2 before anything is read or
+changed. Tokens, signatures and passwords in a URL serve the read only: they are
+removed from every output and file.
 `;
 
 export const COMMANDS = new Set([
@@ -549,9 +557,9 @@ export const BOOL_FLAGS = new Set([
   "force",
 ]);
 
-function fail(message: string): never {
-  process.stderr.write(`ultrasearch: ${message}\n`);
-  process.exit(1);
+function fail(message: string, code = 1): never {
+  process.stderr.write(`ultrasearch: ${redactText(message)}\n`);
+  process.exit(code);
 }
 
 function oneOf<T extends string>(name: string, value: string, allowed: readonly T[]): T {
@@ -583,10 +591,15 @@ export type Parsed = CommandArgs;
 export function parseCli(argv: string[]): Parsed {
   let parsed: ParsedArgs;
   try {
-    parsed = parseArgs(argv, { commands: COMMANDS, valueFlags: VALUE_FLAGS, boolFlags: BOOL_FLAGS });
+    parsed = parseArgs(argv, { commands: COMMANDS, valueFlags: VALUE_FLAGS, boolFlags: BOOL_FLAGS, commandFlags: ACCEPTED_FLAGS });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
-    fail(e.message);
+    // A flag of another command is a wrong idea of what this one would do, a
+    // preview above all: exit 2, with nothing read, written or deleted.
+    const foreign = /^--([a-z-]+) does not apply to /.exec(e.message)?.[1];
+    if (!foreign) fail(e.message);
+    const preview = PREVIEW_FLAG[argv[0]!];
+    fail(`${e.message}. Nothing was done.${preview && ["dry-run", "list"].includes(foreign) ? ` To see what ${argv[0]} would do: --${preview}.` : ""}`, 2);
   }
   if (parsed.kind === "help") {
     process.stdout.write(helpFor(HELP, parsed.command));
@@ -788,19 +801,23 @@ export function gatherReport(r: GatherResult, options: GatherOptions): { lines: 
     // Never advertise a directory that --stdout deliberately did not create.
     options.stdout ? `  dossier:  --stdout — nothing written; the dossier is on stdout` : `  dossier:  ${r.dir}`,
   ];
-  const silent = (r.manifest.unanswered ?? []).map((u) => `  no answer: ${u.why}`);
+  const silent = [...(r.manifest.unanswered ?? []).map((u) => `  no answer: ${u.why}`), ...(r.manifest.partial ?? []).map((u) => `  partial:  ${u.why}`)];
   if (r.sources.length === 0) {
     // The recovery order follows the engine hierarchy: the agent's own web search
     // first (strongest index, no infra), the keyless engines second. Telling an
     // agent to re-roll the dice on a scraper before it has tried the tool in its
     // own hand is what made web search a last resort in the first place.
     const noLane = !options.webResults?.length;
+    // The pages of an earlier run are worth more than the failure of this one.
+    const nothing = r.kept
+      ? `  NOTHING READ — the dossier already in ${r.dir} was left as it was: ${r.kept.sources} source(s)${r.kept.question ? ` on "${r.kept.question}"` : ""}. This run added nothing to it. To go further`
+      : `  EMPTY DOSSIER — retrieval returned nothing usable. Do NOT write tiers over this${silent.length ? ", nor conclude that nothing exists: the engines above never answered" : ""}. Recover it`;
     return {
       exitCode: 1,
       lines: [
         ...head,
         ...silent,
-        `  EMPTY DOSSIER — retrieval returned nothing usable. Do NOT write tiers over this${silent.length ? ", nor conclude that nothing exists: the engines above never answered" : ""}. Recover it:`,
+        `${nothing}:`,
         noLane
           ? `    1. run YOUR OWN web search and feed it back: ultrasearch gather --q "…" --web-results <hits.json>`
           : `    1. widen the lane: more/other web search queries → a bigger --web-results, or --search full to fuse the keyless engines`,
@@ -993,6 +1010,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // the gate latched for the next invocation. The env var is ORed in by
   // isNoWrite(), so clearing the flag never overrides it.
   setNoWrite(p.bools.has("stdout"));
+  // `mcp` speaks its protocol on stdout: its handlers redact their own results.
+  await (p.command === "mcp" ? start(p) : withRedactedOutput(() => start(p)));
+}
+
+async function start(p: Parsed): Promise<void> {
   const refused = NO_WRITE_REFUSED[p.command];
   if (refused && isNoWrite()) {
     process.stderr.write(
@@ -1002,6 +1024,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     process.exitCode = 2;
     return;
   }
+
+  if (p.command === "check" && p.values.answer !== undefined && (p.bools.has("semantic") || p.bools.has("require-verify")))
+    fail(answerHasNoVerdicts(p.values.run ?? p.values.out ?? "<run>"), 2);
 
   // One writer per dossier across processes (src/dossier-lock.ts): held for the
   // whole command, because an id is allocated by a read at its start and a
@@ -1023,8 +1048,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 // command itself reads them, and the flag — if it has one — that makes the
 // command change nothing. A command absent from here writes no dossier index
 // (see src/dossier-lock.ts for why `plan`, `brainstorm` and `orchestrate` are).
-// Every boolean flag parses on every command, so the read-only flag is the
-// command's own: `drop --list` still drops, and still takes the lock.
 const DOSSIER_FLAGS: Record<string, { dir: readonly string[]; readOnly?: string }> = {
   gather: { dir: ["out"] },
   lookup: { dir: ["run", "out"] },
@@ -1087,7 +1110,7 @@ function sayWalled(dir: string, refused: HumanCandidate[]): void {
 
 /** A page this command was refused for a check, under its [S#] when the dossier holds it. */
 function pageRefused(dir: string, c: HumanCandidate): PageToRead {
-  const s = readDossier(dir).sources.find((x) => x.url === c.url);
+  const s = readDossier(dir).sources.find((x) => x.url === redactUrl(c.url));
   return { ...(s ? { id: s.id, title: s.title } : {}), url: c.url, check: humanCheckIn({ note: c.check }) ?? c.why };
 }
 
@@ -1168,7 +1191,7 @@ async function dispatch(p: Parsed): Promise<void> {
       // here, instead of in a window that closed seconds after it came up —
       // unless an agent's web search drove the run: it looks for another copy
       // first (the worklist gatherReport prints), and asks the person after.
-      if (!options.stdout) {
+      if (!options.stdout && !r.kept) {
         const handed = await handOffDuringRun(r.dir, {
           browser: options.browser ?? "off",
           firecrawl: options.firecrawl,
@@ -1186,7 +1209,7 @@ async function dispatch(p: Parsed): Promise<void> {
         return;
       }
       if (options.json) {
-        process.stdout.write(JSON.stringify({ dir: r.dir, manifest: r.manifest, ...summaries }, null, 2) + "\n");
+        process.stdout.write(JSON.stringify({ dir: r.dir, manifest: r.manifest, ...(r.kept ? { kept: r.kept } : {}), ...summaries }, null, 2) + "\n");
         process.exitCode = report.exitCode;
         return;
       }
@@ -1228,8 +1251,11 @@ async function dispatch(p: Parsed): Promise<void> {
       const ctx = { question: options.question, mode: getMode(options.mode), options, variants: [options.question] };
       const [res] = await runBackends([backend!], ctx);
       if (!res) return;
+      // Asked for one engine, a refusal is the result: said, and in the exit code.
+      const [refused] = [...unanswered([res]), ...partlyAnswered([res])];
+      if (refused) process.exitCode = 1;
       if (p.bools.has("json")) {
-        process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+        process.stdout.write(JSON.stringify({ ...res, ...(refused ? { [res.items.length ? "partial" : "unanswered"]: refused.why } : {}) }, null, 2) + "\n");
         return;
       }
       const out: string[] = [`# ${backend} — ${res.items.length} result(s) for "${options.question}"`, ""];
@@ -1241,6 +1267,7 @@ async function dispatch(p: Parsed): Promise<void> {
         out.push("");
       });
       for (const n of res.notes) out.push(`> ${n}`);
+      if (refused) say(`ultrasearch: ${res.items.length ? "partial results" : "no answer"} — ${refused.why}`);
       process.stdout.write(out.join("\n") + "\n");
       return;
     }
@@ -1444,6 +1471,8 @@ async function dispatch(p: Parsed): Promise<void> {
         out.push("  candidate refined questions:");
         for (const c of result.candidateQuestions) out.push(`    · ${c.question}`);
       }
+      for (const u of result.probe.unanswered ?? []) out.push(`  no answer: ${u.why}`);
+      for (const u of result.probe.partial ?? []) out.push(`  partial:  ${u.why}`);
       out.push("  ask the user:");
       for (const q of result.userQuestions) out.push(`    ? ${q}`);
       out.push(`  written: ${resolve(result.dir)}/BRAINSTORM.md`);
@@ -1493,8 +1522,15 @@ async function dispatch(p: Parsed): Promise<void> {
         mode,
         force: p.bools.has("force"),
       });
+      if (result.kept) process.exitCode = 1;
       if (p.bools.has("json")) {
-        process.stdout.write(JSON.stringify({ dir: result.dir, manifest: result.manifest }, null, 2) + "\n");
+        process.stdout.write(JSON.stringify({ dir: result.dir, manifest: result.manifest, ...(result.kept ? { kept: result.kept } : {}) }, null, 2) + "\n");
+        return;
+      }
+      if (result.kept) {
+        say(
+          `ultrasearch: the sub-dossiers hold no page that was read — the master in ${result.dir} was left as it was (${result.kept.sources} source(s)). Gather again, then merge.`,
+        );
         return;
       }
       // The gate follows the master's recorded depth: only a deep (route D)
@@ -1541,7 +1577,7 @@ async function dispatch(p: Parsed): Promise<void> {
         searchFirst: true,
         ...(refused ? { refused: [refused] } : {}),
       });
-      const mine = handed.find((h) => h.url === url && (h.outcome === "added" || h.outcome === "repaired"));
+      const mine = handed.find((h) => (h.url === url || h.url === redactUrl(url)) && (h.outcome === "added" || h.outcome === "repaired"));
       if (mine)
         r = { id: mine.id, added: true, ...(mine.outcome === "repaired" ? { repaired: true as const } : {}), ...(mine.note ? { note: mine.note } : {}) };
       if (p.bools.has("json")) {
@@ -1618,7 +1654,7 @@ async function dispatch(p: Parsed): Promise<void> {
         searchFirst: true,
       });
       const results = [...(web?.results ?? []), ...(local?.results ?? [])].map((o) => {
-        const h = handed.find((x) => x.url === o.url && (x.outcome === "added" || x.outcome === "repaired"));
+        const h = handed.find((x) => (x.url === o.url || x.url === redactUrl(o.url)) && (x.outcome === "added" || x.outcome === "repaired"));
         if (!h || o.added || o.repaired) return o;
         return {
           url: o.url,
@@ -1653,7 +1689,7 @@ async function dispatch(p: Parsed): Promise<void> {
       }
       sayWalled(
         resolve(dir),
-        refused.filter((c) => !handed.some((h) => h.url === c.url && (h.outcome === "added" || h.outcome === "repaired"))),
+        refused.filter((c) => !handed.some((h) => (h.url === c.url || h.url === redactUrl(c.url)) && (h.outcome === "added" || h.outcome === "repaired"))),
       );
       // Nothing added (or repaired) at all is a failed acquisition, not a quiet success.
       if (!r.added && !repaired) await exitClosed(1);
@@ -1670,6 +1706,7 @@ async function dispatch(p: Parsed): Promise<void> {
         offline: p.bools.has("offline"),
         force: p.bools.has("force"),
       });
+      if (r.unanswered) process.exitCode = 1;
       if (p.bools.has("json")) {
         process.stdout.write(JSON.stringify(r, null, 2) + "\n");
         return;
@@ -1680,6 +1717,7 @@ async function dispatch(p: Parsed): Promise<void> {
         r.offline
           ? `  offline:  parsed only — nothing looked up`
           : `  resolved: ${s.resolved} (${s.viaPubmed} PubMed, ${s.viaCrossref} Crossref) · unresolved: ${s.unresolved}`,
+        ...(r.unanswered ? [`  INCOMPLETE: ${r.unanswered.join(" ")} An unresolved reference may exist: run this again before calling it wrong.`] : []),
         ...(r.offline
           ? []
           : [

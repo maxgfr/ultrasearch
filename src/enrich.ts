@@ -3,7 +3,7 @@ import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isPartialExtract } from "./passages.js";
 import type { BackendKind, BrowserMode, Manifest, RawSource, ReadAs, Source, SourceMeta, WebSearchHit } from "./types.js";
-import { readDossier, readSourceText, buildSource, extendSourceExtract, writeSourceExtract, writeDossierIndex, maxSourceId } from "./dossier.js";
+import { heldText, readDossier, readSourceText, buildSource, extendSourceExtract, writeSourceExtract, writeDossierIndex, maxSourceId } from "./dossier.js";
 import { templateFor } from "./templates.js";
 import { annotateExtras } from "./extras.js";
 import { bestExcerpt, rescueViaWayback, looksLikePdfUrl, extractMainHtml, htmlToText, DEAD_LINK_STATUS } from "./backends/fetch.js";
@@ -11,6 +11,7 @@ import { extractPdf } from "./backends/pdf.js";
 import { extractDocument, docFormatForUrl, DOC_EXTENSIONS } from "./backends/doc.js";
 import { scrapeViaFirecrawl } from "./backends/firecrawl.js";
 import { cachedFetchAndExtract } from "./cache.js";
+import { redactRaw, redactUrl } from "./redact.js";
 import { BROWSER_RESCUE_CAP, rescuesEmptyRead, resolveBrowserRung } from "./browser.js";
 import { resolveProvider } from "./providers.js";
 import { addressedIdCount, deriveCitableUrl, isCitableUrl } from "./citable.js";
@@ -132,7 +133,9 @@ function remember(state: IngestState, s: Source, text: string): void {
 //
 // The extract stays a PER-SOURCE write on purpose — it is what makes a crashed
 // batch recoverable, and it is not the cost the batching removed.
-function commit(dir: string, state: IngestState, p: Prepared): EnrichResult {
+function commit(dir: string, state: IngestState, prepared: Prepared): EnrichResult {
+  const raw = redactRaw({ ...prepared.raw, text: prepared.text });
+  const p: Prepared = { ...prepared, raw, text: raw.text ?? "" };
   if (p.replaces) return repair(dir, state, p, p.replaces);
   if (p.extends) return extend(dir, state, p, p.extends);
   const id = `S${++state.maxId}`; // shares the S<n> scheme the grounding contract depends on
@@ -232,7 +235,7 @@ function noteCheck(state: IngestState, url: string, why: string | undefined): bo
   if (state.byCanon.has(urlIdentity(url)) || notedCheck(url, state.manifest.notes)) return false;
   const check = humanCheckIn({ note: why });
   if (!check) return false;
-  state.manifest = { ...state.manifest, notes: [...(state.manifest.notes ?? []), `Not read: ${url} — it answered with a human check (${check}).`] };
+  state.manifest = { ...state.manifest, notes: [...(state.manifest.notes ?? []), `Not read: ${redactUrl(url)} — it answered with a human check (${check}).`] };
   return true;
 }
 
@@ -397,7 +400,8 @@ async function prepareFile(stateOf: () => IngestState, abs: string, opts: { ques
   const question = opts.question ?? state.manifest.question;
 
   const existing = state.byCanon.get(urlIdentity(url));
-  if (existing) return { ok: false, result: { id: existing.id, added: false, note: `already in dossier as ${existing.id}` } };
+  const weak = existing && weakness(state.dir, existing);
+  if (existing && !weak) return { ok: false, result: { id: existing.id, added: false, note: `already in dossier as ${existing.id}` } };
 
   const bytes = readFileSync(abs);
   const name = basename(abs);
@@ -446,7 +450,8 @@ async function prepareFile(stateOf: () => IngestState, abs: string, opts: { ques
     text,
     ...(extractor ? { meta: { textVia: extractor } } : {}),
   };
-  return { ok: true, raw, backend: "file", text, question };
+  const repairs = existing ? { replaces: existing, note: `repaired ${existing.id}: it was ${weak}, it now holds the text of ${name}.` } : {};
+  return { ok: true, raw, backend: "file", text, question, ...repairs };
 }
 
 // Ingest a single URL into an existing dossier — the bridge for the agent's own
@@ -666,13 +671,9 @@ function givenTitle(t: string | undefined): string | undefined {
 function weakness(dir: string, s: Source): string | undefined {
   if (s.wall) return "a wall";
   if (s.fullText === false) return "snippet-only";
+  const text = heldText(dir, s);
+  if (text === undefined) return "without its text";
   // A dossier built before the wall flag existed: the extract's own wording.
-  let text = "";
-  try {
-    text = readSourceText(dir, s);
-  } catch {
-    return undefined;
-  }
   const worded = wallPattern(text);
   return worded ? `a ${worded}` : undefined;
 }
@@ -834,7 +835,7 @@ async function readSource(
   // before giving up, so an agent's own web search hit that has since rotted still
   // makes it into the dossier. The ORIGINAL url is kept as the source url.
   if (!text?.trim() && (DEAD_LINK_STATUS.has(fetched.status) || home)) {
-    const wb = await rescueViaWayback(readUrl, readOpts);
+    const wb = await rescueViaWayback(redactUrl(readUrl), readOpts);
     if (wb) {
       text = wb.text;
       title = title || wb.title;
@@ -870,7 +871,7 @@ async function readSource(
       opts.harnessBudget!.left--;
       const tried: string[] = [];
       for (const h of opts.harnessUse as HarnessName[]) {
-        const got = await readVia(h, readUrl);
+        const got = await readVia(h, redactUrl(readUrl));
         tried.push(got.note);
         if (got.status !== "read" || !readable(got.text)) continue;
         text = got.text;

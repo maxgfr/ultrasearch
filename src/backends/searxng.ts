@@ -1,5 +1,6 @@
 import type { Backend, BackendResult, RawSource } from "../types.js";
 import { httpGet, sleep, pageDelayMs } from "./fetch.js";
+import { cutShort } from "./paging.js";
 import { canonicalizeUrl, sinceEpochSeconds } from "../util.js";
 import { acceptLanguageHeader } from "../locale.js";
 import { searxngBase, searxngIsExplicit } from "../engine.js";
@@ -69,6 +70,7 @@ export const searxngBackend: Backend = async (ctx): Promise<BackendResult> => {
     ctx.options.lang ? `&language=${encodeURIComponent(ctx.options.lang)}` : ""
   }${timeRange ? `&time_range=${timeRange}` : ""}`;
   const seen = new Set<string>();
+  let cut: string | undefined;
   const found: { url: string; title: string; snippet: string }[] = [];
   // SearXNG answers 200 with an EMPTY result list when its own upstreams have
   // throttled it — it reports them in `unresponsive_engines` instead of failing.
@@ -90,6 +92,7 @@ export const searxngBackend: Backend = async (ctx): Promise<BackendResult> => {
           notes: [`SearXNG ${why} at ${base}. Skipping; consider your own web search.`],
         };
       }
+      cut = cutShort("SearXNG", p + 1, pages, r);
       break;
     }
     let data: any;
@@ -103,6 +106,7 @@ export const searxngBackend: Backend = async (ctx): Promise<BackendResult> => {
           notes: [`SearXNG at ${base} did not return JSON (the instance likely disables format=json).`],
         };
       }
+      cut = `SearXNG did not return JSON on page ${p + 1} of ${pages}: only the page(s) before it are here, not everything it found.`;
       break;
     }
     // `[["brave","Suspended: too many requests"],["duckduckgo","CAPTCHA"],…]`
@@ -143,7 +147,7 @@ export const searxngBackend: Backend = async (ctx): Promise<BackendResult> => {
     backend: "searxng",
     items,
     notes: items.length
-      ? [`SearXNG returned ${items.length} result(s).${blocked}`]
+      ? [`SearXNG returned ${items.length} result(s).${blocked}`, ...(cut ? [cut] : [])]
       : [
           throttled.length
             ? `SearXNG returned no results — its upstream engines are throttling this instance, which is transient.${blocked} The cascade fell through to the other engines; retry in a few minutes for SearXNG's own recall.`

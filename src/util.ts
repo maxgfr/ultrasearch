@@ -14,6 +14,7 @@ import type { BackendKind, Depth, RawSource } from "./types.js";
 // What remains below is the part that is genuinely ultrasearch's: identity and
 // trust keyed on ITS evidence model, query planning, and the dossier-shaped
 // helpers. The engine ranks; it does not know what a source is.
+import { redactUrl } from "./redact.js";
 import { canonicalizeUrl, keywords, normalizeDoi, rankedKeywords, arxivIdFromUrl, doiFromUrl } from "./engine.js";
 
 export {
@@ -96,7 +97,8 @@ export function titleFromText(text: string): string {
 // fetch: an encoded slash is not always a slash to a server, but two pages that
 // differ only by one are, in practice, the same page.
 export function urlIdentity(url: string): string {
-  const canon = canonicalizeUrl(url);
+  // Two links to one page that differ by a credential are one page.
+  const canon = canonicalizeUrl(redactUrl(url));
   let u: URL;
   try {
     u = new URL(canon);

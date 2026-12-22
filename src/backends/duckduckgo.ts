@@ -1,5 +1,6 @@
 import type { Backend, BackendResult, RawSource } from "../types.js";
 import { httpGet, sleep, pageDelayMs } from "./fetch.js";
+import { cutShort } from "./paging.js";
 import { canonicalizeUrl } from "../util.js";
 import { ddgRegion, acceptLanguageHeader } from "../locale.js";
 
@@ -41,6 +42,7 @@ export const duckduckgoBackend: Backend = async (ctx): Promise<BackendResult> =>
   const acceptLanguage = acceptLanguageHeader(ctx.options.lang, ctx.options.region);
   const perPage = ctx.options.perSource * 2;
   const seen = new Set<string>();
+  let cut: string | undefined;
   const found: { url: string; title: string; snippet: string }[] = [];
   // Paginate via the `s` start offset (DDG serves ~30 results/page). Accumulate
   // across pages, deduping by canonical URL, and STOP as soon as a page adds no
@@ -54,6 +56,7 @@ export const duckduckgoBackend: Backend = async (ctx): Promise<BackendResult> =>
     if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
       if (p === 0)
         return { backend: "duckduckgo", items: [], notes: [`DuckDuckGo blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      cut = cutShort("DuckDuckGo", p + 1, pages, r);
       break;
     }
     if (!r.ok || !r.body) {
@@ -62,7 +65,8 @@ export const duckduckgoBackend: Backend = async (ctx): Promise<BackendResult> =>
           r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status}) — consider your own web search` : `unreachable (status ${r.status})`;
         return { backend: "duckduckgo", items: [], notes: [`DuckDuckGo ${why}.`] };
       }
-      break; // a later page failed — keep what page 1 already returned
+      cut = cutShort("DuckDuckGo", p + 1, pages, r); // keep what the pages before it returned
+      break;
     }
     const before = found.length;
     for (const f of parseDdgPage(r.body, perPage)) {
@@ -87,6 +91,6 @@ export const duckduckgoBackend: Backend = async (ctx): Promise<BackendResult> =>
   return {
     backend: "duckduckgo",
     items,
-    notes: items.length ? [`DuckDuckGo returned ${items.length} result(s).`] : [`DuckDuckGo returned no results.`],
+    notes: items.length ? [`DuckDuckGo returned ${items.length} result(s).`, ...(cut ? [cut] : [])] : [`DuckDuckGo returned no results.`],
   };
 };

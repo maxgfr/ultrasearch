@@ -9,6 +9,8 @@ import { annotateExtras, writeExtras } from "./extras.js";
 import { focusedSnippet } from "./backends/fetch.js";
 import { localizedOutline, outlineLanguage } from "./outline.js";
 import { addPassages, selectSourcePassages } from "./passages.js";
+import { redactDeep, redactRaw, redactSource } from "./redact.js";
+import { shq } from "./util.js";
 
 // The grounding contract, inlined into DOSSIER.md so the model writing the
 // tiers has the rules in front of it. `check` enforces exactly this.
@@ -114,7 +116,8 @@ function withoutHandedText(meta: SourceMeta | undefined): SourceMeta | undefined
 }
 
 // Build a Source record (no file written) from a backend's RawSource.
-export function buildSource(rs: RawSource, id: string, builtAt: string, question: string): Source {
+export function buildSource(raw: RawSource, id: string, builtAt: string, question: string): Source {
+  const rs = redactRaw(raw);
   const text = rs.text ?? rs.snippet ?? "";
   const trust = trustScore(rs.url, rs.backend);
   // Structural signals, computed from the text we already hold and from how
@@ -177,12 +180,43 @@ export function extendSourceExtract(dir: string, s: Source, text: string, depth:
 // isn't where expected (a hand-written/legacy extract), fall back to the whole
 // file, then to the snippet, so a malformed extract never crashes a reader.
 export function readSourceText(dir: string, s: Source): string {
-  const p = join(dir, s.extract);
-  if (!existsSync(p)) return s.snippet ?? "";
-  const lines = readFileSync(p, "utf8").split("\n");
+  if (!existsSync(join(dir, s.extract))) return s.snippet ?? "";
+  return extractBody(dir, s) || s.snippet || "";
+}
+
+function extractBody(dir: string, s: Source): string {
+  const lines = readFileSync(join(dir, s.extract), "utf8").split("\n");
   const hasHeader = lines.length >= 3 && lines[0]!.startsWith("# ") && lines[1]!.startsWith("- url:") && lines[2]!.startsWith("- backend:");
-  const body = (hasHeader ? lines.slice(3) : lines).join("\n").trim();
-  return body || s.snippet || "";
+  return (hasHeader ? lines.slice(3) : lines).join("\n").trim();
+}
+
+/**
+ * The text on file for a source, or undefined when its extract is gone,
+ * unreadable or empty. What a gate reads: the snippet `readSourceText` falls
+ * back to is a search engine's line about the page, and a claim judged against
+ * it was judged against nothing.
+ */
+export function heldText(dir: string, s: Source): string | undefined {
+  try {
+    return extractBody(dir, s) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What to say, and to do, about cited sources whose text is gone. */
+export function missingText(dir: string, sources: Source[]): string {
+  const again = (s: Source): string =>
+    s.url.startsWith("file:")
+      ? `ultrasearch ingest --run ${shq(dir)} --files ${shq(decodeURIComponent(new URL(s.url).pathname))}`
+      : `ultrasearch fetch --out ${shq(dir)} --url ${shq(s.url)}`;
+  return (
+    `${sources.length} cited source(s) hold no text any more: ${sources
+      .slice(0, 5)
+      .map((s) => `${s.id} (${s.extract} is missing or empty)`)
+      .join(", ")}${sources.length > 5 ? ", …" : ""}. Nothing here can say whether they support what is cited to them. ` +
+    `Read each again, under the same id: ${sources.slice(0, 3).map(again).join(" ; ")}. Or cite another source.`
+  );
 }
 
 export interface DossierPaths {
@@ -196,6 +230,31 @@ export interface WriteDossierResult {
   dir: string;
   sources: Source[];
   paths: DossierPaths;
+  /** Set when nothing was written, so as not to lose what an earlier run had read. */
+  kept?: KeptDossier;
+}
+
+/** The dossier a failed run found in its directory, and left as it was. */
+export interface KeptDossier {
+  sources: number;
+  question: string;
+}
+
+// Every site down, or every page refused: the run has nothing to put in the
+// place of pages an earlier one did read. Writing it would also free their ids,
+// and the next `ingest` would then write another page over S1.
+function dossierToKeep(dir: string, rawSources: RawSource[]): KeptDossier | undefined {
+  if (isNoWrite() || rawSources.some((rs) => rs.fullText !== false) || !existsSync(join(dir, "sources.json"))) return undefined;
+  const held = readJson<Source[]>(join(dir, "sources.json"), "sources.json");
+  if (!Array.isArray(held) || !held.length) return undefined;
+  if (rawSources.length && !held.some((s) => s.fullText !== false)) return undefined;
+  let question = "";
+  try {
+    question = readJson<Manifest>(join(dir, "manifest.json"), "manifest.json").question ?? "";
+  } catch {
+    // Its sources are worth keeping without it.
+  }
+  return { sources: held.length, question };
 }
 
 // Persist one source's cleaned extract as sources/S#.md.
@@ -209,15 +268,21 @@ export function writeSourceExtract(dir: string, s: Source, text: string, depth: 
 // and codes.json track the index on every path that rewrites it: gather, merge,
 // ingest/fetch and relink alike. Shared by all of them, which used to hand-roll
 // their own copies of these writes and could drift.
-export function writeDossierIndex(dir: string, sources: Source[], manifest: Manifest, template: string): DossierPaths {
-  const sourcesJson = join(dir, "sources.json");
-  const dossierMd = join(dir, "DOSSIER.md");
-  const manifestJson = join(dir, "manifest.json");
+export function writeDossierIndex(dir: string, given: Source[], facts: Manifest, template: string): DossierPaths {
+  const { sourcesJson, dossierMd, manifestJson } = pathsOf(dir);
+  // The last gate before the disk: whatever noted a URL on the way here, it is
+  // stored without the credential it may carry (src/redact.ts).
+  const sources = given.map(redactSource);
+  const manifest = redactDeep(facts);
   writeArtifact(sourcesJson, JSON.stringify(sources, null, 2));
   writeArtifact(manifestJson, JSON.stringify(manifest, null, 2));
   const blocks = writeExtras(dir, sources, manifest);
   writeArtifact(dossierMd, renderDossierMarkdown(sources, manifest, template, blocks));
   return { dir, sourcesJson, dossierMd, manifestJson };
+}
+
+function pathsOf(dir: string): DossierPaths {
+  return { dir, sourcesJson: join(dir, "sources.json"), dossierMd: join(dir, "DOSSIER.md"), manifestJson: join(dir, "manifest.json") };
 }
 
 /** The two tiers a writer leaves in a dossier — what cites its [S#] ids. */
@@ -272,7 +337,13 @@ function removeOrphanExtracts(dir: string, sources: Source[]): void {
 // Persist a run's dossier: sources/S#.md (cleaned extracts) plus the three index
 // files. The tiered reports (SUMMARY/REPORT.md) are written by the model
 // afterward, then `render` + `check` run.
-export function writeDossier(dir: string, rawSources: RawSource[], manifest: Manifest, template: string): WriteDossierResult {
+//
+// A run that read nothing leaves the dossier an earlier one built as it is, and
+// says so (`kept`): a site that is down today must not cost yesterday's pages.
+export function writeDossier(dir: string, given: RawSource[], manifest: Manifest, template: string): WriteDossierResult {
+  const kept = dossierToKeep(dir, given);
+  if (kept) return { dir, sources: [], paths: pathsOf(dir), kept };
+  const rawSources = given.map(redactRaw);
   ensureDir(join(dir, "sources"));
 
   const sources: Source[] = rawSources.map((rs, i) => {
@@ -291,9 +362,7 @@ export function writeDossier(dir: string, rawSources: RawSource[], manifest: Man
 
   const m: Manifest = { ...manifest, sourceCount: sources.length };
   const paths = writeDossierIndex(dir, sources, m, template);
-  // After the index, so a crash in between leaves extra files, never missing
-  // ones. Not after a run that found nothing: a re-gather whose every backend
-  // failed must not also delete what the previous run had read.
+  // After the index, so a crash in between leaves extra files, never missing ones.
   if (sources.length) removeOrphanExtracts(dir, sources);
   return { dir, sources, paths };
 }
@@ -343,6 +412,13 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
     out.push(
       `> ⚠ **No answer from** ${manifest.unanswered.map((u) => u.backend).join(", ")} — ${manifest.unanswered.map((u) => u.why).join(" ")} ` +
         `What they hold on this question is UNKNOWN: never report it as "nothing found".`,
+    );
+    out.push("");
+  }
+  if (manifest.partial?.length) {
+    out.push(
+      `> ⚠ **Partial answer from** ${manifest.partial.map((u) => u.backend).join(", ")} — ${manifest.partial.map((u) => u.why).join(" ")} ` +
+        `Never report their list as complete.`,
     );
     out.push("");
   }
@@ -475,6 +551,8 @@ const canonicalKind = (b: BackendKind): BackendKind => (typeof b === "string" ? 
 export function upgradeLegacySources<T>(sources: T): T {
   if (Array.isArray(sources)) {
     for (const s of sources) if (s && typeof s === "object" && "backend" in s) s.backend = canonicalKind(s.backend);
+    // An earlier version stored a link with the credential it carried.
+    return sources.map(redactSource) as T;
   }
   return sources;
 }

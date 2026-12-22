@@ -1,6 +1,6 @@
 import type { Depth, Manifest, ModeName, Provenance, RawSource, Source } from "./types.js";
 import { ALL_DEPTHS, VERSION } from "./types.js";
-import { readDossier, readSourceText, RENUMBERS, reportsOverwritten, staleReportNote, writeDossier } from "./dossier.js";
+import { heldText, type KeptDossier, readDossier, RENUMBERS, reportsOverwritten, staleReportNote, writeDossier } from "./dossier.js";
 import { fuseSources, defaultRunDir } from "./gather.js";
 import { dedupeNearDuplicates, identityKey, slugify, RUN_SLUG } from "./util.js";
 import { templateFor } from "./templates.js";
@@ -19,9 +19,13 @@ export interface MergeResult {
   dir: string;
   sources: Source[];
   manifest: Manifest;
+  /** The sub-dossiers held no page: the master already in `dir` was left as it was. */
+  kept?: KeptDossier;
 }
 
-function toRawSource(s: Source, text: string): RawSource {
+function toRawSource(s: Source, held: string | undefined): RawSource {
+  // An extract that is gone leaves the snippet, and must not come out as a page that was read.
+  const text = held ?? s.snippet ?? "";
   return {
     url: s.url,
     title: s.title,
@@ -34,10 +38,15 @@ function toRawSource(s: Source, text: string): RawSource {
     // Carry the snippet-only quality flag into the master dossier so the
     // deep-research report (written against the master) still sees it. Only when
     // false, so full-text sources keep a byte-identical merged sources.json.
-    ...(s.fullText === false ? { fullText: false } : {}),
+    ...(s.fullText === false || held === undefined ? { fullText: false } : {}),
     ...(s.wall ? { wall: true } : {}),
     ...(s.offTopic ? { offTopic: true } : {}),
   };
+}
+
+function refusals(kind: "unanswered" | "partial", dossiers: { manifest: Manifest }[]): Pick<Manifest, "unanswered" | "partial"> {
+  const byBackend = new Map(dossiers.flatMap((d) => (d.manifest[kind] ?? []).map((u) => [u.backend, u] as const)));
+  return byBackend.size ? { [kind]: [...byBackend.values()] } : {};
 }
 
 // Union N sub-dossiers (one per deep-research sub-question) into a single master
@@ -62,7 +71,7 @@ export function runMerge(options: MergeOptions): MergeResult {
     const subQuestion = d.manifest.question;
     const list: RawSource[] = [];
     for (const s of d.sources) {
-      const raw = toRawSource(s, readSourceText(d.dir, s));
+      const raw = toRawSource(s, heldText(d.dir, s));
       list.push(raw);
       const key = identityKey(raw);
       const prov = provByKey.get(key) ?? [];
@@ -115,6 +124,9 @@ export function runMerge(options: MergeOptions): MergeResult {
     lang: dossiers[0]!.manifest.lang ?? "en",
     backends: [...new Set(dossiers.flatMap((d) => d.manifest.backends))],
     backendsUsed: [...new Set(dossiers.flatMap((d) => d.manifest.backendsUsed))],
+    // An engine that refused one sub-question left a hole in the master too.
+    ...refusals("unanswered", dossiers),
+    ...refusals("partial", dossiers),
     sourceCount: merged.length,
     maxSources: merged.length,
     builtAt,
@@ -136,6 +148,6 @@ export function runMerge(options: MergeOptions): MergeResult {
   };
 
   const dir = options.master ?? defaultRunDir(modeName, question);
-  const { sources } = writeDossier(dir, merged, manifest, templateFor(manifest));
-  return { dir, sources, manifest: { ...manifest, sourceCount: sources.length } };
+  const { sources, kept } = writeDossier(dir, merged, manifest, templateFor(manifest));
+  return { dir, sources, manifest: { ...manifest, sourceCount: sources.length }, ...(kept ? { kept } : {}) };
 }

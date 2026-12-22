@@ -65,6 +65,9 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 async function dossier(): Promise<Source[]> {
+  // From an empty directory each time: a gather that reads no page leaves the
+  // dossier of an earlier one, with the page a person got past, as it was.
+  rmSync(dir, { recursive: true, force: true });
   const urls = ["https://walled.test/article", CHALLENGED, "https://gone.test/page"];
   await runGather(
     makeCtx("rate limiting", {

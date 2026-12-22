@@ -112,10 +112,18 @@ extracts, so it costs no extra retrieval. See
   keyed by canonical URL **+ Accept-Language + extractor identity** so neither a
   locale nor an extractor is ever served the other's body, TTL-bounded,
   successes only, shared across the deep tier's fan-out gathers.
+- `redact.ts` — credentials in a URL (tokens, signatures, passwords, e-mail
+  addresses). They serve the read and are then removed, not masked: every other
+  byte of the link stays, so an ordinary link still opens. `cache.ts` keeps
+  such a page out of the disk cache; `dossier.ts` stores and reads clean links;
+  `withRedactedOutput` (`cli.ts`) and `callTool` (`mcp/`) cover what is printed.
 - `dossier.ts` — `writeDossier` / `writeDossierIndex` / `writeSourceExtract` /
   `readDossier` / `buildSource` / `nextSourceId` / `readJson` (guarded parse) and
   the DOSSIER.md renderer; the `CITATION_RULES` blocks (one for a normal run, one
   for a run that wrote nothing and therefore has no `check` gate to invoke).
+  `writeDossier` writes nothing when the new run read no page and the directory
+  holds one that did (`kept`). `heldText` is the one answer to "do we have this
+  source's text?": a missing or empty extract is undefined, never a pass.
 - `extras.ts` — the mode extras as ONE table (`EXTRAS: Record<ModeExtra,
   ExtraSpec>`): each declares the `files` it writes (what `--stdout` streams), an
   optional `annotate(text, source, manifest)` run while a source's full text is
@@ -159,6 +167,9 @@ extracts, so it costs no extra retrieval. See
   lists — and it COUNTS what it refuses rather than silently halving recall. The
   backend itself carries no text, so every hit is hydrated and wall-checked like
   any other candidate.
+- `backends/paging.ts` — `cutShort`: the note an engine leaves when a page after
+  the first is blocked or down. `partlyAnswered` (`registry.ts`) turns such notes
+  into `manifest.partial`, beside `unanswered`.
 - `queries.ts` — `planQueries`: the agent's web search worklist (how many distinct
   queries for the depth, plus the mode's `searchAngles`). The engine cannot run
   the agent's search tool, so the next best thing is saying precisely what to

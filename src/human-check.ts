@@ -15,6 +15,7 @@
 import { challengePage, looksLikeWall, usefulChars } from "./engine.js";
 import { readSourceText } from "./dossier.js";
 import type { Manifest, ReadAs, Source, SourceMeta } from "./types.js";
+import { redactUrl } from "./redact.js";
 import { shq } from "./util.js";
 
 // What the engine's notes and wall labels call a check. Not a sign-in wall, nor
@@ -49,7 +50,8 @@ export function mentions(note: string, url: string): boolean {
 
 /** The check the run's notes say stopped `url`, or undefined. */
 export function notedCheck(url: string, notes: readonly string[] | undefined): string | undefined {
-  for (const n of notes ?? []) if (mentions(n, url)) return humanCheckIn({ note: n }) ?? undefined;
+  const kept = redactUrl(url); // as the notes on disk name it
+  for (const n of notes ?? []) if (mentions(n, url) || mentions(n, kept)) return humanCheckIn({ note: n }) ?? undefined;
   return undefined;
 }
 

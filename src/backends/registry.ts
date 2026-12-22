@@ -164,6 +164,13 @@ const NO_ANSWER =
 // An optional helper that is off or not installed was not asked anything.
 const NOT_ASKED = /not running at|disabled \(/i;
 
+const refusal = (r: BackendResult): string | undefined =>
+  r.notes.find((note) => {
+    // A note may quote the query, whose words ("failed", "blocked") are not a verdict.
+    const said = note.replace(/"[^"]*"|`[^`]*`/g, "");
+    return NO_ANSWER.test(said) && !NOT_ASKED.test(said);
+  });
+
 /**
  * The backends of a run that did not answer. An engine that blocked the request
  * says nothing about the question, so a run must not present its silence as an
@@ -174,11 +181,22 @@ export function unanswered(results: BackendResult[]): Unanswered[] {
   const out = new Map<BackendKind, string>();
   for (const r of results) {
     if (answered.has(r.backend) || out.has(r.backend)) continue;
-    const why = r.notes.find((note) => {
-      // A note may quote the query, whose words ("failed", "blocked") are not a verdict.
-      const said = note.replace(/"[^"]*"|`[^`]*`/g, "");
-      return NO_ANSWER.test(said) && !NOT_ASKED.test(said);
-    });
+    const why = refusal(r);
+    if (why) out.set(r.backend, why);
+  }
+  return [...out].map(([backend, why]) => ({ backend, why }));
+}
+
+/**
+ * The backends that gave results AND were refused some of them: page 2 blocked,
+ * one wording of the question throttled, one of several sites down. What they
+ * returned is good; that it is all they hold is not.
+ */
+export function partlyAnswered(results: BackendResult[]): Unanswered[] {
+  const silent = new Set(unanswered(results).map((u) => u.backend));
+  const out = new Map<BackendKind, string>();
+  for (const r of results) {
+    const why = silent.has(r.backend) || out.has(r.backend) ? undefined : refusal(r);
     if (why) out.set(r.backend, why);
   }
   return [...out].map(([backend, why]) => ({ backend, why }));

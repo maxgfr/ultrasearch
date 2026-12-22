@@ -4,9 +4,9 @@
 
 | Code | Meaning |
 |---|---|
-| 0 | Done. Warnings may still be printed. |
-| 1 | `gather`: no source at all; the output says how to recover. `gather`, `merge`: the directory already holds a report (`--force` overrides). `check`, `verify --apply`: the report failed. `refcheck`: no readable reference list, or a directory it did not write. `drop`: an unknown `--id` (the others are dropped). Any command: a bad flag, or a directory locked too long by another process. |
-| 2 | A command that must write, under `--stdout`. `orchestrate`: no run directory, or a phase whose worklist does not exist. `render --stdout --no-md`: nothing to print. |
+| 0 | Done. Warnings may still be printed. `gather` with usable sources also exits 0 when an engine failed or answered only in part: read its `unanswered:` and `partial:` lines (`manifest.json` and `DOSSIER.md` keep them). |
+| 1 | `gather`: no source at all; the output says how to recover. `gather`, `merge`: nothing was read, so the dossier already in the directory was left as it was. `search`: the engine did not answer, or only in part; what it returned is still printed. `gather`, `merge`: the directory already holds a report (`--force` overrides). `check`, `verify --apply`: the report failed. `refcheck`: no readable reference list, a directory it did not write, or a registry that did not answer (`INCOMPLETE:`). `drop`: an unknown `--id` (the others are dropped). Any command: a bad flag, or a directory locked too long by another process. |
+| 2 | A flag that belongs to another command (`relink --dry-run`, `drop --list`): refused before anything is read or changed. `check --answer` with `--semantic` or `--require-verify`. A command that must write, under `--stdout`. `orchestrate`: no run directory, or a phase whose worklist does not exist. `render --stdout --no-md`: nothing to print. |
 
 ## Containers and helpers
 
@@ -84,7 +84,8 @@ Error messages say what to do. These cases are less obvious.
 |---|---|
 | Thin dossier every time | Too few pages handed over, or the question's own words missing from them. Search with the vocabulary of the subject. |
 | `--seed-domains` or `--rounds 2` did nothing | `--backends` cancels both. `--rounds 2` also needs `--search full`. |
-| `check --semantic` always fails | `verify` was never applied. |
+| `check --semantic` always fails | `verify` was never applied, or the report changed since. |
+| A stored link lacks its token | Access tokens, signatures, passwords and e-mail addresses in a URL are used for the read and never stored or printed. The other parameters stay. To read such a page again, give its full link again. |
 | Verdicts land on the wrong claims | Old `verdicts*.json` files are still in the directory. |
 | Firecrawl is up but not mentioned | Firecrawl Local shows `standing by` when no page needed it. |
 | Many unrelated papers | `drop --run <RUN> --where offtopic`. Numbers are never reused, so a report citing a dropped source fails. |

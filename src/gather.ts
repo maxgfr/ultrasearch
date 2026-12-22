@@ -19,12 +19,13 @@ import type {
   Source,
 } from "./types.js";
 import { getMode } from "./modes/registry.js";
-import { runBackends, unanswered } from "./backends/registry.js";
+import { partlyAnswered, runBackends, unanswered } from "./backends/registry.js";
 import { bestExcerpt, rescueViaWayback, DEAD_LINK_STATUS, type ExtractResult } from "./backends/fetch.js";
 import { scrapeViaFirecrawl } from "./backends/firecrawl.js";
 import { templateFor } from "./templates.js";
 import { docFormatForUrl } from "./backends/doc.js";
 import { cachedFetchAndExtract } from "./cache.js";
+import { redactDeep, redactUrl } from "./redact.js";
 import { buildMatcher, challengeUrl, firecrawlText, fuse, termCoverage, UNDER_COVERED_MIN, underCovered } from "./engine.js";
 import { firecrawlLocalTried, isWordedWall, looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars } from "./walls.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
@@ -122,7 +123,7 @@ const ABSTRACT_BACKENDS = new Set<string>(["crossref", "europepmc", "semanticsch
 import { ncbiDocument, readNcbiDocument, type NcbiDocument, type NcbiRead } from "./providers/ncbi.js";
 import { resolveProvider } from "./providers.js";
 import { acceptLanguageHeader } from "./locale.js";
-import { RENUMBERS, reportsOverwritten, staleReportNote, writeDossier } from "./dossier.js";
+import { type KeptDossier, RENUMBERS, reportsOverwritten, staleReportNote, writeDossier } from "./dossier.js";
 import { isNoWrite } from "./no-write.js";
 import { describeServices, firecrawlLocalStandingBy } from "./services.js";
 import { BROWSER_RESCUE_CAP, rescuesEmptyRead, resolveBrowserRung } from "./browser.js";
@@ -278,6 +279,8 @@ export interface GatherResult {
   dir: string;
   sources: Source[];
   manifest: Manifest;
+  /** This run read nothing, and `dir` holds a dossier that did: it was left as it was. */
+  kept?: KeptDossier;
 }
 
 const ENRICH_NUDGE =
@@ -911,7 +914,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
       // to the snippet. Capped per run; the ORIGINAL url stays the source url.
       if (!text && (DEAD_LINK_STATUS.has(res.status) || home || challenge) && waybackUsed < WAYBACK_CAP && !process.env.ULTRASEARCH_NO_WAYBACK) {
         waybackUsed++; // reserve the slot synchronously (before any await) so the cap holds under concurrency
-        const wb = await rescueViaWayback(it.url, extractOpts);
+        const wb = await rescueViaWayback(redactUrl(it.url), extractOpts);
         // An archived wall is still a wall: the archive keeps whatever the
         // crawler was served, challenge and apology pages included.
         if (wb && !looksLikeWall(wb.text)) {
@@ -1013,7 +1016,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
           harnessTried.add(key); // reserved before the await, like the browser rung
           harnessRescues++;
           for (const h of harnessUse) {
-            const got = await readVia(h, it.url);
+            const got = await readVia(h, redactUrl(it.url));
             hydrateNotes.push(got.note);
             if (got.status !== "read" || !got.text || usefulChars(got.text) < MIN_USEFUL_CHARS || looksLikeWall(got.text)) continue;
             text = got.text;
@@ -1251,6 +1254,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   // `--search max` puts it to work. Reporting 10 Firecrawl hits under a line
   // that names only marginalia is how a lane goes unnoticed.
   const silent = unanswered(results);
+  const partial = partlyAnswered(results);
   const enginesFused = [...new Set(backendsUsed.filter((b) => DISCOVERY.includes(b) || b === "host" || b === "firecrawl"))];
   const timings: Record<string, number> = {};
   for (const res of results) if (res.ms !== undefined) timings[res.backend] = (timings[res.backend] ?? 0) + res.ms;
@@ -1462,6 +1466,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
     backends,
     backendsUsed,
     ...(silent.length ? { unanswered: silent } : {}),
+    ...(partial.length ? { partial } : {}),
     ...(enginesFused.length ? { enginesFused } : {}),
     webSearch,
     searchProfile: profile,
@@ -1480,6 +1485,6 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
   };
 
   const dir = options.out ?? defaultRunDir(options.mode, options.question);
-  const { sources } = writeDossier(dir, merged, manifest, templateFor(manifest));
-  return { dir, sources, manifest: { ...manifest, sourceCount: sources.length } };
+  const { sources, kept } = writeDossier(dir, merged, manifest, templateFor(manifest));
+  return { dir, sources, manifest: redactDeep({ ...manifest, sourceCount: sources.length }), ...(kept ? { kept } : {}) };
 }

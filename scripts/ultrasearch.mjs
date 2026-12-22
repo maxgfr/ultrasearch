@@ -290,8 +290,8 @@ function* contentStreams(buf) {
   let previousEnd = 0;
   let m;
   while (budget > 0 && (m = re.exec(s))) {
-    const start = m.index + m[0].length;
-    const end = s.indexOf("endstream", start);
+    const start2 = m.index + m[0].length;
+    const end = s.indexOf("endstream", start2);
     if (end < 0) return;
     re.lastIndex = end + "endstream".length;
     const window = s.slice(Math.max(previousEnd, m.index - DICT_WINDOW), m.index);
@@ -301,7 +301,7 @@ function* contentStreams(buf) {
     let stop = end;
     if (s[stop - 1] === "\n") stop--;
     if (s[stop - 1] === "\r") stop--;
-    let data = buf.subarray(start, stop);
+    let data = buf.subarray(start2, stop);
     const filters = filtersOf(dict);
     if (filters) {
       for (const f of filters) {
@@ -316,7 +316,7 @@ function* contentStreams(buf) {
       }
     } else {
       const cap = Math.min(MAX_STREAM_BYTES, budget);
-      if (/~>\s*$/.test(s.slice(Math.max(start, stop - 8), stop))) {
+      if (/~>\s*$/.test(s.slice(Math.max(start2, stop - 8), stop))) {
         const decoded = ascii85Decode(data.toString("latin1"), cap);
         if (decoded === TOO_BIG) {
           budget -= cap;
@@ -1832,8 +1832,8 @@ var init_office = __esm({
         const buf = this.buf;
         const lh = e.localHeader;
         if (lh + 30 > buf.length || buf.readUInt32LE(lh) !== 67324752) throw new Refused("truncated or corrupt ZIP archive");
-        const start = lh + 30 + buf.readUInt16LE(lh + 26) + buf.readUInt16LE(lh + 28);
-        const end = start + e.compressedSize;
+        const start2 = lh + 30 + buf.readUInt16LE(lh + 26) + buf.readUInt16LE(lh + 28);
+        const end = start2 + e.compressedSize;
         if (end > buf.length) throw new Refused("truncated or corrupt ZIP archive");
         const cap = Math.min(MAX_ENTRY_BYTES, MAX_TOTAL_BYTES2 - this.inflated);
         const tooLarge = () => new Refused(
@@ -1843,10 +1843,10 @@ var init_office = __esm({
         let out;
         if (e.method === 0) {
           if (e.compressedSize > cap) throw tooLarge();
-          out = buf.subarray(start, end);
+          out = buf.subarray(start2, end);
         } else if (e.method === 8) {
           try {
-            out = inflateRawSync2(buf.subarray(start, end), { maxOutputLength: cap });
+            out = inflateRawSync2(buf.subarray(start2, end), { maxOutputLength: cap });
           } catch (err) {
             throw err.code === "ERR_BUFFER_TOO_LARGE" ? tooLarge() : new Refused("truncated or corrupt ZIP archive");
           }
@@ -2484,19 +2484,19 @@ function parseVtt(src, opts = {}) {
     const at = raw.findIndex((l) => TIMING.test(l));
     if (at < 0) continue;
     const m = TIMING.exec(raw[at]);
-    const start = seconds(m[1]);
+    const start2 = seconds(m[1]);
     const end = seconds(m[2]);
     const lines = raw.slice(at + 1).map(clean).filter(Boolean);
     const previous = shown;
     shown = lines;
-    if (end - start < MIN_CUE_S) continue;
+    if (end - start2 < MIN_CUE_S) continue;
     let fresh = lines;
     if (rolling) {
       fresh = lines.slice(repeatedLead(lines, previous));
       const last = previous[previous.length - 1];
       if (last && fresh[0]?.startsWith(`${last} `)) fresh = [fresh[0].slice(last.length + 1), ...fresh.slice(1)];
     }
-    if (fresh.length) out.push({ start, end, text: fresh.join(" ") });
+    if (fresh.length) out.push({ start: start2, end, text: fresh.join(" ") });
   }
   return out;
 }
@@ -3050,10 +3050,10 @@ function expandTokens(tokens, max = 8) {
     if (raw.length > MAX_KEYWORD_CHARS) continue;
     const canonical = foldTerm(raw);
     if (!canonical || byCanonical.has(canonical)) continue;
-    const plain2 = deaccent(raw.toLowerCase());
+    const plain22 = deaccent(raw.toLowerCase());
     const variants = [{ text: raw.toLowerCase(), kind: "original" }];
-    if (canonical !== plain2) variants.push({ text: canonical, kind: "folded" });
-    if (plain2.length > 4 && plain2.endsWith("ies")) variants.push({ text: plain2.slice(0, -1), kind: "folded" });
+    if (canonical !== plain22) variants.push({ text: canonical, kind: "folded" });
+    if (plain22.length > 4 && plain22.endsWith("ies")) variants.push({ text: plain22.slice(0, -1), kind: "folded" });
     for (const sub of subtokens(raw)) variants.push({ text: sub, kind: "subtoken" });
     byCanonical.set(canonical, { canonical, original: raw, variants });
   }
@@ -3150,11 +3150,11 @@ function atxTitle(line) {
   return title ? title.replace(MD_ESCAPE, "$1") : void 0;
 }
 function trimDashes(s) {
-  let start = 0;
+  let start2 = 0;
   let end = s.length;
-  while (start < end && s.charCodeAt(start) === 45) start++;
-  while (end > start && s.charCodeAt(end - 1) === 45) end--;
-  return s.slice(start, end);
+  while (start2 < end && s.charCodeAt(start2) === 45) start2++;
+  while (end > start2 && s.charCodeAt(end - 1) === 45) end--;
+  return s.slice(start2, end);
 }
 function slugify(input, opts = {}) {
   const max = opts.max ?? 120;
@@ -3458,7 +3458,7 @@ function doiFromUrl(url) {
   } catch {
     return void 0;
   }
-  const decode2 = (s) => {
+  const decode22 = (s) => {
     try {
       return decodeURIComponent(s);
     } catch {
@@ -3466,14 +3466,14 @@ function doiFromUrl(url) {
     }
   };
   if (/(^|\.)(dx\.)?doi\.org$/.test(host)) {
-    const doi2 = normalizeDoi(decode2(trimTrailing(path.replace(/^\/+/, ""), "/")));
+    const doi2 = normalizeDoi(decode22(trimTrailing(path.replace(/^\/+/, ""), "/")));
     return /^10\.\d{4,9}\//.test(doi2) ? doi2 : void 0;
   }
   const m = /\/doi(?:\/(?:abs|full|pdf|epdf|e?pub))?\/(10\.\d{4,9}\/[^\s?#]+)/i.exec(path);
-  if (m) return normalizeDoi(trimTrailing(decode2(m[1]), "/"));
+  if (m) return normalizeDoi(trimTrailing(decode22(m[1]), "/"));
   const loose = /(?:^|[/=])(10\.\d{4,9}\/[^\s?#&]+)/.exec(`${path}${search2}`);
   if (!loose) return void 0;
-  let doi = normalizeDoi(trimTrailing(decode2(loose[1]), "/")).replace(/\.pdf$/, "");
+  let doi = normalizeDoi(trimTrailing(decode22(loose[1]), "/")).replace(/\.pdf$/, "");
   if (doi.startsWith("10.1101/")) doi = doi.replace(/\.(?:full|abstract|supplementary-material|article-info|article-metrics)$/, "").replace(/v\d+$/, "");
   return doi;
 }
@@ -7275,7 +7275,7 @@ function markdownAgainst(html, base3, fullPage) {
 function withoutNul(html) {
   return html.includes(NUL) ? html.split(NUL).join("\uFFFD") : html;
 }
-function flank(marker, core, start, end) {
+function flank(marker, core, start2, end) {
   const link = core.includes("](");
   const movable = (i) => {
     const c = core[i];
@@ -7284,7 +7284,7 @@ function flank(marker, core, start, end) {
   };
   let from = 0;
   let to = core.length;
-  if (start) while (from < to && movable(from)) from++;
+  if (start2) while (from < to && movable(from)) from++;
   if (end) while (to > from && movable(to - 1)) to--;
   if (from === to) return core;
   return `${core.slice(0, from)}${marker}${core.slice(from, to)}${marker}${core.slice(to)}`;
@@ -7496,15 +7496,15 @@ var init_markdown2 = __esm({
       rule() {
         this.block(["***"]);
       }
-      openList(ordered, start) {
+      openList(ordered, start2) {
         const top = this.blocks[this.blocks.length - 1];
         if (top?.kind === "list" && top.items && this.blocks.length + 1 < MAX_BLOCK_DEPTH) this.blocks.push({ kind: "item", marker: top.last, first: false });
         if (!this.room()) return;
         const item = this.blocks[this.blocks.length - 1];
-        if (item?.kind === "item" && !item.first && (!ordered || start === 1)) this.needBlank = false;
+        if (item?.kind === "item" && !item.first && (!ordered || start2 === 1)) this.needBlank = false;
         const prev = this.closedList;
         const alt = prev !== void 0 && prev.depth === this.blocks.length && prev.ordered === ordered && prev.lines === this.lines.length && !prev.alt;
-        this.blocks.push({ kind: "list", ordered, alt, next: start, items: 0, last: "" });
+        this.blocks.push({ kind: "list", ordered, alt, next: start2, items: 0, last: "" });
       }
       closeList() {
         if (this.blockOverflow) {
@@ -7654,10 +7654,10 @@ var init_markdown2 = __esm({
           if (f.kind === "a" && markdown && !this.pendingSpace && this.parts[last]?.endsWith("!")) this.parts[last] = `${this.parts[last].slice(0, -1)}\\!`;
           const marker = f.kind === "em" ? "*" : f.kind === "strong" ? "**" : "";
           if (marker) {
-            const start = !this.pendingSpace && FLANK_WORD.test(this.parts[last]?.slice(-1) ?? "") && FLANK_PUNCT.test(core[0]);
-            if (start) markdown = flank(marker, core, true, false);
+            const start2 = !this.pendingSpace && FLANK_WORD.test(this.parts[last]?.slice(-1) ?? "") && FLANK_PUNCT.test(core[0]);
+            if (start2) markdown = flank(marker, core, true, false);
             this.push(markdown);
-            if (FLANK_PUNCT.test(core[core.length - 1])) this.flanked = { at: this.parts.length - 1, marker, core, start };
+            if (FLANK_PUNCT.test(core[core.length - 1])) this.flanked = { at: this.parts.length - 1, marker, core, start: start2 };
           } else this.push(markdown);
         }
         this.whitespace(trail);
@@ -9349,7 +9349,7 @@ function probeFirecrawl(base3, explicit = false) {
     }
   });
 }
-async function firecrawlReady(base3, opts = {}, start = () => autostartFirecrawlLocal(), upkeep = () => keepFirecrawlLocalCurrent()) {
+async function firecrawlReady(base3, opts = {}, start2 = () => autostartFirecrawlLocal(), upkeep = () => keepFirecrawlLocalCurrent()) {
   const explicit = firecrawlIsExplicit(opts);
   const mayStart = !explicit && opts.autostart !== false && base3 === FIRECRAWL_DEFAULT_BASE;
   if (await probeFirecrawl(base3, explicit)) {
@@ -9365,7 +9365,7 @@ async function firecrawlReady(base3, opts = {}, start = () => autostartFirecrawl
     return true;
   }
   if (!mayStart) return false;
-  const started = await start();
+  const started = await start2();
   if (!started.answered) return false;
   probeCache.forgetDown(`${base3}|${explicit}`);
   if (engineCache.get(base3)?.failedAt !== void 0) engineCache.delete(base3);
@@ -10215,8 +10215,8 @@ function dispositionFilename(header2) {
     }
   }
   if (name === void 0) {
-    const plain2 = /filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;]+))/i.exec(header2);
-    name = plain2 ? plain2[1]?.replace(/\\(.)/g, "$1") ?? plain2[2].trim() : void 0;
+    const plain22 = /filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;]+))/i.exec(header2);
+    name = plain22 ? plain22[1]?.replace(/\\(.)/g, "$1") ?? plain22[2].trim() : void 0;
   }
   return name?.split(/[\\/]/).pop() || void 0;
 }
@@ -10966,19 +10966,19 @@ function extractFromHtml(html, finalUrl, opts = {}) {
   };
 }
 function trimBlankLines(s) {
-  let start = 0;
+  let start2 = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
-    if (c === 10) start = i + 1;
+    if (c === 10) start2 = i + 1;
     else if (c !== 32 && c !== 9 && c !== 13) break;
   }
   let end = s.length;
-  for (let i = s.length - 1; i >= start; i--) {
+  for (let i = s.length - 1; i >= start2; i--) {
     const c = s.charCodeAt(i);
     if (c === 10) end = i + 1;
     else if (c !== 32 && c !== 9 && c !== 13) break;
   }
-  return start === 0 && end === s.length ? s : s.slice(start, end);
+  return start2 === 0 && end === s.length ? s : s.slice(start2, end);
 }
 async function rescueViaWayback(url, opts = {}) {
   if (opts.authorizeUrl || envFlag("NO_WAYBACK")) return void 0;
@@ -11066,16 +11066,16 @@ function focusedSnippet(text, question, opts = {}) {
   for (const s of sentences) for (const t of s.terms) df.set(t, (df.get(t) ?? 0) + 1);
   const weight = (t) => Math.log(1 + sentences.length / (df.get(t) ?? 0.5));
   let best;
-  for (let start2 = 0; start2 < sentences.length; start2++) {
-    if (!sentences[start2].terms.size) continue;
-    const section = sentences[start2].section;
+  for (let start22 = 0; start22 < sentences.length; start22++) {
+    if (!sentences[start22].terms.size) continue;
+    const section = sentences[start22].section;
     const held2 = /* @__PURE__ */ new Set();
     const inProse = /* @__PURE__ */ new Set();
     let prose = 0;
     let chars = 0;
-    for (let end2 = start2; end2 < sentences.length && end2 - start2 < maxSentences; end2++) {
+    for (let end2 = start22; end2 < sentences.length && end2 - start22 < maxSentences; end2++) {
       const s = sentences[end2];
-      if (s.section !== section || end2 > start2 && chars + s.text.length > maxChars) break;
+      if (s.section !== section || end2 > start22 && chars + s.text.length > maxChars) break;
       chars += s.text.length + 1;
       for (const t of s.terms) {
         held2.add(t);
@@ -11085,12 +11085,12 @@ function focusedSnippet(text, question, opts = {}) {
       for (const t of held2) score += inProse.has(t) ? weight(t) : weight(t) / 2;
       for (const t of headingTerms[section]) score += weight(t);
       if (s.prose) prose++;
-      if (!best || score > best.score + 1e-9 || Math.abs(score - best.score) <= 1e-9 && prose > best.prose) best = { start: start2, end: end2, score, prose };
+      if (!best || score > best.score + 1e-9 || Math.abs(score - best.score) <= 1e-9 && prose > best.prose) best = { start: start22, end: end2, score, prose };
     }
   }
-  const { start, end } = best ?? { start: 0, end: Math.min(sentences.length, maxSentences) - 1 };
+  const { start: start2, end } = best ?? { start: 0, end: Math.min(sentences.length, maxSentences) - 1 };
   const seen = /* @__PURE__ */ new Set();
-  const chosen = sentences.slice(start, end + 1).filter((s) => !seen.has(s.text) && seen.add(s.text));
+  const chosen = sentences.slice(start2, end + 1).filter((s) => !seen.has(s.text) && seen.add(s.text));
   const heading = nearestHeading(lines, chosen[0].line);
   let out = chosen.map((s) => s.text).join(" ");
   if (heading && !out.startsWith(heading)) out = `${heading} \u2014 ${out}`;
@@ -11941,17 +11941,17 @@ async function waitFor(session, cond, opts = {}) {
   const present = KEYS.filter((k) => k in cond);
   if (present.length !== 1) throw new TypeError(`invalid wait condition ${JSON.stringify(cond)}: give exactly one of ${KEYS.join(", ")}`);
   const { now, sleep: sleep2 } = browserDeps(opts.deps);
-  const start = now();
+  const start2 = now();
   const live = () => {
     if (opts.signal?.aborted) throw new WaitCancelledError();
   };
   if ("ms" in cond) {
-    for (let left = cond.ms; ; left = cond.ms - (now() - start)) {
+    for (let left = cond.ms; ; left = cond.ms - (now() - start2)) {
       live();
       if (left <= 0) break;
       await sleep2(Math.min(POLL_MS2, left));
     }
-    return { waitedMs: now() - start, matched: "ms" };
+    return { waitedMs: now() - start2, matched: "ms" };
   }
   const timeoutMs = opts.timeoutMs ?? ("clear" in cond ? CLEAR_TIMEOUT_MS : DEFAULT_TIMEOUT_MS3);
   const net = "idle" in cond ? await watchNetwork(session.page) : void 0;
@@ -11959,8 +11959,8 @@ async function waitFor(session, cond, opts = {}) {
     const check = checker(session.page, cond, now, net);
     for (; ; ) {
       live();
-      if (await check()) return { waitedMs: now() - start, matched: present[0] };
-      const elapsed = now() - start;
+      if (await check()) return { waitedMs: now() - start2, matched: present[0] };
+      const elapsed = now() - start2;
       if (elapsed >= timeoutMs) throw new WaitTimeoutError(cond, elapsed);
       await sleep2(Math.min(POLL_MS2, timeoutMs - elapsed));
     }
@@ -12202,8 +12202,8 @@ async function handOff(session, url, wall, challenged, human, deps, take, signal
   const tell = human.tell ?? ((m) => void process.stderr.write(`${m}
 `));
   const timeoutMs = human.timeoutMs ?? humanTimeoutMs();
-  const start = deps.now();
-  const left = () => timeoutMs - (deps.now() - start);
+  const start2 = deps.now();
+  const left = () => timeoutMs - (deps.now() - start2);
   const { cli, name } = brand();
   const restore = await session.showToHuman();
   tell(
@@ -12446,11 +12446,11 @@ function invocation(h, schema, work) {
   return { args: ["run", "--format", "json", "--archived"], env: { ...process.env, OPENCODE_CONFIG_CONTENT: OPENCODE_PERMISSIONS } };
 }
 function firstJsonObject(text) {
-  const start = text.indexOf("{");
+  const start2 = text.indexOf("{");
   const end = text.lastIndexOf("}");
-  if (start === -1 || end <= start) return void 0;
+  if (start2 === -1 || end <= start2) return void 0;
   try {
-    return JSON.parse(text.slice(start, end + 1));
+    return JSON.parse(text.slice(start2, end + 1));
   } catch {
     return void 0;
   }
@@ -14791,6 +14791,178 @@ import { tmpdir as tmpdir5 } from "os";
 // src/codes.ts
 import { join as join6 } from "path";
 
+// src/redact.ts
+var SECRET_NAMES = /* @__PURE__ */ new Set([
+  "pwd",
+  "pass",
+  "passwd",
+  "passphrase",
+  "secret",
+  "jwt",
+  "bearer",
+  "authorization",
+  "sig",
+  "hmac",
+  "otp",
+  "phpsessid",
+  "privatekey",
+  "secretkey",
+  "subscriptionkey",
+  "ocpapimsubscriptionkey",
+  "awsaccesskeyid",
+  "googleaccessid",
+  "keypairid",
+  "xamzcredential",
+  "xgoogcredential"
+]);
+var SECRET_ENDINGS = /(?:token|secret|password|apikey|accesskey|signature|sessionid|sessid)$/;
+var PAGING_TOKEN = /(?:page|continuation|cursor|sync|resume|resumption|next|xsec)token$/;
+var MAYBE_NAMES = /* @__PURE__ */ new Set(["key", "code", "auth", "session", "sid", "ticket", "policy", "credential", "credentials"]);
+var EMAIL_NAMES = /* @__PURE__ */ new Set(["email", "mail", "useremail", "emailaddress", "login", "user", "username"]);
+var PLACEHOLDER = /^(?:<.*>|\{.*\}|\[.*\]|\$\{?\w+\}?|%\w+%|x{3,}|\*{3,}|\.{3,}|…|(?:your|my|insert|enter|replace)[-_a-z]*|demo(?:[-_]?key)?|example|redacted)$/i;
+var decode2 = (s) => {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, " "));
+  } catch {
+    return s;
+  }
+};
+function looksGenerated(value) {
+  if (/^0x[0-9a-f]+$/i.test(value)) return false;
+  if (value.length >= 16 && /^(?:eyJ|AIza|sk-|pk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|ASIA|ya29\.)/.test(value)) return true;
+  if (/\/|\.[a-z]{2,4}$/i.test(value)) return false;
+  const run = value.split(/[^A-Za-z0-9]+/).reduce((longest, part) => part.length > longest.length ? part : longest, "");
+  return run.length >= 20 && /\d/.test(run) && /[A-Za-z]/.test(run);
+}
+function isSecret(rawName, rawValue) {
+  const value = decode2(rawValue).trim();
+  if (!value || PLACEHOLDER.test(value)) return false;
+  const name = decode2(rawName).toLowerCase().replace(/[-_.\s[\]]/g, "");
+  if (EMAIL_NAMES.has(name)) return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  if (MAYBE_NAMES.has(name)) return looksGenerated(value);
+  if (SECRET_NAMES.has(name)) return true;
+  if (!SECRET_ENDINGS.test(name) || PAGING_TOKEN.test(name)) return false;
+  return name !== "token" || !/^(?:[A-Za-z]{1,12}|\d{1,6}|0x[0-9a-f]+)$/i.test(value);
+}
+function cleanPairs(pairs, found) {
+  const kept = [];
+  for (const part of pairs.split("&")) {
+    const at = part.indexOf("=");
+    if (at < 1) {
+      kept.push(part);
+      continue;
+    }
+    const [name, value] = [part.slice(0, at), part.slice(at + 1)];
+    if (isSecret(name, value)) {
+      found.push(value);
+      continue;
+    }
+    const inner2 = decode2(value);
+    const cleaned = /^https?:\/\//i.test(inner2) ? clean2(inner2, found) : inner2;
+    kept.push(cleaned === inner2 ? part : `${name}=${encodeURIComponent(cleaned)}`);
+  }
+  return kept.join("&");
+}
+function clean2(url, found) {
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)?([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/is.exec(url);
+  if (!m) return url;
+  const [, scheme = "", authority = "", path = "", query = "", fragment = ""] = m;
+  let host = authority;
+  const userinfo = scheme ? /^([^@]*):([^@]*)@/.exec(authority) : null;
+  if (userinfo) {
+    if (userinfo[2]) found.push(userinfo[2]);
+    host = authority.slice(userinfo[0].length);
+  }
+  const cleanPath = path.replace(/;(?:jsessionid|phpsessid)=([^;/]*)/gi, (_, id) => {
+    if (id) found.push(id);
+    return "";
+  });
+  const q = query && cleanPairs(query.slice(1), found);
+  const route2 = fragment.slice(1, fragment.indexOf("?") + 1);
+  const f = fragment.includes("=") ? `${route2}${cleanPairs(fragment.slice(1 + route2.length), found)}` : fragment.slice(1);
+  const cleanQuery = query === "" || q === "" && query !== "?" ? "" : `?${q}`;
+  const cleanFragment = fragment === "" || f === "" && fragment !== "#" ? "" : `#${f}`;
+  return `${scheme}${host}${cleanPath}${cleanQuery}${cleanFragment}`;
+}
+function redactUrl(url) {
+  return typeof url === "string" ? clean2(url, []) : url;
+}
+function urlSecrets(url) {
+  if (typeof url !== "string") return [];
+  const found = [];
+  clean2(url, found);
+  return [...new Set(found.flatMap((v) => [v, decode2(v)]))].filter((v) => v.length >= 6).sort((a, b) => b.length - a.length);
+}
+function redactText(text) {
+  return text.replace(/\bhttps?:\/\/[^\s"'<>`\\]+/gi, (match) => {
+    const end = /[)\]}.,;:!?*]*$/.exec(match)[0];
+    return redactUrl(match.slice(0, match.length - end.length)) + end;
+  });
+}
+function withoutSecrets(text, secrets) {
+  return secrets.reduce((out, secret) => out.split(secret).join("[redacted]"), text);
+}
+function redactDeep(value) {
+  if (typeof value === "string") return redactText(value);
+  if (Array.isArray(value)) {
+    const next = value.map((v) => redactDeep(v));
+    return next.some((v, i) => v !== value[i]) ? next : value;
+  }
+  if (value && typeof value === "object") {
+    let changed = false;
+    const next = {};
+    for (const [k, v] of Object.entries(value)) {
+      next[k] = redactDeep(v);
+      if (next[k] !== v) changed = true;
+    }
+    return changed ? next : value;
+  }
+  return value;
+}
+function redactRaw(rs) {
+  const addresses2 = [rs.url, ...Object.values(rs.meta ?? {}).flat()].filter((v) => typeof v === "string" && /^https?:\/\//i.test(v));
+  const secrets = [...new Set(addresses2.flatMap(urlSecrets))];
+  if (!secrets.length) return rs;
+  return {
+    ...rs,
+    url: redactUrl(rs.url),
+    title: withoutSecrets(redactText(rs.title), secrets),
+    ...rs.snippet === void 0 ? {} : { snippet: withoutSecrets(rs.snippet, secrets) },
+    ...rs.text === void 0 ? {} : { text: withoutSecrets(rs.text, secrets) },
+    ...rs.meta ? { meta: redactDeep(rs.meta) } : {}
+  };
+}
+function redactSource(s) {
+  if (!s || typeof s !== "object") return s;
+  const url = redactUrl(s.url);
+  const meta = redactDeep(s.meta);
+  if (url === s.url && meta === s.meta) return s;
+  const secrets = urlSecrets(s.url);
+  return {
+    ...s,
+    url,
+    canonicalUrl: redactUrl(s.canonicalUrl),
+    title: withoutSecrets(redactText(s.title ?? ""), secrets),
+    snippet: withoutSecrets(s.snippet ?? "", secrets),
+    ...meta ? { meta } : {}
+  };
+}
+async function withRedactedOutput(fn) {
+  const streams = [process.stdout, process.stderr];
+  const own = streams.map((s) => s.write);
+  streams.forEach((s, i) => {
+    const write = own[i];
+    s.write = ((chunk, ...rest) => write.call(s, typeof chunk === "string" ? redactText(chunk) : chunk, ...rest));
+  });
+  try {
+    return await fn();
+  } finally {
+    streams.forEach((s, i) => {
+      s.write = own[i];
+    });
+  }
+}
+
 // src/util.ts
 function titleFromText(text) {
   const heading = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/m.exec(text.split(/\n\s*\n/)[0] ?? "");
@@ -14802,7 +14974,7 @@ function titleFromText(text) {
   return pick2.slice(0, 200) || text.trim().replace(/\s+/g, " ").slice(0, 200);
 }
 function urlIdentity(url) {
-  const canon = canonicalizeUrl(url);
+  const canon = canonicalizeUrl(redactUrl(url));
   let u;
   try {
     u = new URL(canon);
@@ -15338,10 +15510,10 @@ function sentenceAround(text, at, stops) {
     if (stops[mid] <= at) lo = mid + 1;
     else hi = mid;
   }
-  const start = lo > 0 ? stops[lo - 1] : 0;
+  const start2 = lo > 0 ? stops[lo - 1] : 0;
   const end = stops[lo] ?? text.length;
   const nextEnd = stops[lo + 1] ?? text.length;
-  return { here: text.slice(Math.max(start, at - 200), Math.min(end, at + 240)), next: text.slice(end, Math.min(nextEnd, end + 240)) };
+  return { here: text.slice(Math.max(start2, at - 200), Math.min(end, at + 240)), next: text.slice(end, Math.min(nextEnd, end + 240)) };
 }
 function mergeMention(a, b) {
   const out = { ...a };
@@ -15373,9 +15545,9 @@ var EXPIRED_LABEL = /^\s*(?:expiré(?:e|s|es)?|expired|abgelaufen|caducado|scadu
 function underExpiredHeading(text, at) {
   const before = text.slice(0, at);
   const lastHeading = before.lastIndexOf("\n#");
-  const start = lastHeading === -1 ? before.startsWith("#") ? 0 : -1 : lastHeading + 1;
-  if (start === -1) return false;
-  const line = text.slice(start, text.indexOf("\n", start) === -1 ? text.length : text.indexOf("\n", start));
+  const start2 = lastHeading === -1 ? before.startsWith("#") ? 0 : -1 : lastHeading + 1;
+  if (start2 === -1) return false;
+  const line = text.slice(start2, text.indexOf("\n", start2) === -1 ? text.length : text.indexOf("\n", start2));
   return EXPIRED_HEADING.test(line);
 }
 function labelledExpired(text, at) {
@@ -15389,8 +15561,8 @@ function extractCodes(text, opts) {
   const leads = [...text.matchAll(LEAD_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length, plural: /s$/i.test(m[0]) }));
   const anchors = leads.map((l) => ({ end: l.end, applied: !l.plural }));
   for (const m of text.matchAll(KEYWORD_RE)) {
-    const [start, end] = [m.index, m.index + m[0].length];
-    anchors.push({ end, applied: leads.some((l) => !l.plural && l.end > start && l.end <= end) });
+    const [start2, end] = [m.index, m.index + m[0].length];
+    anchors.push({ end, applied: leads.some((l) => !l.plural && l.end > start2 && l.end <= end) });
   }
   if (!anchors.length) return [];
   anchors.sort((a, b) => a.end - b.end);
@@ -15727,7 +15899,7 @@ function sharedText(texts) {
 import { join as join7 } from "path";
 
 // src/bibtex.ts
-function clean2(s) {
+function clean3(s) {
   return s.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
 }
 function bibKey(s, used) {
@@ -15750,13 +15922,13 @@ function toBibtex(sources) {
   const out = ["% Generated by ultrasearch \u2014 research mode", ""];
   for (const s of scholarly) {
     const key2 = bibKey(s, used);
-    const fields = [`  title = {${clean2(s.title)}}`];
-    if (s.meta?.authors?.length) fields.push(`  author = {${s.meta.authors.map(clean2).join(" and ")}}`);
+    const fields = [`  title = {${clean3(s.title)}}`];
+    if (s.meta?.authors?.length) fields.push(`  author = {${s.meta.authors.map(clean3).join(" and ")}}`);
     if (s.meta?.year) fields.push(`  year = {${s.meta.year}}`);
-    if (s.meta?.venue) fields.push(`  journal = {${clean2(String(s.meta.venue))}}`);
-    if (s.meta?.doi) fields.push(`  doi = {${clean2(String(s.meta.doi))}}`);
+    if (s.meta?.venue) fields.push(`  journal = {${clean3(String(s.meta.venue))}}`);
+    if (s.meta?.doi) fields.push(`  doi = {${clean3(String(s.meta.doi))}}`);
     if (s.meta?.arxivId) {
-      fields.push(`  eprint = {${clean2(String(s.meta.arxivId))}}`);
+      fields.push(`  eprint = {${clean3(String(s.meta.arxivId))}}`);
       fields.push(`  archivePrefix = {arXiv}`);
     }
     if (s.url) fields.push(`  url = {${s.url.replace(/[{}]/g, (c) => c === "{" ? "%7B" : "%7D").replace(/\s+/g, "")}}`);
@@ -15918,10 +16090,10 @@ function sourceTextWithoutPassageLabels(text) {
     return !/^\[Source passage: characters \d+-\d+ of \d+\]$/.test(trimmed) && trimmed !== OMISSION_NOTICE;
   }).join("\n");
 }
-function windowEnd(text, start) {
-  const end = Math.min(text.length, start + 800);
+function windowEnd(text, start2) {
+  const end = Math.min(text.length, start2 + 800);
   if (end >= text.length) return end;
-  const from = start + 401;
+  const from = start2 + 401;
   const paragraph2 = text.slice(from, end + 1).lastIndexOf("\n");
   const sentence = text.slice(from, end + 2).lastIndexOf(". ");
   const boundary = Math.max(paragraph2, sentence);
@@ -15933,17 +16105,17 @@ var capOf = (depth) => depth === "deep" ? Infinity : depth === "standard" ? 8e3 
 function rankPassages(text, question, depth, held2 = []) {
   const matcher = buildMatcher(question);
   const candidates2 = [];
-  for (let start = 0; start < text.length; ) {
-    const end = windowEnd(text, start);
-    const score = matcher.matchLine(text.slice(start, end)).size;
+  for (let start2 = 0; start2 < text.length; ) {
+    const end = windowEnd(text, start2);
+    const score = matcher.matchLine(text.slice(start2, end)).size;
     if (score) {
-      let contextStart = Math.max(0, start - 160);
+      let contextStart = Math.max(0, start2 - 160);
       let contextEnd = Math.min(text.length, end + 160);
       if (contextStart > 0 && /[\uDC00-\uDFFF]/.test(text[contextStart]) && /[\uD800-\uDBFF]/.test(text[contextStart - 1])) contextStart--;
       if (contextEnd < text.length && /[\uD800-\uDBFF]/.test(text[contextEnd - 1]) && /[\uDC00-\uDFFF]/.test(text[contextEnd])) contextEnd++;
       candidates2.push({ start: contextStart, end: contextEnd, score });
     }
-    start = end;
+    start2 = end;
   }
   candidates2.sort((a, b) => b.score - a.score || a.start - b.start);
   const selected = [];
@@ -16049,7 +16221,8 @@ function withoutHandedText(meta) {
   const { agentText: _text, agentReadAs: _as, ...rest } = meta;
   return Object.keys(rest).length ? rest : void 0;
 }
-function buildSource(rs, id, builtAt, question) {
+function buildSource(raw, id, builtAt, question) {
+  const rs = redactRaw(raw);
   const text = rs.text ?? rs.snippet ?? "";
   const trust = trustScore(rs.url, rs.backend);
   const signals = sourceSignals({
@@ -16099,25 +16272,52 @@ function extendSourceExtract(dir, s, text, depth, question) {
   return more.added;
 }
 function readSourceText(dir, s) {
-  const p = join8(dir, s.extract);
-  if (!existsSync4(p)) return s.snippet ?? "";
-  const lines = readFileSync6(p, "utf8").split("\n");
+  if (!existsSync4(join8(dir, s.extract))) return s.snippet ?? "";
+  return extractBody(dir, s) || s.snippet || "";
+}
+function extractBody(dir, s) {
+  const lines = readFileSync6(join8(dir, s.extract), "utf8").split("\n");
   const hasHeader = lines.length >= 3 && lines[0].startsWith("# ") && lines[1].startsWith("- url:") && lines[2].startsWith("- backend:");
-  const body = (hasHeader ? lines.slice(3) : lines).join("\n").trim();
-  return body || s.snippet || "";
+  return (hasHeader ? lines.slice(3) : lines).join("\n").trim();
+}
+function heldText(dir, s) {
+  try {
+    return extractBody(dir, s) || void 0;
+  } catch {
+    return void 0;
+  }
+}
+function missingText(dir, sources) {
+  const again = (s) => s.url.startsWith("file:") ? `ultrasearch ingest --run ${shq(dir)} --files ${shq(decodeURIComponent(new URL(s.url).pathname))}` : `ultrasearch fetch --out ${shq(dir)} --url ${shq(s.url)}`;
+  return `${sources.length} cited source(s) hold no text any more: ${sources.slice(0, 5).map((s) => `${s.id} (${s.extract} is missing or empty)`).join(", ")}${sources.length > 5 ? ", \u2026" : ""}. Nothing here can say whether they support what is cited to them. Read each again, under the same id: ${sources.slice(0, 3).map(again).join(" ; ")}. Or cite another source.`;
+}
+function dossierToKeep(dir, rawSources) {
+  if (isNoWrite() || rawSources.some((rs) => rs.fullText !== false) || !existsSync4(join8(dir, "sources.json"))) return void 0;
+  const held2 = readJson3(join8(dir, "sources.json"), "sources.json");
+  if (!Array.isArray(held2) || !held2.length) return void 0;
+  if (rawSources.length && !held2.some((s) => s.fullText !== false)) return void 0;
+  let question = "";
+  try {
+    question = readJson3(join8(dir, "manifest.json"), "manifest.json").question ?? "";
+  } catch {
+  }
+  return { sources: held2.length, question };
 }
 function writeSourceExtract(dir, s, text, depth, question = "") {
   writeArtifact(join8(dir, s.extract), renderSourceExtract(s, text, depth, question));
 }
-function writeDossierIndex(dir, sources, manifest, template) {
-  const sourcesJson = join8(dir, "sources.json");
-  const dossierMd = join8(dir, "DOSSIER.md");
-  const manifestJson = join8(dir, "manifest.json");
+function writeDossierIndex(dir, given, facts, template) {
+  const { sourcesJson, dossierMd, manifestJson } = pathsOf(dir);
+  const sources = given.map(redactSource);
+  const manifest = redactDeep(facts);
   writeArtifact(sourcesJson, JSON.stringify(sources, null, 2));
   writeArtifact(manifestJson, JSON.stringify(manifest, null, 2));
   const blocks2 = writeExtras(dir, sources, manifest);
   writeArtifact(dossierMd, renderDossierMarkdown(sources, manifest, template, blocks2));
   return { dir, sourcesJson, dossierMd, manifestJson };
+}
+function pathsOf(dir) {
+  return { dir, sourcesJson: join8(dir, "sources.json"), dossierMd: join8(dir, "DOSSIER.md"), manifestJson: join8(dir, "manifest.json") };
 }
 var REPORT_FILES = ["REPORT.md", "SUMMARY.md"];
 function reportsOverwritten(dir, force, why, files = REPORT_FILES) {
@@ -16146,7 +16346,10 @@ function removeOrphanExtracts(dir, sources) {
     if (/^S\d+\.md$/.test(name) && !kept.has(`sources/${name}`)) unlinkSync3(join8(dir, "sources", name));
   }
 }
-function writeDossier(dir, rawSources, manifest, template) {
+function writeDossier(dir, given, manifest, template) {
+  const kept = dossierToKeep(dir, given);
+  if (kept) return { dir, sources: [], paths: pathsOf(dir), kept };
+  const rawSources = given.map(redactRaw);
   ensureDir(join8(dir, "sources"));
   const sources = rawSources.map((rs, i) => {
     const id = `S${i + 1}`;
@@ -16188,6 +16391,12 @@ function renderDossierMarkdown(sources, manifest, template, extraBlocks = []) {
   if (manifest.unanswered?.length) {
     out.push(
       `> \u26A0 **No answer from** ${manifest.unanswered.map((u) => u.backend).join(", ")} \u2014 ${manifest.unanswered.map((u) => u.why).join(" ")} What they hold on this question is UNKNOWN: never report it as "nothing found".`
+    );
+    out.push("");
+  }
+  if (manifest.partial?.length) {
+    out.push(
+      `> \u26A0 **Partial answer from** ${manifest.partial.map((u) => u.backend).join(", ")} \u2014 ${manifest.partial.map((u) => u.why).join(" ")} Never report their list as complete.`
     );
     out.push("");
   }
@@ -16276,6 +16485,7 @@ var canonicalKind = (b) => typeof b === "string" ? canonicalBackend(b) : b;
 function upgradeLegacySources(sources) {
   if (Array.isArray(sources)) {
     for (const s of sources) if (s && typeof s === "object" && "backend" in s) s.backend = canonicalKind(s.backend);
+    return sources.map(redactSource);
   }
   return sources;
 }
@@ -16317,7 +16527,8 @@ function mentions(note, url) {
   return false;
 }
 function notedCheck(url, notes) {
-  for (const n of notes ?? []) if (mentions(n, url)) return humanCheckIn({ note: n }) ?? void 0;
+  const kept = redactUrl(url);
+  for (const n of notes ?? []) if (mentions(n, url) || mentions(n, kept)) return humanCheckIn({ note: n }) ?? void 0;
   return void 0;
 }
 function checkBehind(dir, s, notes) {
@@ -16639,6 +16850,12 @@ function listModes() {
   return Object.values(MODES);
 }
 
+// src/backends/paging.ts
+function cutShort(engine, page, pages, r) {
+  const why = r.ok && r.body ? `blocked this client (HTTP ${r.status})` : r.status === 429 || r.status === 503 ? `rate-limited this client (HTTP ${r.status})` : `was unreachable (status ${r.status})`;
+  return `${engine} ${why} on page ${page} of ${pages}: only the page(s) before it are here, not everything it found.`;
+}
+
 // src/backends/searxng.ts
 function searxngTimeRange(since, nowMs = Date.now()) {
   const secs = sinceEpochSeconds(since);
@@ -16674,6 +16891,7 @@ var searxngBackend = async (ctx) => {
   const timeRange = searxngTimeRange(ctx.options.since);
   const base0 = `${base3}/search?q=${encodeURIComponent(ctx.question)}&format=json&safesearch=1${ctx.options.lang ? `&language=${encodeURIComponent(ctx.options.lang)}` : ""}${timeRange ? `&time_range=${timeRange}` : ""}`;
   const seen = /* @__PURE__ */ new Set();
+  let cut;
   const found = [];
   const suspended = /* @__PURE__ */ new Map();
   for (let p = 0; p < pages; p++) {
@@ -16688,6 +16906,7 @@ var searxngBackend = async (ctx) => {
           notes: [`SearXNG ${why} at ${base3}. Skipping; consider your own web search.`]
         };
       }
+      cut = cutShort("SearXNG", p + 1, pages, r);
       break;
     }
     let data;
@@ -16701,6 +16920,7 @@ var searxngBackend = async (ctx) => {
           notes: [`SearXNG at ${base3} did not return JSON (the instance likely disables format=json).`]
         };
       }
+      cut = `SearXNG did not return JSON on page ${p + 1} of ${pages}: only the page(s) before it are here, not everything it found.`;
       break;
     }
     for (const u of Array.isArray(data?.unresponsive_engines) ? data.unresponsive_engines : []) {
@@ -16732,7 +16952,7 @@ var searxngBackend = async (ctx) => {
   return {
     backend: "searxng",
     items,
-    notes: items.length ? [`SearXNG returned ${items.length} result(s).${blocked}`] : [
+    notes: items.length ? [`SearXNG returned ${items.length} result(s).${blocked}`, ...cut ? [cut] : []] : [
       throttled.length ? `SearXNG returned no results \u2014 its upstream engines are throttling this instance, which is transient.${blocked} The cascade fell through to the other engines; retry in a few minutes for SearXNG's own recall.` : `SearXNG returned no results.`
     ]
   };
@@ -16781,6 +17001,7 @@ var duckduckgoBackend = async (ctx) => {
   const acceptLanguage = acceptLanguageHeader(ctx.options.lang, ctx.options.region);
   const perPage = ctx.options.perSource * 2;
   const seen = /* @__PURE__ */ new Set();
+  let cut;
   const found = [];
   for (let p = 0; p < pages; p++) {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(ctx.question)}&kl=${encodeURIComponent(kl)}` + (p > 0 ? `&s=${p * 30}` : "");
@@ -16788,6 +17009,7 @@ var duckduckgoBackend = async (ctx) => {
     if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
       if (p === 0)
         return { backend: "duckduckgo", items: [], notes: [`DuckDuckGo blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      cut = cutShort("DuckDuckGo", p + 1, pages, r);
       break;
     }
     if (!r.ok || !r.body) {
@@ -16795,6 +17017,7 @@ var duckduckgoBackend = async (ctx) => {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status}) \u2014 consider your own web search` : `unreachable (status ${r.status})`;
         return { backend: "duckduckgo", items: [], notes: [`DuckDuckGo ${why}.`] };
       }
+      cut = cutShort("DuckDuckGo", p + 1, pages, r);
       break;
     }
     const before = found.length;
@@ -16818,7 +17041,7 @@ var duckduckgoBackend = async (ctx) => {
   return {
     backend: "duckduckgo",
     items,
-    notes: items.length ? [`DuckDuckGo returned ${items.length} result(s).`] : [`DuckDuckGo returned no results.`]
+    notes: items.length ? [`DuckDuckGo returned ${items.length} result(s).`, ...cut ? [cut] : []] : [`DuckDuckGo returned no results.`]
   };
 };
 
@@ -16843,6 +17066,7 @@ var ddgliteBackend = async (ctx) => {
   const acceptLanguage = acceptLanguageHeader(ctx.options.lang, ctx.options.region);
   const perPage = ctx.options.perSource * 2;
   const seen = /* @__PURE__ */ new Set();
+  let cut;
   const found = [];
   for (let p = 0; p < pages; p++) {
     const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(ctx.question)}&kl=${encodeURIComponent(kl)}` + (p > 0 ? `&s=${p * 30}` : "");
@@ -16850,6 +17074,7 @@ var ddgliteBackend = async (ctx) => {
     if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
       if (p === 0)
         return { backend: "ddglite", items: [], notes: [`DuckDuckGo Lite blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      cut = cutShort("DuckDuckGo Lite", p + 1, pages, r);
       break;
     }
     if (!r.ok || !r.body) {
@@ -16857,6 +17082,7 @@ var ddgliteBackend = async (ctx) => {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status})`;
         return { backend: "ddglite", items: [], notes: [`DuckDuckGo Lite ${why}.`] };
       }
+      cut = cutShort("DuckDuckGo Lite", p + 1, pages, r);
       break;
     }
     const before = found.length;
@@ -16880,7 +17106,7 @@ var ddgliteBackend = async (ctx) => {
   return {
     backend: "ddglite",
     items,
-    notes: items.length ? [`DuckDuckGo Lite returned ${items.length} result(s).`] : [`DuckDuckGo Lite returned no results.`]
+    notes: items.length ? [`DuckDuckGo Lite returned ${items.length} result(s).`, ...cut ? [cut] : []] : [`DuckDuckGo Lite returned no results.`]
   };
 };
 
@@ -16905,12 +17131,14 @@ var mojeekBackend = async (ctx) => {
   const acceptLanguage = acceptLanguageHeader(ctx.options.lang, ctx.options.region);
   const perPage = ctx.options.perSource * 2;
   const seen = /* @__PURE__ */ new Set();
+  let cut;
   const found = [];
   for (let p = 0; p < pages; p++) {
     const url = `https://www.mojeek.com/search?q=${encodeURIComponent(ctx.question)}` + (p > 0 ? `&s=${p * 10 + 1}` : "");
     const r = await httpGet(url, { accept: "text/html", acceptLanguage, timeoutMs: 12e3 });
     if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
       if (p === 0) return { backend: "mojeek", items: [], notes: [`Mojeek blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      cut = cutShort("Mojeek", p + 1, pages, r);
       break;
     }
     if (!r.ok || !r.body) {
@@ -16918,6 +17146,7 @@ var mojeekBackend = async (ctx) => {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status})`;
         return { backend: "mojeek", items: [], notes: [`Mojeek ${why}.`] };
       }
+      cut = cutShort("Mojeek", p + 1, pages, r);
       break;
     }
     const before = found.length;
@@ -16941,7 +17170,7 @@ var mojeekBackend = async (ctx) => {
   return {
     backend: "mojeek",
     items,
-    notes: items.length ? [`Mojeek returned ${items.length} result(s).`] : [`Mojeek returned no results.`]
+    notes: items.length ? [`Mojeek returned ${items.length} result(s).`, ...cut ? [cut] : []] : [`Mojeek returned no results.`]
   };
 };
 
@@ -17031,6 +17260,18 @@ var wikipediaBackend = async (ctx) => {
   if (disambigSkipped) notes.push(`Skipped ${disambigSkipped} disambiguation page(s).`);
   return { backend: "wikipedia", items, notes };
 };
+
+// src/cache.ts
+async function readPage(...[url, opts, enabled, ttlMs2]) {
+  const secrets = urlSecrets(url);
+  if (!secrets.length) return cachedFetchAndExtract(url, opts, enabled, ttlMs2);
+  const res = await cachedFetchAndExtract(url, opts, false);
+  return {
+    ...res,
+    ...res.text ? { text: withoutSecrets(res.text, secrets) } : {},
+    ...res.title ? { title: withoutSecrets(res.title, secrets) } : {}
+  };
+}
 
 // src/browser.ts
 var ENV = "ULTRASEARCH_BROWSER_FETCH";
@@ -17128,7 +17369,7 @@ var genericBackend = async (ctx) => {
     firecrawl: ctx.options.firecrawl,
     browser: ctx.options.browser ?? resolveBrowserRung().mode
   };
-  const fetched = await mapLimit(urls, ctx.options.concurrency ?? 6, (url) => cachedFetchAndExtract(url, extractOpts, !!ctx.options.cache));
+  const fetched = await mapLimit(urls, ctx.options.concurrency ?? 6, (url) => readPage(url, extractOpts, !!ctx.options.cache));
   const items = [];
   const notes = [];
   for (let i = 0; i < urls.length; i++) {
@@ -17732,8 +17973,8 @@ function studyText(study) {
   const desc = p.descriptionModule ?? {};
   const nctId = typeof id.nctId === "string" ? id.nctId : void 0;
   const title = cleanInline(String(id.briefTitle ?? id.officialTitle ?? nctId ?? "Untitled")) || "Untitled";
-  const start = status.startDateStruct?.date;
-  const year = start ? Number(String(start).slice(0, 4)) || void 0 : void 0;
+  const start2 = status.startDateStruct?.date;
+  const year = start2 ? Number(String(start2).slice(0, 4)) || void 0 : void 0;
   const sponsor = p.sponsorCollaboratorsModule?.leadSponsor?.name;
   const phases = Array.isArray(design.phases) ? design.phases.filter((x) => x && x !== "NA") : [];
   const lines = [`# ${title}`, ""];
@@ -17755,7 +17996,7 @@ function studyText(study) {
       Array.isArray(p.armsInterventionsModule?.interventions) ? p.armsInterventionsModule.interventions.map((i) => [i?.type ? titleCase(String(i.type)) : "", i?.name].filter(Boolean).join(": ")).join("; ") : void 0
     ],
     ["Lead sponsor", sponsor],
-    ["Start", start],
+    ["Start", start2],
     ["Primary completion", status.primaryCompletionDateStruct?.date],
     ["Results posted", study?.hasResults === true ? "yes" : study?.hasResults === false ? "no" : void 0]
   ];
@@ -17807,9 +18048,9 @@ var clinicaltrialsBackend = async (ctx) => {
 
 // src/walls.ts
 async function readPastCachedWall(url, opts, enabled) {
-  const res = await cachedFetchAndExtract(url, opts, enabled);
+  const res = await readPage(url, opts, enabled);
   if (!res.cached || !res.text?.trim() || !looksLikeWall(res.text)) return res;
-  return cachedFetchAndExtract(url, opts, false);
+  return readPage(url, opts, false);
 }
 async function firecrawlLocalTried(res, firecrawl) {
   if (res.documentType || !readFellShort({ status: res.status, text: res.text ?? "" })) return false;
@@ -18023,8 +18264,10 @@ var standardsBackend = async (ctx) => {
     add2(rfcSource(o, 40 - kept));
     kept++;
   }
-  const apiDown = !mdnResult.ok && !titleResult.ok && rfcHits.every((x) => x === null);
-  if (apiDown) notes.push("Standards backends (IETF datatracker + MDN) were unreachable.");
+  const rfcDown = bigram !== "" && !titleResult.ok;
+  if (!mdnResult.ok && (rfcDown || !bigram)) notes.push("Standards backends (IETF datatracker + MDN) were unreachable.");
+  else if (!mdnResult.ok) notes.push("MDN was unreachable: only RFCs were looked up.");
+  else if (rfcDown) notes.push("The IETF datatracker was unreachable: only MDN was looked up.");
   notes.push(items.length ? `Standards backend returned ${items.length} spec(s).` : "Standards backend found no matching specs.");
   return { backend: "standards", items, notes };
 };
@@ -18056,17 +18299,17 @@ function pepperSiteFor(lang, region) {
   const site = PEPPER_SITES[r];
   return site ? { region: r, site } : void 0;
 }
-function sliceJsonObject(text, start) {
+function sliceJsonObject(text, start2) {
   let depth = 0;
   let inStr = false;
-  for (let i = start; i < text.length; i++) {
+  for (let i = start2; i < text.length; i++) {
     const c = text[i];
     if (inStr) {
       if (c === "\\") i++;
       else if (c === '"') inStr = false;
     } else if (c === '"') inStr = true;
     else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) return text.slice(start, i + 1);
+    else if (c === "}" && --depth === 0) return text.slice(start2, i + 1);
   }
   return void 0;
 }
@@ -18457,15 +18700,25 @@ async function runBackends(kinds, ctx) {
 }
 var NO_ANSWER = /rate-limited|unreachable|not reachable|\bfailed\b|blocked this client|refusing automated|throttling this instance|not return JSON|not its JSON|not a feed|challenge page|markup changed|\bwall\b/i;
 var NOT_ASKED = /not running at|disabled \(/i;
+var refusal = (r) => r.notes.find((note) => {
+  const said = note.replace(/"[^"]*"|`[^`]*`/g, "");
+  return NO_ANSWER.test(said) && !NOT_ASKED.test(said);
+});
 function unanswered(results) {
   const answered2 = new Set(results.filter((r) => r.items.length).map((r) => r.backend));
   const out = /* @__PURE__ */ new Map();
   for (const r of results) {
     if (answered2.has(r.backend) || out.has(r.backend)) continue;
-    const why = r.notes.find((note) => {
-      const said = note.replace(/"[^"]*"|`[^`]*`/g, "");
-      return NO_ANSWER.test(said) && !NOT_ASKED.test(said);
-    });
+    const why = refusal(r);
+    if (why) out.set(r.backend, why);
+  }
+  return [...out].map(([backend, why]) => ({ backend, why }));
+}
+function partlyAnswered(results) {
+  const silent = new Set(unanswered(results).map((u) => u.backend));
+  const out = /* @__PURE__ */ new Map();
+  for (const r of results) {
+    const why = silent.has(r.backend) || out.has(r.backend) ? void 0 : refusal(r);
     if (why) out.set(r.backend, why);
   }
   return [...out].map(([backend, why]) => ({ backend, why }));
@@ -18611,8 +18864,8 @@ async function readEuropePmcRecord(pmcid) {
   const r = await apiGet(url);
   const hit = r.ok ? r.data?.resultList?.result?.[0] : void 0;
   if (!hit || String(hit.pmcid ?? "").toUpperCase() !== pmcid.toUpperCase()) return void 0;
-  const title = hit.title ? clean3(String(hit.title)) : void 0;
-  const abstract = hit.abstractText ? clean3(String(hit.abstractText)) : "";
+  const title = hit.title ? clean4(String(hit.title)) : void 0;
+  const abstract = hit.abstractText ? clean4(String(hit.abstractText)) : "";
   if (!title && !abstract) return void 0;
   const text = [title ? `# ${title}` : "", abstract ? `## Abstract
 
@@ -18624,7 +18877,7 @@ var DROP = ["table-wrap", "table", "disp-formula", "inline-formula", "mml:math",
 function inner(xml, tag2) {
   return xml.match(new RegExp(`<${tag2}\\b[^>]*>([\\s\\S]*?)</${tag2}>`, "i"))?.[1];
 }
-function clean3(s) {
+function clean4(s) {
   return decodeEntities(s.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").replace(/\s+([,.;:)\]])/g, "$1").replace(/([([])\s+/g, "$1").trim();
 }
 function blocks(xml) {
@@ -18632,33 +18885,33 @@ function blocks(xml) {
   for (const tag3 of DROP) x = x.replace(new RegExp(`<${tag3}\\b[^>]*>[\\s\\S]*?</${tag3}>`, "gi"), " ");
   const out = [];
   const emit = (kind2, raw) => {
-    const body = clean3(raw);
+    const body = clean4(raw);
     if (body) out.push(kind2 === "title" ? `## ${body}` : body);
   };
   const tag2 = /<(\/?)(title|p)\b[^>]*>/gi;
   let kind = "";
   let depth = 0;
-  let start = 0;
+  let start2 = 0;
   let m;
   while (m = tag2.exec(x)) {
     const name = m[2].toLowerCase();
     if (m[1] === "/") {
-      if (depth && name === kind && --depth === 0) emit(kind, x.slice(start, m.index));
+      if (depth && name === kind && --depth === 0) emit(kind, x.slice(start2, m.index));
     } else if (!m[0].endsWith("/>")) {
       if (!depth) {
         kind = name;
-        start = tag2.lastIndex;
+        start2 = tag2.lastIndex;
         depth = 1;
       } else if (name === kind) depth++;
     }
   }
-  if (depth) emit(kind, x.slice(start));
+  if (depth) emit(kind, x.slice(start2));
   return out;
 }
 function jatsToText(xml) {
   const front = inner(xml, "front") ?? xml;
   const titleXml = inner(inner(front, "title-group") ?? front, "article-title");
-  const title = titleXml ? clean3(titleXml) : void 0;
+  const title = titleXml ? clean4(titleXml) : void 0;
   const parts = [];
   if (title) parts.push(`# ${title}`);
   const abstract = inner(front, "abstract");
@@ -19414,7 +19667,7 @@ async function runGather(options) {
       }
       if (!text && (DEAD_LINK_STATUS.has(res.status) || home || challenge) && waybackUsed < WAYBACK_CAP && !process.env.ULTRASEARCH_NO_WAYBACK) {
         waybackUsed++;
-        const wb = await rescueViaWayback(it.url, extractOpts);
+        const wb = await rescueViaWayback(redactUrl(it.url), extractOpts);
         if (wb && !looksLikeWall(wb.text)) {
           text = wb.text;
           junk = void 0;
@@ -19441,7 +19694,7 @@ async function runGather(options) {
       if (!text && rescuesEmptyRead(res.status, browser) && !browserTried.has(key2) && browserRescues < BROWSER_RESCUE_CAP) {
         browserTried.add(key2);
         browserRescues++;
-        const rendered = await cachedFetchAndExtract(it.url, { ...extractOpts, browser: "always" }, !!options.cache);
+        const rendered = await readPage(it.url, { ...extractOpts, browser: "always" }, !!options.cache);
         if (rendered.extractor === "browser" && rendered.text?.trim() && !looksLikeWall(rendered.text)) {
           text = rendered.text;
           junk = void 0;
@@ -19471,7 +19724,7 @@ async function runGather(options) {
           harnessTried.add(key2);
           harnessRescues++;
           for (const h of harnessUse) {
-            const got = await readVia(h, it.url);
+            const got = await readVia(h, redactUrl(it.url));
             hydrateNotes.push(got.note);
             if (got.status !== "read" || !got.text || usefulChars(got.text) < MIN_USEFUL_CHARS || looksLikeWall(got.text)) continue;
             text = got.text;
@@ -19549,13 +19802,13 @@ ${text}` : text;
     const isDisambiguation = (it) => /^.{0,80}?\bmay (also )?refer to\b/i.test((it.text || "").trim());
     const floor2 = Math.min(RECALL_FLOORS[options.depth], options.maxSources ?? Number.POSITIVE_INFINITY);
     const matchedOf = (it) => isDisambiguation(it) ? [] : namesTheMerchant.has(it.url) ? [dealsMerchant, ...matchedByUrl.get(it.url) ?? []] : matchedByUrl.get(it.url) ?? [];
-    const { kept, dropped } = applyRelevanceFloor(withContent, matchedOf, bm25.queryTerms, floor2);
+    const { kept: kept2, dropped } = applyRelevanceFloor(withContent, matchedOf, bm25.queryTerms, floor2);
     const floorDropped = dropped.length;
     const alphaTerms = bm25.queryTerms.filter((t) => new RegExp("\\p{L}", "u").test(t));
     const pooled = new Set([...matchedByUrl.values()].flat());
     const shareTerms = alphaTerms.filter((t) => pooled.has(t));
     if (alphaTerms.length >= 2) {
-      for (const it of kept) {
+      for (const it of kept2) {
         const matched = (matchedByUrl.get(it.url) ?? []).filter((t) => new RegExp("\\p{L}", "u").test(t));
         const content = it.meta?.rank?.content ?? 0;
         const titled = new Set(bm25Tokenize(it.title ?? ""));
@@ -19566,13 +19819,13 @@ ${text}` : text;
         else delete it.offTopic;
       }
     }
-    const barely = options.mode === "clinical" ? barelyMatching(kept, options.question, floor2) : [];
-    if (barely.length) kept.splice(0, kept.length, ...kept.filter((it) => !barely.includes(it)));
-    const near = dedupeNearDuplicates(kept);
+    const barely = options.mode === "clinical" ? barelyMatching(kept2, options.question, floor2) : [];
+    if (barely.length) kept2.splice(0, kept2.length, ...kept2.filter((it) => !barely.includes(it)));
+    const near = dedupeNearDuplicates(kept2);
     const ordered = diversify(near.items, (it) => new Set(bm25Tokenize((it.text || it.snippet || "").slice(0, 2e4))));
     return {
       merged: ordered,
-      withContent: kept,
+      withContent: kept2,
       hydrateNotes,
       droppedDup,
       notFetched,
@@ -19608,6 +19861,7 @@ ${text}` : text;
   const merged2 = r.merged;
   const backendsUsed = [...new Set(results.filter((res) => res.items.length > 0).map((res) => res.backend))];
   const silent = unanswered(results);
+  const partial = partlyAnswered(results);
   const enginesFused = [...new Set(backendsUsed.filter((b) => DISCOVERY.includes(b) || b === "host" || b === "firecrawl"))];
   const timings = {};
   for (const res of results) if (res.ms !== void 0) timings[res.backend] = (timings[res.backend] ?? 0) + res.ms;
@@ -19732,6 +19986,7 @@ ${text}` : text;
     backends,
     backendsUsed,
     ...silent.length ? { unanswered: silent } : {},
+    ...partial.length ? { partial } : {},
     ...enginesFused.length ? { enginesFused } : {},
     webSearch,
     searchProfile: profile,
@@ -19749,8 +20004,8 @@ ${text}` : text;
     services
   };
   const dir = options.out ?? defaultRunDir(options.mode, options.question);
-  const { sources } = writeDossier(dir, merged2, manifest, templateFor(manifest));
-  return { dir, sources, manifest: { ...manifest, sourceCount: sources.length } };
+  const { sources, kept } = writeDossier(dir, merged2, manifest, templateFor(manifest));
+  return { dir, sources, manifest: redactDeep({ ...manifest, sourceCount: sources.length }), ...kept ? { kept } : {} };
 }
 
 // src/lookup.ts
@@ -19786,7 +20041,9 @@ function sourceKeys(dir, s) {
 function remember(state, s, text) {
   for (const k of identityKeys(s.url, s.meta, readFromEutils(s.meta?.textVia) ? text : void 0)) if (!state.byIdentity.has(k)) state.byIdentity.set(k, s);
 }
-function commit(dir, state, p) {
+function commit(dir, state, prepared) {
+  const raw = redactRaw({ ...prepared.raw, text: prepared.text });
+  const p = { ...prepared, raw, text: raw.text ?? "" };
   if (p.replaces) return repair(dir, state, p, p.replaces);
   if (p.extends) return extend(dir, state, p, p.extends);
   const id = `S${++state.maxId}`;
@@ -19844,7 +20101,7 @@ function noteCheck(state, url, why) {
   if (state.byCanon.has(urlIdentity(url)) || notedCheck(url, state.manifest.notes)) return false;
   const check = humanCheckIn({ note: why });
   if (!check) return false;
-  state.manifest = { ...state.manifest, notes: [...state.manifest.notes ?? [], `Not read: ${url} \u2014 it answered with a human check (${check}).`] };
+  state.manifest = { ...state.manifest, notes: [...state.manifest.notes ?? [], `Not read: ${redactUrl(url)} \u2014 it answered with a human check (${check}).`] };
   return true;
 }
 async function addSources(dir, hits, opts = {}) {
@@ -19932,7 +20189,8 @@ async function prepareFile(stateOf, abs, opts) {
   const state = stateOf();
   const question = opts.question ?? state.manifest.question;
   const existing = state.byCanon.get(urlIdentity(url));
-  if (existing) return { ok: false, result: { id: existing.id, added: false, note: `already in dossier as ${existing.id}` } };
+  const weak = existing && weakness(state.dir, existing);
+  if (existing && !weak) return { ok: false, result: { id: existing.id, added: false, note: `already in dossier as ${existing.id}` } };
   const bytes = readFileSync7(abs);
   const name = basename(abs);
   let text;
@@ -19974,7 +20232,8 @@ async function prepareFile(stateOf, abs, opts) {
     text,
     ...extractor ? { meta: { textVia: extractor } } : {}
   };
-  return { ok: true, raw, backend: "file", text, question };
+  const repairs = existing ? { replaces: existing, note: `repaired ${existing.id}: it was ${weak}, it now holds the text of ${name}.` } : {};
+  return { ok: true, raw, backend: "file", text, question, ...repairs };
 }
 async function addSource(dir, url, opts = {}) {
   const state = loadState(dir);
@@ -20085,12 +20344,8 @@ function givenTitle(t) {
 function weakness(dir, s) {
   if (s.wall) return "a wall";
   if (s.fullText === false) return "snippet-only";
-  let text = "";
-  try {
-    text = readSourceText(dir, s);
-  } catch {
-    return void 0;
-  }
+  const text = heldText(dir, s);
+  if (text === void 0) return "without its text";
   const worded = wallPattern(text);
   return worded ? `a ${worded}` : void 0;
 }
@@ -20168,7 +20423,7 @@ async function readSource(state, url, citeUrlIn, supplied, provider, ncbi, quest
   const rescues = opts.rescues ?? { left: BROWSER_RESCUE_CAP };
   if (!text?.trim() && rescuesEmptyRead(fetched.status, browser) && rescues.left > 0) {
     rescues.left--;
-    const page = await cachedFetchAndExtract(readUrl, { ...readOpts, browser: "always" }, !!opts.cache);
+    const page = await readPage(readUrl, { ...readOpts, browser: "always" }, !!opts.cache);
     if (page.extractor === "browser" && page.text?.trim() && !looksLikeWall(page.text)) {
       note = `Recovered ${readUrl} in a real browser \u2014 the built-in read was an empty HTTP ${fetched.status} answer.`;
       text = page.text;
@@ -20178,7 +20433,7 @@ async function readSource(state, url, citeUrlIn, supplied, provider, ncbi, quest
     }
   }
   if (!text?.trim() && (DEAD_LINK_STATUS.has(fetched.status) || home)) {
-    const wb = await rescueViaWayback(readUrl, readOpts);
+    const wb = await rescueViaWayback(redactUrl(readUrl), readOpts);
     if (wb) {
       text = wb.text;
       title = title || wb.title;
@@ -20189,8 +20444,8 @@ async function readSource(state, url, citeUrlIn, supplied, provider, ncbi, quest
   }
   if (!text?.trim() || wall) {
     const readable = (t) => !!t?.trim() && usefulChars(t) >= MIN_USEFUL_CHARS && !looksLikeWall(t);
-    const refusal = `${fetched.note ?? ""} ${wall ?? ""}`;
-    const notACheck = opts.hostRead && !humanCheckIn({ note: refusal }) && (![403, 429, 503].includes(fetched.status) || /\b(?:log-?in|sign-?in|subscri|paywall)/i.test(refusal));
+    const refusal2 = `${fetched.note ?? ""} ${wall ?? ""}`;
+    const notACheck = opts.hostRead && !humanCheckIn({ note: refusal2 }) && (![403, 429, 503].includes(fetched.status) || /\b(?:log-?in|sign-?in|subscri|paywall)/i.test(refusal2));
     if (notACheck) note = `--text is only for a page a human check stopped; this one was not (HTTP ${fetched.status}).`;
     const handed = opts.hostRead && !notACheck ? hostRead(citeUrl, opts, question) : void 0;
     if (handed) return handed;
@@ -20204,7 +20459,7 @@ async function readSource(state, url, citeUrlIn, supplied, provider, ncbi, quest
       opts.harnessBudget.left--;
       const tried = [];
       for (const h of opts.harnessUse) {
-        const got = await readVia(h, readUrl);
+        const got = await readVia(h, redactUrl(readUrl));
         tried.push(got.note);
         if (got.status !== "read" || !readable(got.text)) continue;
         text = got.text;
@@ -20288,17 +20543,17 @@ var ASKS_PRICE = /\b(?:price|prices|cost|costs|how much|cheapest|prix|co[uû]te?
 var FIGURE = /\d[\d.,\s]*(?:[€$£¥%]|(?:eur|usd|gbp|chf|percent|pour ?cent|prozent)\b)|[€$£¥]\s?\d|\b(?:19|20)\d{2}\b|\d[.,·]\d/gi;
 function windows(text, matches, bonusOf) {
   const out = [];
-  for (let start = 0; start < text.length; ) {
-    let end = Math.min(text.length, start + WINDOW);
+  for (let start2 = 0; start2 < text.length; ) {
+    let end = Math.min(text.length, start2 + WINDOW);
     if (end < text.length) {
-      const tail = text.slice(start + WINDOW / 2, end);
+      const tail = text.slice(start2 + WINDOW / 2, end);
       const cut = Math.max(tail.lastIndexOf("\n"), tail.lastIndexOf(". "), tail.lastIndexOf(" "));
-      if (cut >= 0) end = start + WINDOW / 2 + cut + 1;
+      if (cut >= 0) end = start2 + WINDOW / 2 + cut + 1;
       else if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
     }
-    const piece = text.slice(start, end);
-    if (piece.trim()) out.push({ start, end, terms: matches(piece), bonus: bonusOf(piece), place: 0 });
-    start = end;
+    const piece = text.slice(start2, end);
+    if (piece.trim()) out.push({ start: start2, end, terms: matches(piece), bonus: bonusOf(piece), place: 0 });
+    start2 = end;
   }
   return out;
 }
@@ -20468,14 +20723,14 @@ function noNumeralsMask(rawLines, code = codeMask(rawLines)) {
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i];
     if (code[i] || !NO_NUMERALS_RE.test(line)) continue;
-    let start = i;
+    let start2 = i;
     if (!line.replace(NO_NUMERALS_RE, "").trim()) {
-      start = i + 1;
-      while (start < rawLines.length && !rawLines[start].trim()) start++;
+      start2 = i + 1;
+      while (start2 < rawLines.length && !rawLines[start2].trim()) start2++;
     } else {
-      while (start > 0 && rawLines[start - 1].trim()) start--;
+      while (start2 > 0 && rawLines[start2 - 1].trim()) start2--;
     }
-    for (let j = start; j < rawLines.length && rawLines[j].trim(); j++) out[j] = true;
+    for (let j = start2; j < rawLines.length && rawLines[j].trim(); j++) out[j] = true;
   }
   return out;
 }
@@ -20813,7 +21068,7 @@ function loadRenderContext(dir) {
   for (const tier of TIERS) {
     const p = join18(dir, tier.file);
     if (!existsSync14(p)) continue;
-    const text = readFileSync15(p, "utf8");
+    const text = redactText(readFileSync15(p, "utf8"));
     tiers.push({ tier, text });
     for (const id of citedSourceIds(text)) cited.add(id);
   }
@@ -20826,7 +21081,7 @@ function readVerify(dir) {
   const p = join18(dir, "VERIFY.json");
   if (!existsSync14(p)) return void 0;
   try {
-    return JSON.parse(readFileSync15(p, "utf8"));
+    return redactDeep(JSON.parse(readFileSync15(p, "utf8")));
   } catch {
     return void 0;
   }
@@ -21192,7 +21447,7 @@ function buildWorklist(dir, opts = {}) {
   const textOf = (s) => {
     let t = textCache.get(s.id);
     if (t === void 0) {
-      t = readSourceText(dir, s);
+      t = heldText(dir, s) ?? "";
       textCache.set(s.id, t);
     }
     return t;
@@ -21223,7 +21478,7 @@ function buildWorklist(dir, opts = {}) {
           claimId,
           file,
           sourceId: id,
-          claim: claim.trim().slice(0, 400),
+          claim: redactText(claim.trim()).slice(0, 400),
           extractPath: s.extract,
           trust: s.trust,
           source: s,
@@ -21239,6 +21494,8 @@ function buildWorklist(dir, opts = {}) {
   const shards = opts.shards !== void 0 ? Math.max(1, Math.floor(opts.shards)) : void 0;
   const shard = shards !== void 0 ? Math.min(Math.max(0, Math.floor(opts.shard ?? 0)), shards - 1) : 0;
   const shaped = shards !== void 0 ? kept.slice().sort(cmp).filter((_, i) => i % shards === shard) : kept;
+  const lost = opts.keysOnly ? [] : [...new Set(shaped.map((p) => p.source))].filter((s) => !textOf(s));
+  if (lost.length) throw new Error(missingText(dir, lost));
   const emit = (p) => {
     if (opts.keysOnly) {
       return { claimId: p.claimId, file: p.file, sourceId: p.sourceId, claim: p.claim, extractPath: p.extractPath, extractDigest: "" };
@@ -21330,8 +21587,8 @@ function bindToWorklist(dir, verdicts, opts = {}) {
   let expected;
   try {
     expected = buildWorklist(dir, { maxVerify: UNCAPPED }).worklist.pairs;
-  } catch {
-    return { derivable: false, stale: [], unbound: [], bound: verdicts, expected: [] };
+  } catch (e) {
+    return { derivable: false, why: e.message, stale: [], unbound: [], bound: verdicts, expected: [] };
   }
   const byKey = new Map(expected.map((p) => [pairKey(p), p]));
   const saved = /* @__PURE__ */ new Map();
@@ -21387,6 +21644,7 @@ function applyVerdicts(dir, verdictsPath) {
     }
   }
   const binding = bindToWorklist(dir, [...merged2.values()]);
+  if (!binding.derivable) throw new Error(`the verdicts cannot be tied to what they judged: ${binding.why} (nothing was written)`);
   if (binding.stale.length) {
     throw new Error(
       `${binding.stale.length} verdict(s) judged text that has changed since the worklist was generated (${binding.stale.slice(0, 6).join(", ")}${binding.stale.length > 6 ? ", \u2026" : ""}): REPORT.md and/or the cited extract were edited after \`verify\`. Re-run \`verify\` and re-adjudicate the regenerated worklist, then \`verify --apply\` \u2014 a verdict cannot be transferred to text nobody judged (nothing was written).`
@@ -21493,14 +21751,51 @@ var GAP = [
   /^(?:je n['’](?:ai|y ai)|nous n['’]avons) pas (?:pu|trouvé|lu|ouvert|vérifié|confirmé|réussi)/i
 ];
 var RIDER = /["“”«»;:]|\d|\b(?:because|since|as|so|but|which|who|although|though|while|and|that|car|parce|puisque|mais|donc|qui|que|dont|alors|et)\b/i;
+var A_DOCUMENT = "(?! (?:review|report|page|table|summary|synthesis|brief|map|profile|file|pdf|document|section)s?\\b)";
 var ABOUT_EVIDENCE = [
-  /\b(?:find|found)\b.*?\b(?:evidence|proof|signs?|indications?|(?:links?|relationships?)(?= between| with)|associations?|correlations?|differences?|(?:side[- ]|adverse )?effects?|benefits?|harms?|risks?|dangers?|toxicity|(?:increase|reduction|improvement)s?(?= (?:in|of)\b))(?=[.!]?$| (?:of|for|in|between|with|to|from|on|against|or|among)\b)/i,
-  new RegExp("\\btrouv\xE9(?!\\p{L}).*?(?<!\\p{L})(?:preuves?|signes?|indices?|liens?(?= entre| avec)|associations?|corr\xE9lations?|diff\xE9rences?|effets?|b\xE9n\xE9fices?|risques?|dangers?|toxicit\xE9)(?!\\p{L})", "iu")
+  new RegExp(`\\b(?:find|found)\\b.*?\\b(?:evidence|proof)\\b${A_DOCUMENT}`, "i"),
+  /\b(?:find|found)\b.*?\b(?:signs?|indications?|support(?= for\b)|(?:links?|relationships?)(?= between| with)|associations?|correlations?|differences?|(?:side[- ]|adverse )?effects?|benefits?|harms?|risks?|dangers?|toxicity|efficacy|effectiveness|(?:increase|reduction|improvement)s?(?= (?:in|of)\b))(?=[.!]?$| (?:of|for|in|between|with|to|from|on|against|or|among|associated|linked|related|caused|due|attributable|reported|observed|after|during|following)\b)/i,
+  /\b(?:find|found)\b.*?\b(?:anything|sources?|stud(?:y|ies)|trials?|research|papers?|articles?|reports?|publications?|reviews?|data|literature|results?)\b.*?\b(?:supporting|backing|linking|associating|connecting|proving|disproving|demonstrating|suggesting|refuting|contradicting)\b/i,
+  /\b(?:find|found)\b.*?\b(?:stud(?:y|ies)|trials?|research|papers?|data|literature|meta-analys[ei]s)\b.*?\b(?:showing|confirming|indicating|establishing|reporting)\b/i,
+  new RegExp("\\btrouv(?:\xE9|er)(?!\\p{L}).*?(?<!\\p{L})(?:preuves?|signes?|indices?|liens?(?= entre| avec)|associations?|corr\xE9lations?|diff\xE9rences?|effets?|b\xE9n\xE9fices?|risques?|dangers?|toxicit\xE9|efficacit\xE9)(?!\\p{L})", "iu"),
+  new RegExp("\\btrouv(?:\xE9|er)(?!\\p{L}).*?(?<!\\p{L})(?:rien|sources?|\xE9tudes?|essais?|recherches?|travaux|articles?|publications?|donn\xE9es|\xE9l\xE9ments?|litt\xE9rature)(?!\\p{L}).*?(?<!\\p{L})(?:soutenant|appuyant|\xE9tayant|d\xE9montrant|montrant|prouvant|reliant|associant|sugg\xE9rant|confirmant|r\xE9futant|contredisant|en faveur|\xE0 l['\u2019]appui)(?!\\p{L})", "iu")
 ];
+var NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+var NOMBRES = ["un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze"];
+var WHERE_I_LOOKED = [
+  new RegExp(
+    `,? ?\\b(?:in|among|on|across) (?:any of |all )?(?:the|these|those) (?:(\\d{1,3}|${NUMBERS.join("|")}) )?(?:pages?|sources?|documents?|articles?|papers?|studies) (?:that )?(?:i|we) (?:have )?(?:read|opened|checked)\\b,? ?`,
+    "i"
+  ),
+  new RegExp(
+    `,? ?(?<!\\p{L})(?:dans|parmi) (?:aucune? des |toutes? )?(?:les|ces) (?:(\\d{1,3}|${NOMBRES.join("|")}) )?(?:pages?|sources?|documents?|articles?|\xE9tudes?) (?:que j['\u2019]ai |que nous avons )?(?:lue?s?|ouverte?s?|consult\xE9e?s?)(?!\\p{L}),? ?`,
+    "iu"
+  )
+];
+var ABSENCE_PAGES = 3;
 var LAST_NAME = new RegExp("\\s(?:and|or|et|ou)\\s+(?!I\\b)(?:\\p{Lu}[\\p{L}\\p{N}-]*|[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)+)(?=[.!]?$)", "u");
 function isPlainGap(sentence) {
-  const s = stripInlineCode(sentence).replace(/[*_]/g, "").trim().replace(LAST_NAME, "");
-  return GAP.some((g) => g.test(s)) && !ABOUT_EVIDENCE.some((e) => e.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
+  const s = plain2(sentence);
+  return isShortGap(s) && !ABOUT_EVIDENCE.some((e) => e.test(s));
+}
+var plain2 = (sentence) => stripInlineCode(sentence).replace(/[*_]/g, "").trim();
+function isShortGap(sentence) {
+  const s = sentence.replace(LAST_NAME, "");
+  return GAP.some((g) => g.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
+}
+function isAbsenceClaim(sentence) {
+  const s = plain2(sentence);
+  return GAP.some((g) => g.test(s)) && ABOUT_EVIDENCE.some((e) => e.test(s));
+}
+function isReportedAbsence(sentence, reading2) {
+  const s = plain2(sentence);
+  const where = WHERE_I_LOOKED.map((w) => w.exec(s)).find(Boolean);
+  if (!where || !reading2.complete || reading2.pages < ABSENCE_PAGES) return false;
+  const said = where[1]?.toLowerCase();
+  const word = said === void 0 ? -1 : Math.max(NUMBERS.indexOf(said), NOMBRES.indexOf(said));
+  const claimed = said === void 0 ? 0 : word >= 0 ? word + 1 : Number(said);
+  const rest = s.slice(0, where.index) + (where.index ? " " : "") + s.slice(where.index + where[0].length);
+  return claimed <= reading2.pages && isShortGap(rest.replace(/\s+([.!])$/, "$1").trim());
 }
 var LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
 var BOLD_LINE = /^\s*\*\*([^*]+)\*\*\s*:?\s*$/;
@@ -21621,20 +21916,23 @@ function applySemantic(dir, result, requireVerify) {
     result.ok = false;
     result.errors.push(`Semantic verification failed: ${reduced.failures.length} claim(s) refuted or unsupported by their cited source (see VERIFY.json).`);
   }
+  const binding = bindToWorklist(dir, verdicts, { strict: true });
+  if (!binding.derivable) {
+    result.ok = false;
+    result.errors.push(
+      `${flag}: the claims of REPORT.md could not be paired with their sources again (${binding.why}), so no verdict can be tied to the text it judged. Repair that, then re-run \`verify\` + \`verify --apply\`.`
+    );
+  }
+  const current2 = new Set(binding.expected.map(pairKey));
+  const gone = binding.derivable ? verdicts.filter((v) => v.fingerprint && !current2.has(pairKey(v))).map(pairKey) : [];
+  const stale = [...binding.stale, ...gone];
+  if (stale.length) {
+    result.ok = false;
+    result.errors.push(
+      `${flag}: ${stale.length} adjudicated pair(s) no longer match the text they judged (${stale.slice(0, 6).join(", ")}${stale.length > 6 ? ", \u2026" : ""}) \u2014 REPORT.md and/or the cited extract changed since \`verify\` generated the worklist. Re-run \`verify\`, re-adjudicate, then \`verify --apply\`.`
+    );
+  }
   if (requireVerify) {
-    const binding = bindToWorklist(dir, verdicts, { strict: true });
-    if (!binding.derivable) {
-      result.ok = false;
-      result.errors.push(
-        `${flag}: REPORT's claim\u2194source worklist could not be re-derived (unreadable sources.json/extract), so the verdicts cannot be bound to the text they judged \u2014 fix the dossier and re-run \`verify\` + \`verify --apply\`.`
-      );
-    }
-    if (binding.stale.length) {
-      result.ok = false;
-      result.errors.push(
-        `${flag}: ${binding.stale.length} adjudicated pair(s) no longer match the text they judged (${binding.stale.slice(0, 6).join(", ")}${binding.stale.length > 6 ? ", \u2026" : ""}) \u2014 REPORT.md and/or the cited extract changed since \`verify\` generated the worklist. Re-run \`verify\`, re-adjudicate, then \`verify --apply\`.`
-      );
-    }
     if (binding.unbound.length) {
       result.ok = false;
       result.errors.push(
@@ -21669,6 +21967,11 @@ function readManifestSafe(dir) {
     return void 0;
   }
 }
+var ABSENCE_HINT = ` "I did not find any evidence \u2026" tells the reader there is none, which needs a page that says so. Speak of your own reading instead: "\u2026 in the 5 pages I read" passes when the dossier holds that many read in full, ${ABSENCE_PAGES} at least, and no search engine refused the run.`;
+function answerHasNoVerdicts(dir) {
+  const run = shq(dir);
+  return `the verdicts of \`verify\` were given on REPORT.md, not on this answer: --semantic and --require-verify cannot vouch for --answer. Run them apart: \`ultrasearch check --run ${run} --semantic --require-verify\` for the report, then \`ultrasearch check --run ${run} --answer <file|->\` for the answer.`;
+}
 function runCheck(dir, opts = {}) {
   const errors = [];
   const warnings = [];
@@ -21686,13 +21989,19 @@ function runCheck(dir, opts = {}) {
   if (identityError) return blank(false, [`sources.json in ${dir} ${identityError} \u2014 re-run \`ultrasearch gather\`.`]);
   const ids = new Set(sources.map((s) => s.id));
   const answering = opts.answer !== void 0;
+  if (answering && (opts.semantic || opts.requireVerify)) return blank(false, [answerHasNoVerdicts(dir)]);
   const present = answering ? [ANSWER] : [...HARD_FILES2, ...SOFT_FILES].filter((f) => existsSync16(join23(dir, f)));
   const isHard = (f) => f === ANSWER || HARD_FILES2.includes(f);
   if (!present.some(isHard)) {
     return blank(false, [`No REPORT.md in ${dir} \u2014 write the report tier, then re-run check.`]);
   }
+  const manifest = readManifestSafe(dir);
+  const reading2 = {
+    pages: answering ? sources.filter((s) => !s.wall && !s.offTopic && s.fullText !== false && heldText(dir, s)).length : 0,
+    complete: !!manifest && !manifest.unanswered?.length && !manifest.partial?.length && !manifest.recallFloor
+  };
   const readOn = new Set(sources.flatMap((s) => daysOf(s.fetchedAt)));
-  const needsNoSource = (unit) => isLinkingSentence(unit, readOn) || answering && sentencesOf(unit).every((s) => isPlainGap(s) || isLinkingSentence(s, readOn));
+  const needsNoSource = (unit) => isLinkingSentence(unit, readOn) || answering && sentencesOf(unit).every((s) => isPlainGap(s) || isReportedAbsence(s, reading2) || isLinkingSentence(s, readOn));
   const analyses = answering ? [analyzeFile(ANSWER, answerForCheck(opts.answer, sources), needsNoSource)] : present.map((f) => analyzeFile(f, readFileSync17(join23(dir, f), "utf8"), needsNoSource));
   const danglingSet = /* @__PURE__ */ new Set();
   const citedIds = /* @__PURE__ */ new Set();
@@ -21729,8 +22038,9 @@ function runCheck(dir, opts = {}) {
     errors.push(`Dangling citation(s) not in sources.json: ${dangling.join(", ")}`);
   }
   if (unmarkedUnsourced.length) {
+    const absent = unmarkedUnsourced.some((u) => sentencesOf(u.text).some(isAbsenceClaim));
     errors.push(
-      answering ? `${unmarkedUnsourced.length} paragraph(s) or list item(s) with no link to a page of this dossier. Link the page (on the line that introduces a list, it covers the list), say "(unverified)" or "(my calculation)" after it, or cut it. "I could not \u2026" in one short clause needs none.` : `${unmarkedUnsourced.length} unsourced claim(s) in REPORT with no [S#] and no model-hint flag. Cite a source or flag as [M] / > [model-hint].`
+      answering ? `${unmarkedUnsourced.length} paragraph(s) or list item(s) with no link to a page of this dossier. Link the page (on the line that introduces a list, it covers the list), say "(unverified)" or "(my calculation)" after it, or cut it. "I could not \u2026" in one short clause needs none.${absent ? ABSENCE_HINT : ""}` : `${unmarkedUnsourced.length} unsourced claim(s) in REPORT with no [S#] and no model-hint flag. Cite a source or flag as [M] / > [model-hint].`
     );
   }
   if (unknown.size) {
@@ -21745,17 +22055,14 @@ function runCheck(dir, opts = {}) {
     let t = textCache.get(id);
     if (t === void 0) {
       const s = bySourceId.get(id);
-      try {
-        t = s && existsSync16(join23(dir, s.extract)) ? readSourceText(dir, s) : null;
-      } catch {
-        t = null;
-      }
+      t = (s && heldText(dir, s)) ?? null;
       textCache.set(id, t);
     }
     return t;
   };
   const walledCited = [];
   const snippetCited = [];
+  const missingCited = [];
   const apiCited = [];
   for (const s of sources) {
     if (!citedIds.has(s.id)) continue;
@@ -21766,11 +22073,14 @@ function runCheck(dir, opts = {}) {
       walledCited.push({ id: s.id, wall: worded ?? "consent/anti-bot wall" });
       continue;
     }
+    if (text === null) {
+      missingCited.push(s);
+      continue;
+    }
     if (s.fullText === false) {
       snippetCited.push({ id: s.id, why: "snippet only \u2014 the page fetch failed" });
       continue;
     }
-    if (text === null) continue;
     const n = usefulChars(sourceTextWithoutPassageLabels(text));
     if (n < MIN_USEFUL_CHARS) snippetCited.push({ id: s.id, why: `near-empty extract (${n} useful characters)` });
   }
@@ -21779,6 +22089,7 @@ function runCheck(dir, opts = {}) {
       `${walledCited.length} cited source(s) are a wall, not content: ${walledCited.slice(0, 5).map((w) => `${w.id} (${w.wall})`).join(", ")}${walledCited.length > 5 ? ", \u2026" : ""}. A claim resting on one rests on nothing \u2014 re-\`fetch --url\` the page (or its text endpoint), cite another source, or \`drop --where wall\`.`
     );
   }
+  if (missingCited.length) errors.push(missingText(dir, missingCited));
   if (snippetCited.length) {
     const msg = `${snippetCited.length} cited source(s) hold no readable page: ${snippetCited.slice(0, 5).map((w) => `${w.id} (${w.why})`).join(", ")}${snippetCited.length > 5 ? ", \u2026" : ""}. Nobody can check a claim against them \u2014 re-\`fetch --url\` the page or cite a source that carries the text.`;
     if (opts.failOnWall) errors.push(`--fail-on-wall: ${msg}`);
@@ -21799,7 +22110,6 @@ function runCheck(dir, opts = {}) {
   const quoteIssues = [];
   const foreignUrls = /* @__PURE__ */ new Set();
   const tails = [];
-  const manifest = readManifestSafe(dir);
   const evidence = /* @__PURE__ */ new Map();
   const evidenceFor = (id) => {
     let e = evidence.get(id);
@@ -21813,9 +22123,9 @@ function runCheck(dir, opts = {}) {
   };
   const known = new Set(sources.flatMap((s) => [s.url, s.canonicalUrl, s.meta?.textVia].filter((u) => typeof u === "string").map(canonicalizeUrl)));
   const knownUrl = (url) => {
-    if (known.has(canonicalizeUrl(url))) return true;
+    if (known.has(canonicalizeUrl(redactUrl(url)))) return true;
     if (!sources.some((s) => textOf(s.id)?.includes(url))) return false;
-    known.add(canonicalizeUrl(url));
+    known.add(canonicalizeUrl(redactUrl(url)));
     return true;
   };
   const isDigest = (id) => readAsOf(bySourceId.get(id) ?? {}) === "digest";
@@ -21908,6 +22218,7 @@ function runCheck(dir, opts = {}) {
     ...quoteIssues.length ? { quoteIssues } : {},
     ...walledCited.length ? { walledCited } : {},
     ...snippetCited.length ? { snippetCited } : {},
+    ...missingCited.length ? { missingCited: missingCited.map((s) => s.id) } : {},
     filesChecked: present,
     sourceCitations,
     modelHints,
@@ -22050,7 +22361,7 @@ function applyRelink(state, rawId, url, textOf, opts = {}) {
   const idx = state.sources.findIndex((s) => s.id === id);
   if (idx < 0) return { result: { id, relinked: false, note: `${id} is not in this dossier` } };
   const target = state.sources[idx];
-  const next = url.trim();
+  const next = redactUrl(url.trim());
   if (!isCitableUrl(next)) {
     return { result: { id, relinked: false, note: `${next} is not a citable page url \u2014 a citation must open in a browser` } };
   }
@@ -22627,6 +22938,7 @@ async function runBrainstorm(options) {
   const ctx = { question: options.question, mode: mode2, options: { ...options, perSource: 5 }, variants: [options.question] };
   const backendResults = await runBackends(backends, ctx);
   const notes = backendResults.flatMap((r) => r.notes);
+  const [silent, partial] = [unanswered(backendResults), partlyAnswered(backendResults)];
   const fused = fuseSources(backendResults.map((r) => r.items)).slice(0, PROBE_CAP);
   const results = fused.map((s) => ({ title: s.title, url: s.url, domain: domainOf(s.url) }));
   const clusters = clusterTitles(results);
@@ -22642,16 +22954,23 @@ async function runBrainstorm(options) {
     question: options.question,
     mode: options.mode,
     dir,
-    probe: { backendsUsed: backends, results, notes },
+    probe: {
+      backendsUsed: backends,
+      results,
+      notes,
+      ...silent.length ? { unanswered: silent } : {},
+      ...partial.length ? { partial } : {}
+    },
     signals,
     angles,
     candidateQuestions,
     userQuestions
   };
   ensureDir(dir);
-  writeArtifact(join26(dir, "BRAINSTORM.json"), JSON.stringify(result, null, 2));
-  writeArtifact(join26(dir, "BRAINSTORM.md"), renderBrainstormMd(result));
-  return result;
+  const safe = redactDeep(result);
+  writeArtifact(join26(dir, "BRAINSTORM.json"), JSON.stringify(safe, null, 2));
+  writeArtifact(join26(dir, "BRAINSTORM.md"), renderBrainstormMd(safe));
+  return safe;
 }
 function renderBrainstormMd(r) {
   const out = [];
@@ -22680,7 +22999,8 @@ function renderBrainstormMd(r) {
 }
 
 // src/merge.ts
-function toRawSource(s, text) {
+function toRawSource(s, held2) {
+  const text = held2 ?? s.snippet ?? "";
   return {
     url: s.url,
     title: s.title,
@@ -22693,10 +23013,14 @@ function toRawSource(s, text) {
     // Carry the snippet-only quality flag into the master dossier so the
     // deep-research report (written against the master) still sees it. Only when
     // false, so full-text sources keep a byte-identical merged sources.json.
-    ...s.fullText === false ? { fullText: false } : {},
+    ...s.fullText === false || held2 === void 0 ? { fullText: false } : {},
     ...s.wall ? { wall: true } : {},
     ...s.offTopic ? { offTopic: true } : {}
   };
+}
+function refusals(kind, dossiers) {
+  const byBackend = new Map(dossiers.flatMap((d) => (d.manifest[kind] ?? []).map((u) => [u.backend, u])));
+  return byBackend.size ? { [kind]: [...byBackend.values()] } : {};
 }
 function runMerge(options) {
   if (!options.runs.length) throw new Error("merge needs at least one --runs dossier");
@@ -22708,7 +23032,7 @@ function runMerge(options) {
     const subQuestion = d.manifest.question;
     const list = [];
     for (const s of d.sources) {
-      const raw = toRawSource(s, readSourceText(d.dir, s));
+      const raw = toRawSource(s, heldText(d.dir, s));
       list.push(raw);
       const key2 = identityKey(raw);
       const prov = provByKey.get(key2) ?? [];
@@ -22741,6 +23065,9 @@ function runMerge(options) {
     lang: dossiers[0].manifest.lang ?? "en",
     backends: [...new Set(dossiers.flatMap((d) => d.manifest.backends))],
     backendsUsed: [...new Set(dossiers.flatMap((d) => d.manifest.backendsUsed))],
+    // An engine that refused one sub-question left a hole in the master too.
+    ...refusals("unanswered", dossiers),
+    ...refusals("partial", dossiers),
     sourceCount: merged2.length,
     maxSources: merged2.length,
     builtAt,
@@ -22759,8 +23086,8 @@ function runMerge(options) {
     subQuestions
   };
   const dir = options.master ?? defaultRunDir(modeName, question);
-  const { sources } = writeDossier(dir, merged2, manifest, templateFor(manifest));
-  return { dir, sources, manifest: { ...manifest, sourceCount: sources.length } };
+  const { sources, kept } = writeDossier(dir, merged2, manifest, templateFor(manifest));
+  return { dir, sources, manifest: { ...manifest, sourceCount: sources.length }, ...kept ? { kept } : {} };
 }
 
 // src/orchestrate.ts
@@ -23852,12 +24179,12 @@ async function polite() {
 function firstPage(pages) {
   return pages ? /^[A-Za-z]?\d+[A-Za-z]?/.exec(pages)?.[0] : void 0;
 }
-async function ecitmatch(refs) {
+async function ecitmatch(refs, get2 = apiGet) {
   const out = /* @__PURE__ */ new Map();
   const lines = refs.filter((r) => r.journal && r.year && (r.volume || firstPage(r.pages)) && r.authors.length).map((r) => [r.journal, r.year, r.volume ?? "", firstPage(r.pages) ?? "", r.authors[0], String(r.n), ""].join("|"));
   for (let i = 0; i < lines.length; i += 50) {
     const bdata = lines.slice(i, i + 50).join("\r");
-    const r = await apiGet(`${EUTILS2}/ecitmatch.cgi?db=pubmed&retmode=xml&tool=ultrasearch&bdata=${encodeURIComponent(bdata)}`, {
+    const r = await get2(`${EUTILS2}/ecitmatch.cgi?db=pubmed&retmode=xml&tool=ultrasearch&bdata=${encodeURIComponent(bdata)}`, {
       json: false,
       accept: "text/plain"
     });
@@ -23872,16 +24199,16 @@ async function ecitmatch(refs) {
   }
   return out;
 }
-async function esearch(term) {
-  const r = await apiGet(`${EUTILS2}/esearch.fcgi?db=pubmed&retmode=json&retmax=3&tool=ultrasearch&term=${encodeURIComponent(term)}`);
+async function esearch(term, get2 = apiGet) {
+  const r = await get2(`${EUTILS2}/esearch.fcgi?db=pubmed&retmode=json&retmax=3&tool=ultrasearch&term=${encodeURIComponent(term)}`);
   await polite();
   return r.ok && Array.isArray(r.data?.esearchresult?.idlist) ? r.data.esearchresult.idlist : [];
 }
-async function esummary(pmids) {
+async function esummary(pmids, get2 = apiGet) {
   const out = /* @__PURE__ */ new Map();
   for (let i = 0; i < pmids.length; i += BATCH) {
     const ids = pmids.slice(i, i + BATCH);
-    const r = await apiGet(`${EUTILS2}/esummary.fcgi?db=pubmed&retmode=json&tool=ultrasearch&id=${ids.join(",")}`);
+    const r = await get2(`${EUTILS2}/esummary.fcgi?db=pubmed&retmode=json&tool=ultrasearch&id=${ids.join(",")}`);
     await polite();
     const result = r.ok ? r.data?.result : void 0;
     if (!result) continue;
@@ -23915,11 +24242,11 @@ async function esummary(pmids) {
 function initialsOf(foreName) {
   return foreName.split(/[\s.-]+/).filter(Boolean).map((w) => w[0].toUpperCase()).join("");
 }
-async function efetchArticles(pmids) {
+async function efetchArticles(pmids, get2 = apiGet) {
   const out = /* @__PURE__ */ new Map();
   for (let i = 0; i < pmids.length; i += BATCH) {
     const ids = pmids.slice(i, i + BATCH);
-    const r = await apiGet(`${EUTILS2}/efetch.fcgi?db=pubmed&retmode=xml&rettype=abstract&tool=ultrasearch&id=${ids.join(",")}`, {
+    const r = await get2(`${EUTILS2}/efetch.fcgi?db=pubmed&retmode=xml&rettype=abstract&tool=ultrasearch&id=${ids.join(",")}`, {
       json: false,
       accept: "application/xml"
     });
@@ -23972,8 +24299,8 @@ function crossrefRecord(w, how) {
     url: `https://doi.org/${w.DOI}`
   };
 }
-async function crossrefByDoi(doi) {
-  const r = await apiGet(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { userAgent: contactUa() });
+async function crossrefByDoi(doi, get2 = apiGet) {
+  const r = await get2(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { userAgent: contactUa() });
   await polite();
   return r.ok ? crossrefRecord(r.data?.message, "doi") : void 0;
 }
@@ -23994,8 +24321,8 @@ function bibliographicScore(ref, w, rec) {
   if (PUBLISHED_TYPES.has(String(w?.type ?? ""))) score += 0.3;
   return score;
 }
-async function crossrefBibliographic(ref) {
-  const r = await apiGet(`https://api.crossref.org/works?rows=5&query.bibliographic=${encodeURIComponent(ref.raw)}`, { userAgent: contactUa() });
+async function crossrefBibliographic(ref, get2 = apiGet) {
+  const r = await get2(`https://api.crossref.org/works?rows=5&query.bibliographic=${encodeURIComponent(ref.raw)}`, { userAgent: contactUa() });
   await polite();
   const items = r.ok && Array.isArray(r.data?.message?.items) ? r.data.message.items : [];
   let best;
@@ -24006,8 +24333,8 @@ async function crossrefBibliographic(ref) {
   }
   return best?.rec;
 }
-async function checkDoi(doi) {
-  const r = await apiGet(`https://doi.org/api/handles/${encodeURIComponent(doi)}`);
+async function checkDoi(doi, get2 = apiGet) {
+  const r = await get2(`https://doi.org/api/handles/${encodeURIComponent(doi)}`);
   await polite();
   const code = r.data?.responseCode;
   if (code === 1) {
@@ -24019,14 +24346,28 @@ async function checkDoi(doi) {
 }
 async function resolveReferences(refs) {
   const notes = [];
+  const refused = /* @__PURE__ */ new Map();
+  const get2 = async (url, opts = {}) => {
+    const r = await apiGet(url, opts);
+    const garbled = r.ok && opts.json !== false && typeof r.data === "string" && r.data.trim() !== "";
+    if (!r.ok && r.status !== 404 || garbled) {
+      const host = new URL(url).hostname;
+      const service = host.endsWith("ncbi.nlm.nih.gov") ? "PubMed" : host === "doi.org" ? "doi.org" : "Crossref";
+      refused.set(service, { times: (refused.get(service)?.times ?? 0) + 1, why: apiFailure(service, r) });
+    }
+    return r;
+  };
   const pmidOf = /* @__PURE__ */ new Map();
   for (const r of refs) if (r.pmid) pmidOf.set(r.n, { pmid: r.pmid, how: "pmid" });
-  const matched = await ecitmatch(refs.filter((r) => !pmidOf.has(r.n)));
+  const matched = await ecitmatch(
+    refs.filter((r) => !pmidOf.has(r.n)),
+    get2
+  );
   for (const [n, pmid] of matched) pmidOf.set(n, { pmid, how: "ecitmatch" });
   for (const r of refs) {
     if (pmidOf.has(r.n)) continue;
     if (r.doi) {
-      const ids = await esearch(`${r.doi}[aid]`);
+      const ids = await esearch(`${r.doi}[aid]`, get2);
       if (ids.length === 1) {
         pmidOf.set(r.n, { pmid: ids[0], how: "doi" });
         continue;
@@ -24034,13 +24375,13 @@ async function resolveReferences(refs) {
     }
     if (r.title) {
       const t = r.title.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim();
-      const ids = await esearch(`${t}[ti]${r.year ? ` AND ${r.year}[dp]` : ""}`);
+      const ids = await esearch(`${t}[ti]${r.year ? ` AND ${r.year}[dp]` : ""}`, get2);
       if (ids.length >= 1 && ids.length <= 3) pmidOf.set(r.n, { pmid: ids[0], how: "title" });
     }
   }
   const pmids = [...new Set([...pmidOf.values()].map((v) => v.pmid))];
-  const summaries2 = pmids.length ? await esummary(pmids) : /* @__PURE__ */ new Map();
-  const articles = pmids.length ? await efetchArticles(pmids) : /* @__PURE__ */ new Map();
+  const summaries2 = pmids.length ? await esummary(pmids, get2) : /* @__PURE__ */ new Map();
+  const articles = pmids.length ? await efetchArticles(pmids, get2) : /* @__PURE__ */ new Map();
   const records = /* @__PURE__ */ new Map();
   for (const r of refs) {
     const hit = pmidOf.get(r.n);
@@ -24052,16 +24393,17 @@ async function resolveReferences(refs) {
       records.set(r.n, { ...rec, how: hit.how, ...abs ? { abstract: abs } : {}, ...alternates ? { authorAlternates: alternates } : {} });
       continue;
     }
-    const viaCrossref = (r.doi ? await crossrefByDoi(r.doi) : void 0) ?? (r.title ? await crossrefBibliographic(r) : void 0);
+    const viaCrossref = (r.doi ? await crossrefByDoi(r.doi, get2) : void 0) ?? (r.title ? await crossrefBibliographic(r, get2) : void 0);
     if (viaCrossref) records.set(r.n, viaCrossref);
   }
   if (summaries2.size < pmids.length) notes.push(`PubMed returned no summary for ${pmids.length - summaries2.size} PMID(s).`);
   const doiChecks = /* @__PURE__ */ new Map();
   for (const r of refs) {
     if (!r.doi || doiChecks.has(r.doi.toLowerCase())) continue;
-    doiChecks.set(r.doi.toLowerCase(), await checkDoi(r.doi));
+    doiChecks.set(r.doi.toLowerCase(), await checkDoi(r.doi, get2));
   }
-  return { records, doiChecks, notes };
+  const unanswered2 = [...refused.values()].map((f) => `${f.why} ${f.times} request(s) went without an answer.`);
+  return { records, doiChecks, notes, unanswered: unanswered2 };
 }
 
 // src/refcheck/index.ts
@@ -24208,6 +24550,9 @@ async function runRefcheck(opts) {
       claims
     };
   });
+  const outage = resolved?.unanswered.length ? resolved.unanswered.join(" ") : void 0;
+  if (outage && !resolved.records.size && existsSync19(join30(dir, "refcheck.json")))
+    throw new Error(`no reference could be looked up: ${outage} The check already in ${dir} was left as it was \u2014 run it again later.`);
   ensureDir(dir);
   if (resolved) {
     ensureDir(join30(dir, "sources"));
@@ -24273,6 +24618,7 @@ async function runRefcheck(opts) {
     summary: summarise(entries2, citing),
     references: entries2,
     ...citing ? { citing: { ...citing, calls: citing.calls.length } } : {},
+    ...outage ? { unanswered: resolved.unanswered } : {},
     notes
   };
   writeArtifact(join30(dir, "refcheck.json"), JSON.stringify(result, null, 2));
@@ -24299,7 +24645,8 @@ function renderRefcheckMarkdown(r) {
     out.push(
       `- ${s.references} reference(s): ${s.resolved} resolved (${s.viaPubmed} PubMed, ${s.viaCrossref} Crossref only), ${s.unresolved} unresolved.`,
       `- ${s.withDiscrepancies} reference(s) with a discrepancy: ${s.fieldMismatches} field mismatch(es), ${s.fieldsMissing} field(s) missing from the citation${s.fieldsMinor ? `; ${s.fieldsMinor} minor wording difference(s)` : ""}.`,
-      `- DOIs: ${s.doisCited} cited, ${s.doisBroken} not resolving on doi.org.`
+      `- DOIs: ${s.doisCited} cited, ${s.doisBroken} not resolving on doi.org.`,
+      ...r.unanswered ? [`- **Incomplete:** ${r.unanswered.join(" ")} A reference listed as unresolved may exist: check again before calling it wrong.`] : []
     );
   }
   if (r.citing) {
@@ -24997,14 +25344,19 @@ var PAGE_TOOLS = /* @__PURE__ */ new Set([
 async function callTool(name, args, defaults = {}) {
   const confined = confineArgs(name, args, defaults.root, defaults.defaultRun);
   const run = () => dispatch(name, confined, defaults);
-  const result = PAGE_TOOLS.has(name) ? await withBrowserClosed(run) : await run();
-  return outcome(name, result);
+  try {
+    return outcome(name, redactDeep(PAGE_TOOLS.has(name) ? await withBrowserClosed(run) : await run()));
+  } catch (e) {
+    if (e instanceof Error) e.message = redactText(e.message);
+    throw e;
+  }
 }
 var NO_WRITE_REFUSED_TOOLS = {
   ultrasearch_fetch: "it adds a new [S#] to a dossier on disk",
   ultrasearch_ingest: "it adds new [S#] entries to a dossier on disk",
   ultrasearch_merge: "it unions the sub-dossiers into a master dossier on disk",
   ultrasearch_verify: "it emits a worklist for skeptics to read from disk",
+  ultrasearch_relink: "it rewrites a source's url in a dossier on disk",
   ultrasearch_drop: "it removes sources from a dossier on disk",
   ultrasearch_refcheck: "it writes refcheck.json, REFCHECK.md and a dossier of the resolved references"
 };
@@ -25122,10 +25474,14 @@ async function handleSearch(args) {
   const max = positive(args.max_sources, "max_sources") ?? 10;
   const items = results.flatMap((r) => r.items).slice(0, max);
   const notes = results.flatMap((r) => r.notes);
+  const [silent] = unanswered(results);
+  const [partial] = partlyAnswered(results);
   return {
     query,
     backend,
     count: items.length,
+    ...silent ? { unanswered: silent.why } : {},
+    ...partial ? { partial: partial.why } : {},
     // A backend that degraded is information, not a failure: it bounds what
     // the caller may conclude from an empty result.
     ...notes.length ? { notes } : {},
@@ -25157,6 +25513,8 @@ async function handleGather(args) {
     mode: options.mode,
     depth: options.depth,
     sources: res.sources.length,
+    ...res.manifest.unanswered ? { unanswered: res.manifest.unanswered } : {},
+    ...res.manifest.partial ? { partial: res.manifest.partial } : {},
     // The mode's own result, inline — for deals, the codes to try with their [S#].
     ...Object.fromEntries(extraSummaries(res.sources, res.manifest).map((s) => [s.key, s.data])),
     ...res.manifest.notes?.length ? { notes: res.manifest.notes } : {},
@@ -25168,6 +25526,14 @@ async function handleGather(args) {
       ...head,
       artifacts: artifactMap(res.dir),
       next: "Nothing was written. Answer from the artifacts above, citing [S#]. ultrasearch_check cannot run without files \u2014 the grounding discipline is yours."
+    };
+  }
+  if (res.kept) {
+    return {
+      run: res.dir,
+      ...head,
+      kept: res.kept,
+      next: `This run read nothing. The dossier already in ${res.dir} was left as it was (${res.kept.sources} source(s)): it holds nothing from this run. Search the web yourself and add the pages with ultrasearch_ingest, or gather again later.`
     };
   }
   return {
@@ -25218,6 +25584,7 @@ function handleMerge(args) {
   if (master !== void 0 && !isAbsolute5(master)) throw new ToolError("`master` must be an absolute path.");
   refuseOverReport(master, bool(args.force), RENUMBERS("merge"));
   const res = runMerge({ runs, master, question: str2(args.question), mode: str2(args.mode), force: bool(args.force) });
+  if (res.kept) throw new ToolError(`the sub-dossiers hold no page that was read \u2014 the master in ${res.dir} was left as it was. Gather again, then merge.`);
   return {
     run: res.dir,
     dossier_md: join32(res.dir, "DOSSIER.md"),
@@ -25272,6 +25639,7 @@ async function handleRefcheck(args) {
       fields: e.fields.filter((f) => f.status !== "match"),
       ...e.doi?.resolves === false ? { doi: "does not resolve" } : {}
     })),
+    ...res.unanswered ? { unanswered: res.unanswered } : {},
     notes: res.notes,
     next: hasDossier ? `Read ${join32(res.dir, "REFCHECK.md")}; ${res.dir} is a dossier in which source S<n> is reference n \u2014 write REPORT.md to the verification template, citing [S#], then ultrasearch_check with run: ${res.dir}.` : `Read ${join32(res.dir, "REFCHECK.md")}.`
   };
@@ -25416,17 +25784,17 @@ function handleRead(args, run) {
   if (st.size > MAX_READ_BYTES) throw new ToolError(`file is too large to read (${st.size} bytes): ${raw}`);
   const lines = readFileSync21(real2, "utf8").split("\n");
   const total = lines.length;
-  const start = Math.max(1, Math.floor(num3(args.start_line) ?? 1));
-  if (start > total) throw new ToolError(`start_line ${start} is past the end of the file (${total} lines).`);
+  const start2 = Math.max(1, Math.floor(num3(args.start_line) ?? 1));
+  if (start2 > total) throw new ToolError(`start_line ${start2} is past the end of the file (${total} lines).`);
   const requestedEnd = Math.floor(num3(args.end_line) ?? total);
-  const end = Math.min(total, Math.max(start, requestedEnd), start + MAX_READ_LINES - 1);
+  const end = Math.min(total, Math.max(start2, requestedEnd), start2 + MAX_READ_LINES - 1);
   return {
     path: isAbsolute5(raw) ? real2 : raw,
-    start_line: start,
+    start_line: start2,
     end_line: end,
     total_lines: total,
     truncated: end < Math.min(total, requestedEnd),
-    content: lines.slice(start - 1, end).join("\n")
+    content: lines.slice(start2 - 1, end).join("\n")
   };
 }
 
@@ -25634,10 +26002,28 @@ var COMMAND_FLAGS = {
   gather: GATHER2,
   lookup: ["q", "urls", "url", "web-results", "run", "out", "max-sources", "lang", "browser", "firecrawl", "no-cache", "json"],
   queries: ["q", "mode", "depth", "lang", "json"],
-  search: ["backend", "q", "url", "mode", "depth", "lang", "region", "since", "per-source", "pages", "searxng", "firecrawl", "browser", "json"],
+  search: [
+    "backend",
+    "q",
+    "url",
+    "web-results",
+    "mode",
+    "depth",
+    "lang",
+    "region",
+    "since",
+    "per-source",
+    "pages",
+    "searxng",
+    "firecrawl",
+    "browser",
+    "concurrency",
+    "no-cache",
+    "json"
+  ],
   fetch: FETCH,
   "add-source": FETCH,
-  ingest: ["run", "web-results", "urls", "files", "url", "text", "as", "q", "template", "browser", "harnesses", "firecrawl", "no-cache", "json"],
+  ingest: ["run", "web-results", "urls", "files", "url", "text", "as", "title", "q", "template", "browser", "harnesses", "firecrawl", "no-cache", "json"],
   refcheck: ["refs", "citing", "out", "offline", "force", "json"],
   render: ["run", "out", "no-html", "no-md", "stdout", "json"],
   check: ["run", "answer", "semantic", "require-verify", "strict-numerals", "fail-on-wall", "min-sources", "json"],
@@ -25646,16 +26032,42 @@ var COMMAND_FLAGS = {
   modes: ["json"],
   doctor: ["run", "searxng", "firecrawl", "browser", "json"],
   mcp: ["transport", "run", "root", "port", "bind", "allow-origin", "allow-remote", "max-response-bytes"],
-  brainstorm: ["q", "mode", "lang", "region", "out", "searxng", "browser", "stdout", "json"],
+  brainstorm: ["q", "mode", "backends", "url", "lang", "region", "since", "pages", "out", "searxng", "firecrawl", "browser", "no-cache", "stdout", "json"],
   plan: ["q", "mode", "depth", "subquestions", "max-subquestions", "run-root", "stdout", "json"],
   merge: ["runs", "master", "q", "mode", "force", "json"],
   verify: ["run", "apply", "shards", "shard", "max-verify", "json"],
   orchestrate: ["run", "phase", "eco", "list", "browser"],
-  browser: [],
-  human: ["run", "list", "id", "timeout", "json"],
-  searxng: [],
+  browser: ["url"],
+  human: ["run", "list", "id", "timeout", "firecrawl", "json"],
+  searxng: ["searxng"],
   firecrawl: ["firecrawl"]
 };
+var QUIET = {
+  flights: ["stdout", "json"],
+  lookup: ["stdout"],
+  queries: ["stdout"],
+  search: ["stdout"],
+  modes: ["stdout"],
+  doctor: ["stdout"],
+  check: ["out", "stdout"],
+  fetch: ["run", "stdout"],
+  "add-source": ["run", "stdout"],
+  ingest: ["out", "stdout"],
+  refcheck: ["run", "stdout"],
+  relink: ["out", "stdout"],
+  drop: ["out", "stdout"],
+  human: ["out", "stdout"],
+  verify: ["out", "stdout"],
+  merge: ["stdout"],
+  orchestrate: ["stdout"]
+};
+var ACCEPTED_FLAGS = Object.fromEntries(
+  Object.entries(COMMAND_FLAGS).map(([command2, flags]) => [
+    command2,
+    [...flags, ...flags.includes("q") ? ["question"] : [], ...flags.includes("no-cache") ? ["cache"] : [], ...QUIET[command2] ?? []]
+  ])
+);
+var PREVIEW_FLAG = { drop: "dry-run", relink: "list", human: "list", orchestrate: "list" };
 function entries(help) {
   const out = [];
   for (const line of help.split("\n")) {
@@ -25740,7 +26152,8 @@ Commands:
   queries  Print the web search worklist: how many DISTINCT queries to run for
            this depth, the mode's angles, and some starting points. Run them in
            your own web search and pass the hits to gather --web-results.
-  search   Drill ONE backend and print ranked results (writes nothing).
+  search   Drill ONE backend and print ranked results (writes nothing). Exits 1
+           when it did not answer, or only in part.
   fetch    Ingest ONE URL into an existing dossier (alias: add-source). Prints
            the new source id (S#).
   ingest   Ingest MANY URLs into an existing dossier in a single process \u2014 the
@@ -25764,9 +26177,11 @@ Commands:
            --require-verify makes a missing/empty VERIFY.json a hard failure \u2014
            the deep-tier exit gate; --min-sources <n> fails a too-thin dossier).
            A CITED source whose extract is a wall (cookie, consent, anti-bot)
-           always fails; one holding only a snippet warns (--fail-on-wall fails).
+           always fails, and so does one whose extract is missing; one holding
+           only a snippet warns (--fail-on-wall fails).
            --answer checks the text the user will read instead of the report
-           files: a link to a page of the dossier counts as its citation.
+           files: a link to a page of the dossier counts as its citation. The
+           verdicts are about the report, so it takes no --semantic.
   relink   Repair source CITATIONS in place (no re-fetch, no network). Bare, it
            rewrites every source whose own text names where it lives (canonical
            link, DOI, arXiv id, PMID) and then prints what it could not prove.
@@ -26023,6 +26438,10 @@ Grounding:
   like [S1], flagging your own knowledge as [M] or '> [model-hint]'. Then:
     ultrasearch render --run <dir>   # \u2192 index.html + index.md
     ultrasearch check  --run <dir>   # exit\u22600 if a claim is ungrounded
+
+A flag that belongs to another command exits 2 before anything is read or
+changed. Tokens, signatures and passwords in a URL serve the read only: they are
+removed from every output and file.
 `;
 var COMMANDS = /* @__PURE__ */ new Set([
   "lookup",
@@ -26137,10 +26556,10 @@ var BOOL_FLAGS = /* @__PURE__ */ new Set([
   "offline",
   "force"
 ]);
-function fail(message) {
-  process.stderr.write(`ultrasearch: ${message}
+function fail(message, code = 1) {
+  process.stderr.write(`ultrasearch: ${redactText(message)}
 `);
-  process.exit(1);
+  process.exit(code);
 }
 function oneOf2(name, value, allowed) {
   if (!allowed.includes(value)) {
@@ -26151,10 +26570,13 @@ function oneOf2(name, value, allowed) {
 function parseCli(argv) {
   let parsed;
   try {
-    parsed = parseArgs(argv, { commands: COMMANDS, valueFlags: VALUE_FLAGS, boolFlags: BOOL_FLAGS });
+    parsed = parseArgs(argv, { commands: COMMANDS, valueFlags: VALUE_FLAGS, boolFlags: BOOL_FLAGS, commandFlags: ACCEPTED_FLAGS });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
-    fail(e.message);
+    const foreign = /^--([a-z-]+) does not apply to /.exec(e.message)?.[1];
+    if (!foreign) fail(e.message);
+    const preview = PREVIEW_FLAG[argv[0]];
+    fail(`${e.message}. Nothing was done.${preview && ["dry-run", "list"].includes(foreign) ? ` To see what ${argv[0]} would do: --${preview}.` : ""}`, 2);
   }
   if (parsed.kind === "help") {
     process.stdout.write(helpFor(HELP, parsed.command));
@@ -26292,15 +26714,16 @@ function gatherReport(r, options) {
     // Never advertise a directory that --stdout deliberately did not create.
     options.stdout ? `  dossier:  --stdout \u2014 nothing written; the dossier is on stdout` : `  dossier:  ${r.dir}`
   ];
-  const silent = (r.manifest.unanswered ?? []).map((u) => `  no answer: ${u.why}`);
+  const silent = [...(r.manifest.unanswered ?? []).map((u) => `  no answer: ${u.why}`), ...(r.manifest.partial ?? []).map((u) => `  partial:  ${u.why}`)];
   if (r.sources.length === 0) {
     const noLane = !options.webResults?.length;
+    const nothing = r.kept ? `  NOTHING READ \u2014 the dossier already in ${r.dir} was left as it was: ${r.kept.sources} source(s)${r.kept.question ? ` on "${r.kept.question}"` : ""}. This run added nothing to it. To go further` : `  EMPTY DOSSIER \u2014 retrieval returned nothing usable. Do NOT write tiers over this${silent.length ? ", nor conclude that nothing exists: the engines above never answered" : ""}. Recover it`;
     return {
       exitCode: 1,
       lines: [
         ...head,
         ...silent,
-        `  EMPTY DOSSIER \u2014 retrieval returned nothing usable. Do NOT write tiers over this${silent.length ? ", nor conclude that nothing exists: the engines above never answered" : ""}. Recover it:`,
+        `${nothing}:`,
         noLane ? `    1. run YOUR OWN web search and feed it back: ultrasearch gather --q "\u2026" --web-results <hits.json>` : `    1. widen the lane: more/other web search queries \u2192 a bigger --web-results, or --search full to fuse the keyless engines`,
         options.stdout ? `    2. or read the pages your web search found directly \u2014 \`fetch\`/\`ingest\` need a dossier on disk.` : `    2. or pin what you found: ultrasearch ingest --run ${r.dir} --web-results <hits.json>`,
         `    3. after two empty attempts, stop and report the gap; never invent a source.`
@@ -26426,6 +26849,9 @@ function buildGatherOptions(p, opts = {}) {
 async function main(argv = process.argv.slice(2)) {
   const p = parseCli(argv);
   setNoWrite(p.bools.has("stdout"));
+  await (p.command === "mcp" ? start(p) : withRedactedOutput(() => start(p)));
+}
+async function start(p) {
   const refused = NO_WRITE_REFUSED[p.command];
   if (refused && isNoWrite()) {
     process.stderr.write(
@@ -26436,6 +26862,8 @@ async function main(argv = process.argv.slice(2)) {
     process.exitCode = 2;
     return;
   }
+  if (p.command === "check" && p.values.answer !== void 0 && (p.bools.has("semantic") || p.bools.has("require-verify")))
+    fail(answerHasNoVerdicts(p.values.run ?? p.values.out ?? "<run>"), 2);
   const target = dossierWritten(p);
   const run = () => target ? withDossierLock(target, p.command, () => dispatch2(p), { onWait: (m) => say(`ultrasearch: ${m}`) }) : dispatch2(p);
   if (!PAGE_COMMANDS.has(p.command)) return run();
@@ -26491,7 +26919,7 @@ function sayWalled(dir, refused) {
   if (hint) say(`ultrasearch: ${hint}`);
 }
 function pageRefused(dir, c) {
-  const s = readDossier(dir).sources.find((x) => x.url === c.url);
+  const s = readDossier(dir).sources.find((x) => x.url === redactUrl(c.url));
   return { ...s ? { id: s.id, title: s.title } : {}, url: c.url, check: humanCheckIn({ note: c.check }) ?? c.why };
 }
 async function ingestHostRead(p, dir) {
@@ -26553,7 +26981,7 @@ async function dispatch2(p) {
         }
       }
       let r = await runGather(options);
-      if (!options.stdout) {
+      if (!options.stdout && !r.kept) {
         const handed = await handOffDuringRun(r.dir, {
           browser: options.browser ?? "off",
           firecrawl: options.firecrawl,
@@ -26571,7 +26999,7 @@ async function dispatch2(p) {
         return;
       }
       if (options.json) {
-        process.stdout.write(JSON.stringify({ dir: r.dir, manifest: r.manifest, ...summaries2 }, null, 2) + "\n");
+        process.stdout.write(JSON.stringify({ dir: r.dir, manifest: r.manifest, ...r.kept ? { kept: r.kept } : {}, ...summaries2 }, null, 2) + "\n");
         process.exitCode = report.exitCode;
         return;
       }
@@ -26611,8 +27039,10 @@ async function dispatch2(p) {
       const ctx = { question: options.question, mode: getMode(options.mode), options, variants: [options.question] };
       const [res] = await runBackends([backend], ctx);
       if (!res) return;
+      const [refused] = [...unanswered([res]), ...partlyAnswered([res])];
+      if (refused) process.exitCode = 1;
       if (p.bools.has("json")) {
-        process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+        process.stdout.write(JSON.stringify({ ...res, ...refused ? { [res.items.length ? "partial" : "unanswered"]: refused.why } : {} }, null, 2) + "\n");
         return;
       }
       const out = [`# ${backend} \u2014 ${res.items.length} result(s) for "${options.question}"`, ""];
@@ -26624,6 +27054,7 @@ async function dispatch2(p) {
         out.push("");
       });
       for (const n of res.notes) out.push(`> ${n}`);
+      if (refused) say(`ultrasearch: ${res.items.length ? "partial results" : "no answer"} \u2014 ${refused.why}`);
       process.stdout.write(out.join("\n") + "\n");
       return;
     }
@@ -26815,6 +27246,8 @@ ${formatServices(rows)}
         out.push("  candidate refined questions:");
         for (const c of result.candidateQuestions) out.push(`    \xB7 ${c.question}`);
       }
+      for (const u of result.probe.unanswered ?? []) out.push(`  no answer: ${u.why}`);
+      for (const u of result.probe.partial ?? []) out.push(`  partial:  ${u.why}`);
       out.push("  ask the user:");
       for (const q of result.userQuestions) out.push(`    ? ${q}`);
       out.push(`  written: ${resolve7(result.dir)}/BRAINSTORM.md`);
@@ -26849,8 +27282,15 @@ ${formatServices(rows)}
         mode: mode2,
         force: p.bools.has("force")
       });
+      if (result.kept) process.exitCode = 1;
       if (p.bools.has("json")) {
-        process.stdout.write(JSON.stringify({ dir: result.dir, manifest: result.manifest }, null, 2) + "\n");
+        process.stdout.write(JSON.stringify({ dir: result.dir, manifest: result.manifest, ...result.kept ? { kept: result.kept } : {} }, null, 2) + "\n");
+        return;
+      }
+      if (result.kept) {
+        say(
+          `ultrasearch: the sub-dossiers hold no page that was read \u2014 the master in ${result.dir} was left as it was (${result.kept.sources} source(s)). Gather again, then merge.`
+        );
         return;
       }
       const d = result.dir;
@@ -26889,7 +27329,7 @@ ${formatServices(rows)}
         searchFirst: true,
         ...refused ? { refused: [refused] } : {}
       });
-      const mine = handed.find((h) => h.url === url && (h.outcome === "added" || h.outcome === "repaired"));
+      const mine = handed.find((h) => (h.url === url || h.url === redactUrl(url)) && (h.outcome === "added" || h.outcome === "repaired"));
       if (mine)
         r = { id: mine.id, added: true, ...mine.outcome === "repaired" ? { repaired: true } : {}, ...mine.note ? { note: mine.note } : {} };
       if (p.bools.has("json")) {
@@ -26961,7 +27401,7 @@ ${formatServices(rows)}
         searchFirst: true
       });
       const results = [...web?.results ?? [], ...local2?.results ?? []].map((o) => {
-        const h = handed.find((x) => x.url === o.url && (x.outcome === "added" || x.outcome === "repaired"));
+        const h = handed.find((x) => (x.url === o.url || x.url === redactUrl(o.url)) && (x.outcome === "added" || x.outcome === "repaired"));
         if (!h || o.added || o.repaired) return o;
         return {
           url: o.url,
@@ -26996,7 +27436,7 @@ ${formatServices(rows)}
       }
       sayWalled(
         resolve7(dir),
-        refused.filter((c) => !handed.some((h) => h.url === c.url && (h.outcome === "added" || h.outcome === "repaired")))
+        refused.filter((c) => !handed.some((h) => (h.url === c.url || h.url === redactUrl(c.url)) && (h.outcome === "added" || h.outcome === "repaired")))
       );
       if (!r.added && !repaired) await exitClosed(1);
       return;
@@ -27011,6 +27451,7 @@ ${formatServices(rows)}
         offline: p.bools.has("offline"),
         force: p.bools.has("force")
       });
+      if (r.unanswered) process.exitCode = 1;
       if (p.bools.has("json")) {
         process.stdout.write(JSON.stringify(r, null, 2) + "\n");
         return;
@@ -27019,6 +27460,7 @@ ${formatServices(rows)}
       const lines = [
         `ultrasearch refcheck: ${s.references} reference(s) in ${basename4(r.refsFile)}`,
         r.offline ? `  offline:  parsed only \u2014 nothing looked up` : `  resolved: ${s.resolved} (${s.viaPubmed} PubMed, ${s.viaCrossref} Crossref) \xB7 unresolved: ${s.unresolved}`,
+        ...r.unanswered ? [`  INCOMPLETE: ${r.unanswered.join(" ")} An unresolved reference may exist: run this again before calling it wrong.`] : [],
         ...r.offline ? [] : [
           `  fields:   ${s.withDiscrepancies} reference(s) with a discrepancy \u2014 ${s.fieldMismatches} mismatch(es), ${s.fieldsMissing} missing`,
           `  DOIs:     ${s.doisCited} cited, ${s.doisBroken} not resolving`

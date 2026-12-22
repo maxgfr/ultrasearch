@@ -127,8 +127,11 @@ export const standardsBackend: Backend = async (ctx): Promise<BackendResult> => 
     kept++;
   }
 
-  const apiDown = !mdnResult.ok && !titleResult.ok && rfcHits.every((x) => x === null);
-  if (apiDown) notes.push("Standards backends (IETF datatracker + MDN) were unreachable.");
+  // Each on its own: MDN's hits say nothing of what the datatracker holds.
+  const rfcDown = bigram !== "" && !titleResult.ok;
+  if (!mdnResult.ok && (rfcDown || !bigram)) notes.push("Standards backends (IETF datatracker + MDN) were unreachable.");
+  else if (!mdnResult.ok) notes.push("MDN was unreachable: only RFCs were looked up.");
+  else if (rfcDown) notes.push("The IETF datatracker was unreachable: only MDN was looked up.");
   notes.push(items.length ? `Standards backend returned ${items.length} spec(s).` : "Standards backend found no matching specs.");
   return { backend: "standards", items, notes };
 };

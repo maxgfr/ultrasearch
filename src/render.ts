@@ -6,6 +6,7 @@ import type { Manifest, Source, VerdictKind, VerifyResult } from "./types.js";
 import { readDossier } from "./dossier.js";
 import { citedSourceIds, codeMask } from "./claims.js";
 import { slugify, RUN_SLUG } from "./util.js";
+import { redactDeep, redactText } from "./redact.js";
 
 // Verdict severity (worst wins) for the per-source citation badge.
 const VERDICT_SEVERITY: Record<VerdictKind, number> = { supported: 0, partial: 1, unsupported: 2, refuted: 3 };
@@ -301,7 +302,8 @@ export function loadRenderContext(dir: string): RenderContext {
   for (const tier of TIERS) {
     const p = join(dir, tier.file);
     if (!existsSync(p)) continue;
-    const text = readFileSync(p, "utf8");
+    // The report links pages in its own words, credentials included.
+    const text = redactText(readFileSync(p, "utf8"));
     tiers.push({ tier, text });
     for (const id of citedSourceIds(text)) cited.add(id);
   }
@@ -319,7 +321,7 @@ function readVerify(dir: string): VerifyResult | undefined {
   const p = join(dir, "VERIFY.json");
   if (!existsSync(p)) return undefined;
   try {
-    return JSON.parse(readFileSync(p, "utf8")) as VerifyResult;
+    return redactDeep(JSON.parse(readFileSync(p, "utf8")) as VerifyResult);
   } catch {
     return undefined;
   }

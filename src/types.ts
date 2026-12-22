@@ -510,6 +510,7 @@ export interface Manifest {
   backends: BackendKind[]; // requested
   backendsUsed: BackendKind[]; // returned at least one source
   unanswered?: Unanswered[]; // asked, and blocked, throttled or unreachable: their silence is unknown, not empty
+  partial?: Unanswered[]; // answered in part: a later page, another wording or one of their sites was refused
   enginesFused?: BackendKind[]; // discovery lanes whose results were fused this run (incl. "host", the host-search lane)
   // What the harness web-search lane contributed. `supplied: 0` on a run that
   // could have had one is the signal that the best engine available was not
@@ -588,6 +589,7 @@ export interface CheckResult {
   semantic?: VerifyResult; // populated only by `check --semantic` (folds VERIFY.json)
   walledCited?: { id: string; wall: string }[]; // cited sources whose extract is a wall — always an error
   snippetCited?: { id: string; why: string }[]; // cited sources holding only a snippet / a near-empty extract (warn; --fail-on-wall fails)
+  missingCited?: string[]; // cited sources whose extract is gone or empty — always an error
 }
 
 // ---------------------------------------------------------------------------

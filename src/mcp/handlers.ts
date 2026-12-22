@@ -3,7 +3,8 @@ import { searchFlights } from "../flights.js";
 import { rankFlightOffers } from "../flight-offers.js";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { runBackends } from "../backends/registry.js";
+import { partlyAnswered, runBackends, unanswered } from "../backends/registry.js";
+import { redactDeep, redactText } from "../redact.js";
 import { runBrainstorm } from "../brainstorm.js";
 import { runCheck } from "../check.js";
 import { buildSource, RENUMBERS, reportsOverwritten } from "../dossier.js";
@@ -237,8 +238,13 @@ const PAGE_TOOLS = new Set([
 export async function callTool(name: string, args: Record<string, unknown>, defaults: HandlerDefaults = {}): Promise<ToolOutcome> {
   const confined = confineArgs(name, args, defaults.root, defaults.defaultRun);
   const run = () => dispatch(name, confined, defaults);
-  const result = PAGE_TOOLS.has(name) ? await withBrowserClosed(run) : await run();
-  return outcome(name, result);
+  try {
+    // As the CLI does with what it prints: no URL leaves with a credential in it.
+    return outcome(name, redactDeep(PAGE_TOOLS.has(name) ? await withBrowserClosed(run) : await run()));
+  } catch (e) {
+    if (e instanceof Error) e.message = redactText(e.message);
+    throw e;
+  }
 }
 
 // The MCP twin of the CLI's exit-2 refusals (NO_WRITE_REFUSED in src/cli.ts).
@@ -251,6 +257,7 @@ const NO_WRITE_REFUSED_TOOLS: Record<string, string> = {
   ultrasearch_ingest: "it adds new [S#] entries to a dossier on disk",
   ultrasearch_merge: "it unions the sub-dossiers into a master dossier on disk",
   ultrasearch_verify: "it emits a worklist for skeptics to read from disk",
+  ultrasearch_relink: "it rewrites a source's url in a dossier on disk",
   ultrasearch_drop: "it removes sources from a dossier on disk",
   ultrasearch_refcheck: "it writes refcheck.json, REFCHECK.md and a dossier of the resolved references",
 };
@@ -410,10 +417,14 @@ async function handleSearch(args: Record<string, unknown>): Promise<unknown> {
   const max = positive(args.max_sources, "max_sources") ?? 10;
   const items = results.flatMap((r) => r.items).slice(0, max);
   const notes = results.flatMap((r) => r.notes);
+  const [silent] = unanswered(results);
+  const [partial] = partlyAnswered(results);
   return {
     query,
     backend,
     count: items.length,
+    ...(silent ? { unanswered: silent.why } : {}),
+    ...(partial ? { partial: partial.why } : {}),
     // A backend that degraded is information, not a failure: it bounds what
     // the caller may conclude from an empty result.
     ...(notes.length ? { notes } : {}),
@@ -453,6 +464,8 @@ async function handleGather(args: Record<string, unknown>): Promise<unknown> {
     mode: options.mode,
     depth: options.depth,
     sources: res.sources.length,
+    ...(res.manifest.unanswered ? { unanswered: res.manifest.unanswered } : {}),
+    ...(res.manifest.partial ? { partial: res.manifest.partial } : {}),
     // The mode's own result, inline — for deals, the codes to try with their [S#].
     ...Object.fromEntries(extraSummaries(res.sources, res.manifest).map((s) => [s.key, s.data])),
     ...(res.manifest.notes?.length ? { notes: res.manifest.notes } : {}),
@@ -467,6 +480,16 @@ async function handleGather(args: Record<string, unknown>): Promise<unknown> {
       ...head,
       artifacts: artifactMap(res.dir),
       next: "Nothing was written. Answer from the artifacts above, citing [S#]. ultrasearch_check cannot run without files — the grounding discipline is yours.",
+    };
+  }
+  if (res.kept) {
+    return {
+      run: res.dir,
+      ...head,
+      kept: res.kept,
+      next:
+        `This run read nothing. The dossier already in ${res.dir} was left as it was (${res.kept.sources} source(s)): it holds nothing from this run. ` +
+        `Search the web yourself and add the pages with ultrasearch_ingest, or gather again later.`,
     };
   }
   return {
@@ -527,6 +550,7 @@ function handleMerge(args: Record<string, unknown>): unknown {
 
   refuseOverReport(master, bool(args.force), RENUMBERS("merge"));
   const res = runMerge({ runs, master, question: str(args.question), mode: str(args.mode) as ModeName | undefined, force: bool(args.force) });
+  if (res.kept) throw new ToolError(`the sub-dossiers hold no page that was read — the master in ${res.dir} was left as it was. Gather again, then merge.`);
   return {
     run: res.dir,
     dossier_md: join(res.dir, "DOSSIER.md"),
@@ -585,6 +609,7 @@ async function handleRefcheck(args: Record<string, unknown>): Promise<unknown> {
         fields: e.fields.filter((f) => f.status !== "match"),
         ...(e.doi?.resolves === false ? { doi: "does not resolve" } : {}),
       })),
+    ...(res.unanswered ? { unanswered: res.unanswered } : {}),
     notes: res.notes,
     next: hasDossier
       ? `Read ${join(res.dir, "REFCHECK.md")}; ${res.dir} is a dossier in which source S<n> is reference n — write REPORT.md to the verification template, citing [S#], then ultrasearch_check with run: ${res.dir}.`

@@ -264,6 +264,9 @@ describe("ULTRASEARCH_NO_WRITE and the MCP server", () => {
     await expect(callTool("ultrasearch_fetch", { run: "/tmp/d", url: "https://example.test" })).rejects.toThrow(/cannot run while ULTRASEARCH_NO_WRITE is set/);
     await expect(callTool("ultrasearch_merge", { runs: ["/tmp/a", "/tmp/b"] })).rejects.toThrow(/cannot run while ULTRASEARCH_NO_WRITE is set/);
     await expect(callTool("ultrasearch_verify", { run: "/tmp/d" })).rejects.toThrow(/cannot run while ULTRASEARCH_NO_WRITE is set/);
+    await expect(callTool("ultrasearch_relink", { run: "/tmp/d", id: "S1", url: "https://example.test" })).rejects.toThrow(
+      /cannot run while ULTRASEARCH_NO_WRITE is set/,
+    );
   });
 
   it("stops advertising the write tools as writers", () => {

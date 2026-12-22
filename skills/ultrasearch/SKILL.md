@@ -42,7 +42,7 @@ For a question that a few cited lines answer. No report, no render. `<RUN>` is a
    node <skill-dir>/scripts/ultrasearch.mjs lookup --q "<question>" --urls "<url>,<url>" --run <RUN>
    ```
    If something is missing, call it once more with other pages, or with the same page and a narrower `--q`. For a price, a date or a rule, look for a second source that agrees.
-3. **Write** the answer the user will read, short, with each fact in a link to its page: `[420 €](https://…)`. After what no page says, write "(unverified)" or "(my calculation)". Say what you could not read in one short clause: "I could not open the Farnell page."
+3. **Write** the answer the user will read, short, with each fact in a link to its page: `[420 €](https://…)`. After what no page says, write "(unverified)" or "(my calculation)". Say what you could not read in one short clause: "I could not open the Farnell page." "I found no evidence that it works" is a claim about the subject: cite it, or say "in the 4 pages I read".
 4. **Check that text, then send it unchanged.** Exit 0 is required; settle the warnings about figures.
    ```
    node <skill-dir>/scripts/ultrasearch.mjs check --run <RUN> --answer - <<'EOF'
@@ -64,7 +64,7 @@ Move to the full run, in a new directory, when the pages contradict each other, 
    ```
    `--mode` adds API sources and picks the report outline: `topic` (default), `bug`, `research` (papers), `clinical` (medicine), `learn` (a lesson), `startup` (a market), `deals`. See [modes.md](references/modes.md). A Chrome or Brave window with its own profile may open to read a difficult page, and closes at the end; `--browser off` prevents it.
 
-3. **Read** `<RUN>/DOSSIER.md`, then the extracts in `<RUN>/sources/S#.md` that bear on the question. The dossier names what went wrong: engines that did not answer (what they hold is unknown, not absent), question terms barely covered, sources that are walls (do not cite them) or snippets only. `trust` tells how a source arrived, not whether it is good. Prefer the primary source, and say so in the report when only a weak one supports a claim. At `summary` and `standard` a long page is cut to the passages that match the question: `fetch --url "<page>" --out <RUN> --q "<other aspect>"` adds the ones on another aspect, under the same number.
+3. **Read** `<RUN>/DOSSIER.md`, then the extracts in `<RUN>/sources/S#.md` that bear on the question. The dossier names what went wrong: engines that did not answer, or only in part (what they hold is unknown, not absent), question terms barely covered, sources that are walls (do not cite them) or snippets only. `trust` tells how a source arrived, not whether it is good. Prefer the primary source, and say so in the report when only a weak one supports a claim. At `summary` and `standard` a long page is cut to the passages that match the question: `fetch --url "<page>" --out <RUN> --q "<other aspect>"` adds the ones on another aspect, under the same number.
 
 4. **Fill the gaps**: search again for an aspect the user asked about, a poorly covered term, or a primary source still missing (official documentation, the specification, the paper, the code). Add all the pages in one call:
    ```

@@ -11,7 +11,7 @@
 import { cleanInline, decodeEntities, politeDelayMs, sleep } from "../backends/fetch.js";
 import { deaccent } from "../engine.js";
 import { contactUa } from "../backends/fetch.js";
-import { apiGet } from "../backends/backoff.js";
+import { apiFailure, apiGet } from "../backends/backoff.js";
 import type { CitedReference } from "./parse.js";
 import { vancouverName } from "./parse.js";
 import { titleSimilarity } from "./diff.js";
@@ -58,6 +58,8 @@ export interface ResolveOutcome {
   records: Map<number, ResolvedRecord>;
   doiChecks: Map<string, DoiCheck>;
   notes: string[];
+  /** The services that refused or failed a request: what they hold on these references is unknown. */
+  unanswered: string[];
 }
 
 async function polite(): Promise<void> {
@@ -72,14 +74,14 @@ function firstPage(pages?: string): string | undefined {
 }
 
 /** ecitmatch: journal|year|volume|first page|first author|key| → PMID, for every reference complete enough. */
-export async function ecitmatch(refs: CitedReference[]): Promise<Map<number, string>> {
+export async function ecitmatch(refs: CitedReference[], get = apiGet): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const lines = refs
     .filter((r) => r.journal && r.year && (r.volume || firstPage(r.pages)) && r.authors.length)
     .map((r) => [r.journal, r.year, r.volume ?? "", firstPage(r.pages) ?? "", r.authors[0], String(r.n), ""].join("|"));
   for (let i = 0; i < lines.length; i += 50) {
     const bdata = lines.slice(i, i + 50).join("\r");
-    const r = await apiGet(`${EUTILS}/ecitmatch.cgi?db=pubmed&retmode=xml&tool=ultrasearch&bdata=${encodeURIComponent(bdata)}`, {
+    const r = await get(`${EUTILS}/ecitmatch.cgi?db=pubmed&retmode=xml&tool=ultrasearch&bdata=${encodeURIComponent(bdata)}`, {
       json: false,
       accept: "text/plain",
     });
@@ -95,18 +97,18 @@ export async function ecitmatch(refs: CitedReference[]): Promise<Map<number, str
   return out;
 }
 
-async function esearch(term: string): Promise<string[]> {
-  const r = await apiGet(`${EUTILS}/esearch.fcgi?db=pubmed&retmode=json&retmax=3&tool=ultrasearch&term=${encodeURIComponent(term)}`);
+async function esearch(term: string, get = apiGet): Promise<string[]> {
+  const r = await get(`${EUTILS}/esearch.fcgi?db=pubmed&retmode=json&retmax=3&tool=ultrasearch&term=${encodeURIComponent(term)}`);
   await polite();
   return r.ok && Array.isArray(r.data?.esearchresult?.idlist) ? r.data.esearchresult.idlist : [];
 }
 
 /** esummary for many PMIDs → the metadata Vancouver compares against. */
-export async function esummary(pmids: string[]): Promise<Map<string, ResolvedRecord>> {
+export async function esummary(pmids: string[], get = apiGet): Promise<Map<string, ResolvedRecord>> {
   const out = new Map<string, ResolvedRecord>();
   for (let i = 0; i < pmids.length; i += BATCH) {
     const ids = pmids.slice(i, i + BATCH);
-    const r = await apiGet(`${EUTILS}/esummary.fcgi?db=pubmed&retmode=json&tool=ultrasearch&id=${ids.join(",")}`);
+    const r = await get(`${EUTILS}/esummary.fcgi?db=pubmed&retmode=json&tool=ultrasearch&id=${ids.join(",")}`);
     await polite();
     const result = r.ok ? r.data?.result : undefined;
     if (!result) continue;
@@ -158,11 +160,11 @@ export function initialsOf(foreName: string): string {
 }
 
 /** efetch XML for many PMIDs → each article's abstract (structured abstracts keep their section labels) and ForeName-based author list. */
-export async function efetchArticles(pmids: string[]): Promise<Map<string, EfetchArticle>> {
+export async function efetchArticles(pmids: string[], get = apiGet): Promise<Map<string, EfetchArticle>> {
   const out = new Map<string, EfetchArticle>();
   for (let i = 0; i < pmids.length; i += BATCH) {
     const ids = pmids.slice(i, i + BATCH);
-    const r = await apiGet(`${EUTILS}/efetch.fcgi?db=pubmed&retmode=xml&rettype=abstract&tool=ultrasearch&id=${ids.join(",")}`, {
+    const r = await get(`${EUTILS}/efetch.fcgi?db=pubmed&retmode=xml&rettype=abstract&tool=ultrasearch&id=${ids.join(",")}`, {
       json: false,
       accept: "application/xml",
     });
@@ -227,8 +229,8 @@ export function crossrefRecord(w: any, how: ResolvedRecord["how"]): ResolvedReco
   };
 }
 
-export async function crossrefByDoi(doi: string): Promise<ResolvedRecord | undefined> {
-  const r = await apiGet(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { userAgent: contactUa() });
+export async function crossrefByDoi(doi: string, get = apiGet): Promise<ResolvedRecord | undefined> {
+  const r = await get(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { userAgent: contactUa() });
   await polite();
   return r.ok ? crossrefRecord(r.data?.message, "doi") : undefined;
 }
@@ -265,8 +267,8 @@ export function bibliographicScore(ref: CitedReference, w: any, rec: ResolvedRec
   return score;
 }
 
-export async function crossrefBibliographic(ref: CitedReference): Promise<ResolvedRecord | undefined> {
-  const r = await apiGet(`https://api.crossref.org/works?rows=5&query.bibliographic=${encodeURIComponent(ref.raw)}`, { userAgent: contactUa() });
+export async function crossrefBibliographic(ref: CitedReference, get = apiGet): Promise<ResolvedRecord | undefined> {
+  const r = await get(`https://api.crossref.org/works?rows=5&query.bibliographic=${encodeURIComponent(ref.raw)}`, { userAgent: contactUa() });
   await polite();
   const items: any[] = r.ok && Array.isArray(r.data?.message?.items) ? r.data.message.items : [];
   let best: { rec: ResolvedRecord; score: number } | undefined;
@@ -281,8 +283,8 @@ export async function crossrefBibliographic(ref: CitedReference): Promise<Resolv
 // --- doi.org ----------------------------------------------------------------
 
 /** Ask doi.org's handle API whether a DOI exists, and where it points. */
-export async function checkDoi(doi: string): Promise<DoiCheck> {
-  const r = await apiGet(`https://doi.org/api/handles/${encodeURIComponent(doi)}`);
+export async function checkDoi(doi: string, get = apiGet): Promise<DoiCheck> {
+  const r = await get(`https://doi.org/api/handles/${encodeURIComponent(doi)}`);
   await polite();
   const code = r.data?.responseCode;
   if (code === 1) {
@@ -303,16 +305,32 @@ export async function checkDoi(doi: string): Promise<DoiCheck> {
  */
 export async function resolveReferences(refs: CitedReference[]): Promise<ResolveOutcome> {
   const notes: string[] = [];
+  // A service that did not answer says nothing of a reference: without this, an
+  // outage reads as a list of references that do not exist.
+  const refused = new Map<string, { times: number; why: string }>();
+  const get: typeof apiGet = async (url, opts = {}) => {
+    const r = await apiGet(url, opts);
+    const garbled = r.ok && opts.json !== false && typeof r.data === "string" && r.data.trim() !== "";
+    if ((!r.ok && r.status !== 404) || garbled) {
+      const host = new URL(url).hostname;
+      const service = host.endsWith("ncbi.nlm.nih.gov") ? "PubMed" : host === "doi.org" ? "doi.org" : "Crossref";
+      refused.set(service, { times: (refused.get(service)?.times ?? 0) + 1, why: apiFailure(service, r) });
+    }
+    return r;
+  };
   const pmidOf = new Map<number, { pmid: string; how: ResolvedRecord["how"] }>();
   for (const r of refs) if (r.pmid) pmidOf.set(r.n, { pmid: r.pmid, how: "pmid" });
 
-  const matched = await ecitmatch(refs.filter((r) => !pmidOf.has(r.n)));
+  const matched = await ecitmatch(
+    refs.filter((r) => !pmidOf.has(r.n)),
+    get,
+  );
   for (const [n, pmid] of matched) pmidOf.set(n, { pmid, how: "ecitmatch" });
 
   for (const r of refs) {
     if (pmidOf.has(r.n)) continue;
     if (r.doi) {
-      const ids = await esearch(`${r.doi}[aid]`);
+      const ids = await esearch(`${r.doi}[aid]`, get);
       if (ids.length === 1) {
         pmidOf.set(r.n, { pmid: ids[0]!, how: "doi" });
         continue;
@@ -323,14 +341,14 @@ export async function resolveReferences(refs: CitedReference[]): Promise<Resolve
         .replace(/[^\p{L}\p{N}\s-]/gu, " ")
         .replace(/\s+/g, " ")
         .trim();
-      const ids = await esearch(`${t}[ti]${r.year ? ` AND ${r.year}[dp]` : ""}`);
+      const ids = await esearch(`${t}[ti]${r.year ? ` AND ${r.year}[dp]` : ""}`, get);
       if (ids.length >= 1 && ids.length <= 3) pmidOf.set(r.n, { pmid: ids[0]!, how: "title" });
     }
   }
 
   const pmids = [...new Set([...pmidOf.values()].map((v) => v.pmid))];
-  const summaries = pmids.length ? await esummary(pmids) : new Map<string, ResolvedRecord>();
-  const articles = pmids.length ? await efetchArticles(pmids) : new Map<string, EfetchArticle>();
+  const summaries = pmids.length ? await esummary(pmids, get) : new Map<string, ResolvedRecord>();
+  const articles = pmids.length ? await efetchArticles(pmids, get) : new Map<string, EfetchArticle>();
 
   const records = new Map<number, ResolvedRecord>();
   for (const r of refs) {
@@ -344,7 +362,7 @@ export async function resolveReferences(refs: CitedReference[]): Promise<Resolve
       records.set(r.n, { ...rec, how: hit!.how, ...(abs ? { abstract: abs } : {}), ...(alternates ? { authorAlternates: alternates } : {}) });
       continue;
     }
-    const viaCrossref = (r.doi ? await crossrefByDoi(r.doi) : undefined) ?? (r.title ? await crossrefBibliographic(r) : undefined);
+    const viaCrossref = (r.doi ? await crossrefByDoi(r.doi, get) : undefined) ?? (r.title ? await crossrefBibliographic(r, get) : undefined);
     if (viaCrossref) records.set(r.n, viaCrossref);
   }
   if (summaries.size < pmids.length) notes.push(`PubMed returned no summary for ${pmids.length - summaries.size} PMID(s).`);
@@ -352,7 +370,8 @@ export async function resolveReferences(refs: CitedReference[]): Promise<Resolve
   const doiChecks = new Map<string, DoiCheck>();
   for (const r of refs) {
     if (!r.doi || doiChecks.has(r.doi.toLowerCase())) continue;
-    doiChecks.set(r.doi.toLowerCase(), await checkDoi(r.doi));
+    doiChecks.set(r.doi.toLowerCase(), await checkDoi(r.doi, get));
   }
-  return { records, doiChecks, notes };
+  const unanswered = [...refused.values()].map((f) => `${f.why} ${f.times} request(s) went without an answer.`);
+  return { records, doiChecks, notes, unanswered };
 }

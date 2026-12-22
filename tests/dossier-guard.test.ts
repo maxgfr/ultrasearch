@@ -358,9 +358,10 @@ describe("one writer per dossier, across processes", () => {
     expect(writer.stderr).toContain("is being written by another ultrasearch process");
     const reader = spawnSync(process.execPath, [CLI, "drop", "--run", dir, "--id", "S1", "--dry-run"], { encoding: "utf8", env });
     expect(reader.status).toBe(0);
-    // A flag the command does not read changes nothing: this drop still drops, so it still waits.
+    // The preview of another command is not one here: refused at once, before any wait.
     const stray = spawnSync(process.execPath, [CLI, "drop", "--run", dir, "--id", "S1", "--list"], { encoding: "utf8", env });
-    expect(stray.status).toBe(1);
+    expect(stray.status).toBe(2);
+    expect(stray.stderr).not.toContain("waiting for another");
     expect(readDossier(dir).sources.map((s) => s.id)).toContain("S1");
     expect(spawnSync(process.execPath, [CLI, "check", "--run", dir], { encoding: "utf8", env }).stderr).not.toContain("waiting for another");
   });

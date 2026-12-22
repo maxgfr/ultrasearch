@@ -6,7 +6,8 @@ import type { ClaimEvidencePair, Source, Verdict, VerdictKind, VerifyResult } fr
 import { DEEP_CAPS } from "./types.js";
 import { unitSourceTokens, unitsOfFile } from "./claims.js";
 import { absentFigures, type Evidence, evidenceOf, recordTitle } from "./grounding.js";
-import { readJson, readSourceText, sourceIdentityError, upgradeLegacySources } from "./dossier.js";
+import { redactText } from "./redact.js";
+import { heldText, missingText, readJson, sourceIdentityError, upgradeLegacySources } from "./dossier.js";
 import { focusedSnippet } from "./backends/fetch.js";
 
 const HARD_FILES = ["REPORT.md"];
@@ -106,7 +107,7 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
   const textOf = (s: Source): string => {
     let t = textCache.get(s.id);
     if (t === undefined) {
-      t = readSourceText(dir, s);
+      t = heldText(dir, s) ?? "";
       textCache.set(s.id, t);
     }
     return t;
@@ -154,7 +155,7 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
           claimId,
           file,
           sourceId: id,
-          claim: claim.trim().slice(0, 400),
+          claim: redactText(claim.trim()).slice(0, 400),
           extractPath: s.extract,
           trust: s.trust,
           source: s,
@@ -184,6 +185,10 @@ export function buildWorklist(dir: string, opts: { maxVerify?: number; shards?: 
           .sort(cmp)
           .filter((_, i) => i % shards === shard)
       : kept;
+  // A verdict given without the page is worth nothing: an extract that is gone
+  // stops the worklist here, with the command that brings it back.
+  const lost = opts.keysOnly ? [] : [...new Set(shaped.map((p) => p.source))].filter((s) => !textOf(s));
+  if (lost.length) throw new Error(missingText(dir, lost));
   // Only NOW read the extracts — one focused digest per SURVIVING pair. The key
   // order below is the artifact's byte order; do not reshuffle it.
   const emit = (p: LightPair): ClaimEvidencePair => {
@@ -306,6 +311,7 @@ export const pairKey = (p: { claimId: string; sourceId: string }): string => `${
 
 export interface BindingReport {
   derivable: boolean; // could the CURRENT worklist be re-derived at all?
+  why?: string; // when it could not
   stale: string[]; // keys whose stored content contradicts the current worklist
   unbound: string[]; // adjudicated keys carrying no fingerprint (strict mode only)
   bound: Verdict[]; // the rows, with a confirmed/stamped `fingerprint` where earned
@@ -339,11 +345,10 @@ export function bindToWorklist(dir: string, verdicts: Verdict[], opts: { strict?
   let expected: ClaimEvidencePair[];
   try {
     expected = buildWorklist(dir, { maxVerify: UNCAPPED }).worklist.pairs;
-  } catch {
-    // No derivable worklist (no sources.json / unreadable extract): nothing can
-    // be vouched for here. Callers fail closed on `derivable === false` where a
-    // green result would otherwise mean "verified".
-    return { derivable: false, stale: [], unbound: [], bound: verdicts, expected: [] };
+  } catch (e) {
+    // No derivable worklist (no sources.json / an extract that is gone): nothing
+    // can be vouched for here. Both callers fail closed on it.
+    return { derivable: false, why: (e as Error).message, stale: [], unbound: [], bound: verdicts, expected: [] };
   }
   const byKey = new Map(expected.map((p) => [pairKey(p), p] as const));
   const saved = new Map<string, Set<string>>();
@@ -421,6 +426,7 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[]): Ver
   // BEFORE `writeArtifact` is what stops a stale adjudication from acquiring a
   // fresh fingerprint by being re-applied over edited text.
   const binding = bindToWorklist(dir, [...merged.values()]);
+  if (!binding.derivable) throw new Error(`the verdicts cannot be tied to what they judged: ${binding.why} (nothing was written)`);
   if (binding.stale.length) {
     throw new Error(
       `${binding.stale.length} verdict(s) judged text that has changed since the worklist was generated ` +

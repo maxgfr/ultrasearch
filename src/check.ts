@@ -4,11 +4,11 @@ import { join } from "node:path";
 import type { CheckResult, Manifest, Source, VerifyResult } from "./types.js";
 import { DEEP_CAPS } from "./types.js";
 import { maskedFile, unitsOfMasked, stripInlineCode, unitSourceTokens, stripHtmlComments, type Unit, TOKEN_RE, SOURCE_RE } from "./claims.js";
-import { readSourceText, sourceIdentityError, upgradeLegacyManifest, upgradeLegacySources } from "./dossier.js";
+import { heldText, missingText, sourceIdentityError, upgradeLegacyManifest, upgradeLegacySources } from "./dossier.js";
 import { isApiEndpoint } from "./citable.js";
-import { bindToWorklist, reduceVerdicts } from "./verify.js";
+import { bindToWorklist, pairKey, reduceVerdicts } from "./verify.js";
 import { sourceTextWithoutPassageLabels } from "./passages.js";
-import { answerForCheck, isPlainGap } from "./answer.js";
+import { ABSENCE_PAGES, answerForCheck, isAbsenceClaim, isPlainGap, isReportedAbsence, type Reading } from "./answer.js";
 import {
   absentFigures,
   absentQuotes,
@@ -22,7 +22,8 @@ import {
   sentencesOf,
   uncitedTail,
 } from "./grounding.js";
-import { canonicalizeUrl } from "./util.js";
+import { canonicalizeUrl, shq } from "./util.js";
+import { redactUrl } from "./redact.js";
 import { MIN_USEFUL_CHARS, usefulChars, wallPattern } from "./walls.js";
 import { hasOpenQuestions } from "./templates.js";
 
@@ -184,6 +185,27 @@ function applySemantic(dir: string, result: CheckResult, requireVerify: boolean)
     result.ok = false;
     result.errors.push(`Semantic verification failed: ${reduced.failures.length} claim(s) refuted or unsupported by their cited source (see VERIFY.json).`);
   }
+  // BINDING, under either flag: a verdict given on other words says nothing about
+  // the report as it stands, whatever it concluded.
+  const binding = bindToWorklist(dir, verdicts, { strict: true });
+  if (!binding.derivable) {
+    result.ok = false;
+    result.errors.push(
+      `${flag}: the claims of REPORT.md could not be paired with their sources again (${binding.why}), so no verdict can be ` +
+        `tied to the text it judged. Repair that, then re-run \`verify\` + \`verify --apply\`.`,
+    );
+  }
+  const current = new Set(binding.expected.map(pairKey));
+  const gone = binding.derivable ? verdicts.filter((v) => v.fingerprint && !current.has(pairKey(v))).map(pairKey) : [];
+  const stale = [...binding.stale, ...gone];
+  if (stale.length) {
+    result.ok = false;
+    result.errors.push(
+      `${flag}: ${stale.length} adjudicated pair(s) no longer match the text they judged ` +
+        `(${stale.slice(0, 6).join(", ")}${stale.length > 6 ? ", …" : ""}) — REPORT.md and/or the cited ` +
+        `extract changed since \`verify\` generated the worklist. Re-run \`verify\`, re-adjudicate, then \`verify --apply\`.`,
+    );
+  }
   // Deep exit-gate COVERAGE (requireVerify only): `reduceVerdicts` sees ONLY the
   // pairs present in verdicts[], so a wholly-dropped verdict row — e.g. an agent
   // deleting the refuted claims before `verify --apply` — is invisible to the
@@ -192,32 +214,14 @@ function applySemantic(dir: string, result: CheckResult, requireVerify: boolean)
   // fail closed on any pair without an adjudicated verdict. This also catches a
   // REPORT edited after verification (claim ids shift ⇒ re-verify).
   //
-  // …and the deep exit-gate BINDING: coverage answers "is every pair judged?",
-  // never "is the judgement still about THIS text?". Re-deriving the worklist
-  // also re-stamps each pair's content fingerprint (claim + full extract), so a
-  // REPORT claim rewritten — or an extract swapped — after `verify --apply`
-  // leaves the (claimId, sourceId) keys intact but the fingerprints apart, and
-  // the gate refuses to pass a verdict nobody gave for the current text.
+  // The binding above answers the other half: coverage is "is every pair
+  // judged?", never "is the judgement still about THIS text?". Re-deriving the
+  // worklist re-stamps each pair's content fingerprint (claim + full extract),
+  // so a claim rewritten — or an extract swapped — after `verify --apply` leaves
+  // the (claimId, sourceId) keys intact but the fingerprints apart. `strict`: a
+  // verdict must ALREADY carry its fingerprint, so re-running `check` cannot
+  // launder a stale ledger into a fresh one.
   if (requireVerify) {
-    // `strict`: at the gate an adjudicated verdict must ALREADY carry a matching
-    // fingerprint — nothing is bound here, so a stale ledger cannot be laundered
-    // into a fresh one by re-running `check`.
-    const binding = bindToWorklist(dir, verdicts, { strict: true });
-    if (!binding.derivable) {
-      result.ok = false;
-      result.errors.push(
-        `${flag}: REPORT's claim↔source worklist could not be re-derived (unreadable sources.json/extract), so the ` +
-          `verdicts cannot be bound to the text they judged — fix the dossier and re-run \`verify\` + \`verify --apply\`.`,
-      );
-    }
-    if (binding.stale.length) {
-      result.ok = false;
-      result.errors.push(
-        `${flag}: ${binding.stale.length} adjudicated pair(s) no longer match the text they judged ` +
-          `(${binding.stale.slice(0, 6).join(", ")}${binding.stale.length > 6 ? ", …" : ""}) — REPORT.md and/or the cited ` +
-          `extract changed since \`verify\` generated the worklist. Re-run \`verify\`, re-adjudicate, then \`verify --apply\`.`,
-      );
-    }
     if (binding.unbound.length) {
       result.ok = false;
       result.errors.push(
@@ -270,6 +274,19 @@ function readManifestSafe(dir: string): Manifest | undefined {
   }
 }
 
+const ABSENCE_HINT =
+  ` "I did not find any evidence …" tells the reader there is none, which needs a page that says so. Speak of your own reading instead: ` +
+  `"… in the 5 pages I read" passes when the dossier holds that many read in full, ${ABSENCE_PAGES} at least, and no search engine refused the run.`;
+
+/** Why `--answer` is not combined with the semantic gate, and the two commands that do the job. */
+export function answerHasNoVerdicts(dir: string): string {
+  const run = shq(dir);
+  return (
+    `the verdicts of \`verify\` were given on REPORT.md, not on this answer: --semantic and --require-verify cannot vouch for --answer. ` +
+    `Run them apart: \`ultrasearch check --run ${run} --semantic --require-verify\` for the report, then \`ultrasearch check --run ${run} --answer <file|->\` for the answer.`
+  );
+}
+
 export function runCheck(
   dir: string,
   opts: {
@@ -300,15 +317,23 @@ export function runCheck(
   const ids = new Set(sources.map((s) => s.id));
 
   const answering = opts.answer !== undefined;
+  if (answering && (opts.semantic || opts.requireVerify)) return blank(false, [answerHasNoVerdicts(dir)]);
   const present = answering ? [ANSWER] : [...HARD_FILES, ...SOFT_FILES].filter((f) => existsSync(join(dir, f)));
   const isHard = (f: string): boolean => f === ANSWER || HARD_FILES.includes(f);
   if (!present.some(isHard)) {
     return blank(false, [`No REPORT.md in ${dir} — write the report tier, then re-run check.`]);
   }
 
+  const manifest = readManifestSafe(dir);
+  // What stands behind "I did not find any evidence … in the pages I read".
+  const reading: Reading = {
+    pages: answering ? sources.filter((s) => !s.wall && !s.offTopic && s.fullText !== false && heldText(dir, s)).length : 0,
+    complete: !!manifest && !manifest.unanswered?.length && !manifest.partial?.length && !manifest.recallFloor,
+  };
   const readOn = new Set(sources.flatMap((s) => daysOf(s.fetchedAt)));
   const needsNoSource = (unit: string): boolean =>
-    isLinkingSentence(unit, readOn) || (answering && sentencesOf(unit).every((s) => isPlainGap(s) || isLinkingSentence(s, readOn)));
+    isLinkingSentence(unit, readOn) ||
+    (answering && sentencesOf(unit).every((s) => isPlainGap(s) || isReportedAbsence(s, reading) || isLinkingSentence(s, readOn)));
   const analyses = answering
     ? [analyzeFile(ANSWER, answerForCheck(opts.answer!, sources), needsNoSource)]
     : present.map((f) => analyzeFile(f, readFileSync(join(dir, f), "utf8"), needsNoSource));
@@ -353,10 +378,11 @@ export function runCheck(
     errors.push(`Dangling citation(s) not in sources.json: ${dangling.join(", ")}`);
   }
   if (unmarkedUnsourced.length) {
+    const absent = unmarkedUnsourced.some((u) => sentencesOf(u.text).some(isAbsenceClaim));
     errors.push(
       answering
         ? `${unmarkedUnsourced.length} paragraph(s) or list item(s) with no link to a page of this dossier. ` +
-            `Link the page (on the line that introduces a list, it covers the list), say "(unverified)" or "(my calculation)" after it, or cut it. "I could not …" in one short clause needs none.`
+            `Link the page (on the line that introduces a list, it covers the list), say "(unverified)" or "(my calculation)" after it, or cut it. "I could not …" in one short clause needs none.${absent ? ABSENCE_HINT : ""}`
         : `${unmarkedUnsourced.length} unsourced claim(s) in REPORT with no [S#] and no model-hint flag. ` + `Cite a source or flag as [M] / > [model-hint].`,
     );
   }
@@ -386,9 +412,9 @@ export function runCheck(
   // pass further down — both want the same files, and an 80-source dossier
   // shouldn't pay for them twice. `null` is UNKNOWN, which is what a missing OR
   // unreadable extract means to BOTH consumers: the wall scan won't call it a
-  // wall, the numeral pass won't call a figure unattributed. Missing is guarded
-  // by existsSync because readSourceText falls back to the (far too thin)
-  // snippet. Lazy and keyed by id: an uncited source is never opened.
+  // wall, the numeral pass won't call a figure unattributed. A CITED one is an
+  // error of its own (`missingCited`), so what they skip never passes. Lazy and
+  // keyed by id: an uncited source is never opened.
   // Map-from-entries: nothing enforces id uniqueness in a hand-edited
   // sources.json, and a duplicate id resolves here to the LAST entry carrying it.
   const bySourceId = new Map(sources.map((s) => [s.id, s] as const));
@@ -397,11 +423,7 @@ export function runCheck(
     let t = textCache.get(id);
     if (t === undefined) {
       const s = bySourceId.get(id);
-      try {
-        t = s && existsSync(join(dir, s.extract)) ? readSourceText(dir, s) : null;
-      } catch {
-        t = null;
-      }
+      t = (s && heldText(dir, s)) ?? null;
       textCache.set(id, t);
     }
     return t;
@@ -409,6 +431,7 @@ export function runCheck(
 
   const walledCited: { id: string; wall: string }[] = [];
   const snippetCited: { id: string; why: string }[] = [];
+  const missingCited: Source[] = [];
   const apiCited: string[] = [];
   for (const s of sources) {
     if (!citedIds.has(s.id)) continue;
@@ -419,11 +442,14 @@ export function runCheck(
       walledCited.push({ id: s.id, wall: worded ?? "consent/anti-bot wall" });
       continue;
     }
+    if (text === null) {
+      missingCited.push(s);
+      continue;
+    }
     if (s.fullText === false) {
       snippetCited.push({ id: s.id, why: "snippet only — the page fetch failed" });
       continue;
     }
-    if (text === null) continue; // absent or unreadable extract is UNKNOWN, not thin
     const n = usefulChars(sourceTextWithoutPassageLabels(text));
     if (n < MIN_USEFUL_CHARS) snippetCited.push({ id: s.id, why: `near-empty extract (${n} useful characters)` });
   }
@@ -436,6 +462,7 @@ export function runCheck(
         `A claim resting on one rests on nothing — re-\`fetch --url\` the page (or its text endpoint), cite another source, or \`drop --where wall\`.`,
     );
   }
+  if (missingCited.length) errors.push(missingText(dir, missingCited));
   if (snippetCited.length) {
     const msg =
       `${snippetCited.length} cited source(s) hold no readable page: ${snippetCited
@@ -467,8 +494,8 @@ export function runCheck(
   // asserted by a cited claim should appear in at least ONE of its cited
   // extracts — the "correct number, wrong source" class that mechanical
   // citation-presence can't see. Containment is tested on normalized text
-  // (group separators stripped) and is deliberately fail-open: an unreadable
-  // extract means UNKNOWN, not absent. Extracts come from the shared `textOf`
+  // (group separators stripped). An unreadable extract means UNKNOWN here, not
+  // absent: it already failed the check above. Extracts come from the shared `textOf`
   // cache (read at most once each, above) and are normalized at most once each
   // here, and the claim units are the ones `analyzeFile` already parsed — so an
   // 80-source dossier stays cheap and REPORT is never parsed twice.
@@ -476,7 +503,6 @@ export function runCheck(
   const quoteIssues: NonNullable<CheckResult["quoteIssues"]> = [];
   const foreignUrls = new Set<string>();
   const tails: string[] = [];
-  const manifest = readManifestSafe(dir);
   const evidence = new Map<string, Evidence | null>();
   const evidenceFor = (id: string): Evidence | null => {
     let e = evidence.get(id);
@@ -491,9 +517,9 @@ export function runCheck(
   // An address is known when a source lives there or some extract prints it.
   const known = new Set(sources.flatMap((s) => [s.url, s.canonicalUrl, s.meta?.textVia].filter((u) => typeof u === "string").map(canonicalizeUrl)));
   const knownUrl = (url: string): boolean => {
-    if (known.has(canonicalizeUrl(url))) return true;
+    if (known.has(canonicalizeUrl(redactUrl(url)))) return true;
     if (!sources.some((s) => textOf(s.id)?.includes(url))) return false;
-    known.add(canonicalizeUrl(url));
+    known.add(canonicalizeUrl(redactUrl(url)));
     return true;
   };
   // A digest holds a model's words, not the page's: it carries no quotation.
@@ -621,6 +647,7 @@ export function runCheck(
     ...(quoteIssues.length ? { quoteIssues } : {}),
     ...(walledCited.length ? { walledCited } : {}),
     ...(snippetCited.length ? { snippetCited } : {}),
+    ...(missingCited.length ? { missingCited: missingCited.map((s) => s.id) } : {}),
     filesChecked: present,
     sourceCitations,
     modelHints,

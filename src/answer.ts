@@ -44,11 +44,41 @@ const GAP = [
 const RIDER = /["“”«»;:]|\d|\b(?:because|since|as|so|but|which|who|although|though|while|and|that|car|parce|puisque|mais|donc|qui|que|dont|alors|et)\b/i;
 
 // "I did not find evidence of harm": what the sources show, told as a search
-// that failed. It is a claim about the subject, and needs its source.
+// that failed. It is a claim about the subject, and needs its source. So is "any
+// evidence supporting it", "any study linking them": whatever follows the word
+// "evidence", unless it names a document ("the evidence review").
+const A_DOCUMENT = "(?! (?:review|report|page|table|summary|synthesis|brief|map|profile|file|pdf|document|section)s?\\b)";
 const ABOUT_EVIDENCE = [
-  /\b(?:find|found)\b.*?\b(?:evidence|proof|signs?|indications?|(?:links?|relationships?)(?= between| with)|associations?|correlations?|differences?|(?:side[- ]|adverse )?effects?|benefits?|harms?|risks?|dangers?|toxicity|(?:increase|reduction|improvement)s?(?= (?:in|of)\b))(?=[.!]?$| (?:of|for|in|between|with|to|from|on|against|or|among)\b)/i,
-  /\btrouvé(?!\p{L}).*?(?<!\p{L})(?:preuves?|signes?|indices?|liens?(?= entre| avec)|associations?|corrélations?|différences?|effets?|bénéfices?|risques?|dangers?|toxicité)(?!\p{L})/iu,
+  new RegExp(`\\b(?:find|found)\\b.*?\\b(?:evidence|proof)\\b${A_DOCUMENT}`, "i"),
+  /\b(?:find|found)\b.*?\b(?:signs?|indications?|support(?= for\b)|(?:links?|relationships?)(?= between| with)|associations?|correlations?|differences?|(?:side[- ]|adverse )?effects?|benefits?|harms?|risks?|dangers?|toxicity|efficacy|effectiveness|(?:increase|reduction|improvement)s?(?= (?:in|of)\b))(?=[.!]?$| (?:of|for|in|between|with|to|from|on|against|or|among|associated|linked|related|caused|due|attributable|reported|observed|after|during|following)\b)/i,
+  /\b(?:find|found)\b.*?\b(?:anything|sources?|stud(?:y|ies)|trials?|research|papers?|articles?|reports?|publications?|reviews?|data|literature|results?)\b.*?\b(?:supporting|backing|linking|associating|connecting|proving|disproving|demonstrating|suggesting|refuting|contradicting)\b/i,
+  /\b(?:find|found)\b.*?\b(?:stud(?:y|ies)|trials?|research|papers?|data|literature|meta-analys[ei]s)\b.*?\b(?:showing|confirming|indicating|establishing|reporting)\b/i,
+  /\btrouv(?:é|er)(?!\p{L}).*?(?<!\p{L})(?:preuves?|signes?|indices?|liens?(?= entre| avec)|associations?|corrélations?|différences?|effets?|bénéfices?|risques?|dangers?|toxicité|efficacité)(?!\p{L})/iu,
+  /\btrouv(?:é|er)(?!\p{L}).*?(?<!\p{L})(?:rien|sources?|études?|essais?|recherches?|travaux|articles?|publications?|données|éléments?|littérature)(?!\p{L}).*?(?<!\p{L})(?:soutenant|appuyant|étayant|démontrant|montrant|prouvant|reliant|associant|suggérant|confirmant|réfutant|contredisant|en faveur|à l['’]appui)(?!\p{L})/iu,
 ];
+
+const NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const NOMBRES = ["un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze"];
+// "in the 5 pages I read": the search, and not the subject, is what is spoken of.
+const WHERE_I_LOOKED = [
+  new RegExp(
+    `,? ?\\b(?:in|among|on|across) (?:any of |all )?(?:the|these|those) (?:(\\d{1,3}|${NUMBERS.join("|")}) )?(?:pages?|sources?|documents?|articles?|papers?|studies) (?:that )?(?:i|we) (?:have )?(?:read|opened|checked)\\b,? ?`,
+    "i",
+  ),
+  new RegExp(
+    `,? ?(?<!\\p{L})(?:dans|parmi) (?:aucune? des |toutes? )?(?:les|ces) (?:(\\d{1,3}|${NOMBRES.join("|")}) )?(?:pages?|sources?|documents?|articles?|études?) (?:que j['’]ai |que nous avons )?(?:lue?s?|ouverte?s?|consultée?s?)(?!\\p{L}),? ?`,
+    "iu",
+  ),
+];
+
+/** What a run read, and whether every engine it asked answered in full. */
+export interface Reading {
+  pages: number;
+  complete: boolean;
+}
+
+/** Fewer pages than this say nothing by their silence. */
+export const ABSENCE_PAGES = 3;
 
 /** The end of a list of names: "Farnell, Mouser and DigiKey". Names only, so nothing is said of them. */
 const LAST_NAME = /\s(?:and|or|et|ou)\s+(?!I\b)(?:\p{Lu}[\p{L}\p{N}-]*|[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+)(?=[.!]?$)/u;
@@ -60,8 +90,40 @@ const LAST_NAME = /\s(?:and|or|et|ou)\s+(?!I\b)(?:\p{Lu}[\p{L}\p{N}-]*|[\p{L}\p{
  * through.
  */
 export function isPlainGap(sentence: string): boolean {
-  const s = stripInlineCode(sentence).replace(/[*_]/g, "").trim().replace(LAST_NAME, "");
-  return GAP.some((g) => g.test(s)) && !ABOUT_EVIDENCE.some((e) => e.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
+  const s = plain(sentence);
+  return isShortGap(s) && !ABOUT_EVIDENCE.some((e) => e.test(s));
+}
+
+const plain = (sentence: string): string => stripInlineCode(sentence).replace(/[*_]/g, "").trim();
+
+function isShortGap(sentence: string): boolean {
+  const s = sentence.replace(LAST_NAME, "");
+  return GAP.some((g) => g.test(s)) && !RIDER.test(s.replace(/^.{12}/, "")) && s.split(/\s+/).length <= 20;
+}
+
+/**
+ * "I did not find any evidence supporting this treatment.": the state of the
+ * evidence, on nobody's authority. Read by everyone as "there is none".
+ */
+export function isAbsenceClaim(sentence: string): boolean {
+  const s = plain(sentence);
+  return GAP.some((g) => g.test(s)) && ABOUT_EVIDENCE.some((e) => e.test(s));
+}
+
+/**
+ * The same said of one's own reading, "… in the 5 pages I read": a fact about
+ * the run, which the run can bear out. It has to: that many pages read in full,
+ * enough of them for a silence to mean something, and no engine that refused.
+ */
+export function isReportedAbsence(sentence: string, reading: Reading): boolean {
+  const s = plain(sentence);
+  const where = WHERE_I_LOOKED.map((w) => w.exec(s)).find(Boolean);
+  if (!where || !reading.complete || reading.pages < ABSENCE_PAGES) return false;
+  const said = where[1]?.toLowerCase();
+  const word = said === undefined ? -1 : Math.max(NUMBERS.indexOf(said), NOMBRES.indexOf(said));
+  const claimed = said === undefined ? 0 : word >= 0 ? word + 1 : Number(said);
+  const rest = s.slice(0, where.index) + (where.index ? " " : "") + s.slice(where.index + where[0].length);
+  return claimed <= reading.pages && isShortGap(rest.replace(/\s+([.!])$/, "$1").trim());
 }
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/;

@@ -93,6 +93,8 @@ export interface RefcheckResult {
   summary: RefcheckSummary;
   references: RefcheckEntry[];
   citing?: Omit<CitingAnalysis, "calls"> & { calls: number };
+  /** Services that did not answer: a reference left unresolved for it is unknown, not wrong. */
+  unanswered?: string[];
   notes: string[];
 }
 
@@ -274,6 +276,11 @@ export async function runRefcheck(opts: RefcheckOptions): Promise<RefcheckResult
     };
   });
 
+  // Every service down: nothing learnt, and an earlier check must not pay for it.
+  const outage = resolved?.unanswered.length ? resolved.unanswered.join(" ") : undefined;
+  if (outage && !resolved!.records.size && existsSync(join(dir, "refcheck.json")))
+    throw new Error(`no reference could be looked up: ${outage} The check already in ${dir} was left as it was — run it again later.`);
+
   // The dossier: one source per resolved reference, S<n> for reference n.
   ensureDir(dir);
   if (resolved) {
@@ -341,6 +348,7 @@ export async function runRefcheck(opts: RefcheckOptions): Promise<RefcheckResult
     summary: summarise(entries, citing),
     references: entries,
     ...(citing ? { citing: { ...citing, calls: citing.calls.length } } : {}),
+    ...(outage ? { unanswered: resolved!.unanswered } : {}),
     notes,
   };
   writeArtifact(join(dir, "refcheck.json"), JSON.stringify(result, null, 2));
@@ -375,6 +383,7 @@ export function renderRefcheckMarkdown(r: RefcheckResult): string {
       `- ${s.references} reference(s): ${s.resolved} resolved (${s.viaPubmed} PubMed, ${s.viaCrossref} Crossref only), ${s.unresolved} unresolved.`,
       `- ${s.withDiscrepancies} reference(s) with a discrepancy: ${s.fieldMismatches} field mismatch(es), ${s.fieldsMissing} field(s) missing from the citation${s.fieldsMinor ? `; ${s.fieldsMinor} minor wording difference(s)` : ""}.`,
       `- DOIs: ${s.doisCited} cited, ${s.doisBroken} not resolving on doi.org.`,
+      ...(r.unanswered ? [`- **Incomplete:** ${r.unanswered.join(" ")} A reference listed as unresolved may exist: check again before calling it wrong.`] : []),
     );
   }
   if (r.citing) {

@@ -348,6 +348,8 @@ that override silently voided.
 - `lookup --q "…" --urls <u,…>` — for a question a few lines answer: read up to
   8 pages, keep them whole, print only the lines that bear on the question. Then
   `check --run <dir> --answer -` checks the answer itself, its links as citations.
+  "I did not find any evidence for X" needs a source there, or must say where you
+  looked ("in the 5 pages I read") in a run that bears it out.
 - `ingest` — fold a whole round of URLs into a dossier in ONE process (a hit may
   carry `citeUrl`: read its `url`, cite that page). PubMed and PMC are read
   through E-utilities and Europe PMC, never through their cookie / anti-bot walls.
@@ -356,13 +358,15 @@ that override silently voided.
   Crossref resolution, a field-by-field diff, DOIs on doi.org, orphans,
   Vancouver order and figures vs abstracts → `REFCHECK.md` + a dossier where
   `S<n>` is reference `n`.
-- `search --backend <kind>` — drill one backend (debugging retrieval).
+- `search --backend <kind>` — drill one backend (debugging retrieval). Exits 1 when
+  it did not answer, or only in part.
 - `fetch` / `add-source` — ingest a single URL into a dossier.
 - `render --run <dir>` — render the report tiers to a self-contained `index.html`.
 - `check --run <dir>` — validate citation grounding (`--semantic` folds in the
   verify verdicts + contradictions; `--min-sources N` fails a too-thin dossier).
   A cited source whose extract is a cookie / consent / anti-bot wall fails it;
-  `--fail-on-wall` fails a cited snippet-only source too.
+  `--fail-on-wall` fails a cited snippet-only source too. A cited source whose
+  extract is missing always fails, with the command that reads it again.
 - `drop --run <dir> --id S43,S44 | --where wall|snippet|offtopic [--dry-run]` —
   remove sources from a dossier. Ids stay stable (the gaps remain) and a dropped
   id is never reused, so a report still citing one fails `check` as dangling.
@@ -379,6 +383,14 @@ that override silently voided.
 - `orchestrate` — emit the run's multi-agent fan-out (one launchable workflow per
   ready phase, the per-role dispatch contracts, and a sequential `RUNBOOK.md`).
 - `mcp` — serve all of the above over the Model Context Protocol (below).
+
+A flag that belongs to another command is refused with exit 2 before anything is
+read or changed: `relink` previews with `--list`, `drop` with `--dry-run`. A
+`gather` or `merge` that reads nothing leaves the dossier already there as it was.
+
+A token, signature, password or e-mail address in a URL is used for the read and
+then removed: it reaches no output, file or cache. The rest of the link stays, so
+an ordinary link still opens. A signed link must be given again to be read again.
 
 Run `node scripts/ultrasearch.mjs --help` for the full surface, and see
 [`DOCUMENTATION.md`](DOCUMENTATION.md) for the architecture.

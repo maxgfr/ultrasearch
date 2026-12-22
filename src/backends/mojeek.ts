@@ -2,6 +2,7 @@ import type { Backend, BackendResult, RawSource } from "../types.js";
 import { httpGet, sleep, pageDelayMs } from "./fetch.js";
 import { stripTags } from "./duckduckgo.js";
 import { looksLikeChallenge } from "../engine.js";
+import { cutShort } from "./paging.js";
 import { canonicalizeUrl } from "../util.js";
 import { acceptLanguageHeader } from "../locale.js";
 
@@ -35,6 +36,7 @@ export const mojeekBackend: Backend = async (ctx): Promise<BackendResult> => {
   const acceptLanguage = acceptLanguageHeader(ctx.options.lang, ctx.options.region);
   const perPage = ctx.options.perSource * 2;
   const seen = new Set<string>();
+  let cut: string | undefined;
   const found: { url: string; title: string; snippet: string }[] = [];
   // Mojeek's `s` is the 1-based index of the first result (10 results/page), so
   // page 2 starts at s=11. Accumulate + dedupe across pages; stop when a page
@@ -46,6 +48,7 @@ export const mojeekBackend: Backend = async (ctx): Promise<BackendResult> => {
     // success status (HTTP 202 from DuckDuckGo), and parsed as "no results".
     if (r.ok && (r.status === 202 || looksLikeChallenge(r.body))) {
       if (p === 0) return { backend: "mojeek", items: [], notes: [`Mojeek blocked this client: an anti-bot page instead of results (HTTP ${r.status}).`] };
+      cut = cutShort("Mojeek", p + 1, pages, r);
       break;
     }
     if (!r.ok || !r.body) {
@@ -53,6 +56,7 @@ export const mojeekBackend: Backend = async (ctx): Promise<BackendResult> => {
         const why = r.status === 429 || r.status === 503 ? `rate-limited (HTTP ${r.status})` : `unreachable (status ${r.status})`;
         return { backend: "mojeek", items: [], notes: [`Mojeek ${why}.`] };
       }
+      cut = cutShort("Mojeek", p + 1, pages, r); // keep what the pages before it returned
       break;
     }
     const before = found.length;
@@ -78,6 +82,6 @@ export const mojeekBackend: Backend = async (ctx): Promise<BackendResult> => {
   return {
     backend: "mojeek",
     items,
-    notes: items.length ? [`Mojeek returned ${items.length} result(s).`] : [`Mojeek returned no results.`],
+    notes: items.length ? [`Mojeek returned ${items.length} result(s).`, ...(cut ? [cut] : [])] : [`Mojeek returned no results.`],
   };
 };
