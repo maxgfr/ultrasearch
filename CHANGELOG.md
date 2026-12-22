@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+# [1.55.0](https://github.com/maxgfr/ultrasearch/compare/v1.54.0...v1.55.0) (2026-12-22)
+
+### Bug Fixes
+
+* **clinical:** merge duplicate papers by title and drop off-topic index records ([a61a6f3](https://github.com/maxgfr/ultrasearch/commit/a61a6f378921267847e5ca95afd9ab94353b6045))
+
+### Features
+
+* **lookup:** a short path for one-fact questions, checked as the user reads it ([ad0e75f](https://github.com/maxgfr/ultrasearch/commit/ad0e75fb162126154e2cb53316765e17273b4e57))
+* **report:** outline the report in the question's language ([b7bd802](https://github.com/maxgfr/ultrasearch/commit/b7bd802c52d7bf9972e4e957aea4e2046f013e13))
+
 # [1.54.0](https://github.com/maxgfr/ultrasearch/compare/v1.53.0...v1.54.0) (2026-12-22)
 
 ### Bug Fixes
