@@ -60,8 +60,8 @@ const webResultsProp: JsonSchemaProp = {
   type: "array",
   items: { type: "object" },
   description:
-    "YOUR OWN web-search hits — [{url, title, snippet}, …]. This is the PRIMARY discovery lane: the strongest index available here, and the only one that " +
-    "needs neither a container nor a scrape. Run your web search first, pass the hits, and the engine fetches, ranks and dedupes them like any other candidate. " +
+    "Your own web-search hits — [{url, title, snippet}, …], the main way to find pages. " +
+    "Search first; the engine then fetches, ranks and dedupes the pages. " +
     "A bare list of URL strings works too. For ultrasearch_ingest, a hit may add citeUrl: the text is read from url and that page is cited.",
 };
 const searchProfileProp: JsonSchemaProp = {
@@ -163,7 +163,7 @@ export const TOOLS: ToolDecl[] = [
     title: "Build a cited dossier from the web",
     description:
       "Fetch and dedupe pages into a dossier on disk: sources.json, one file per source, DOSSIER.md and manifest.json. Returns the dossier directory. " +
-      "PASS YOUR OWN WEB-SEARCH HITS as `web_results` — that lane is the primary engine, and the keyless backends behind it are best-effort fallbacks. " +
+      "Pass your own web-search hits as `web_results`: they find much more than the free search engines used without them. " +
       "SLOW and network-bound: depth 'summary' is about 30s, 'standard' 2-4 minutes, 'deep' 10-20 minutes — 'standard' is the default here because a client " +
       "that times out mid-gather loses the run. " +
       GROUNDING_NOTE,
@@ -177,7 +177,7 @@ export const TOOLS: ToolDecl[] = [
         depth: {
           type: "string",
           enum: DEPTH_ENUM,
-          description: "How hard to look: summary (~30s, ≤10 sources), standard (2-4 min, ≤25), deep (10-20 min, ≤60). Default: standard.",
+          description: "How much to fetch and keep per source: summary (one fact, ~30s), standard (2-4 min), deep (whole texts, 10-20 min). Default: standard.",
         },
         backends: { type: "array", items: { type: "string" }, enum: BACKEND_ENUM, description: "Override the mode's backend profile." },
         queries: { type: "array", items: { type: "string" }, description: "Your own query variants, instead of the planner's." },

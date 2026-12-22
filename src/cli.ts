@@ -72,6 +72,7 @@ import { setDossierTemplate } from "./templates.js";
 import { withDossierLock } from "./dossier-lock.js";
 import { defaultRunOutside } from "./mcp/confine.js";
 import { resolveHarnesses } from "./harness.js";
+import { helpFor } from "./command-help.js";
 
 // `--harnesses` for ingest / fetch: the other agent CLIs the wall rung may ask,
 // resolved once per command. Never under --stdout (those commands refuse it).
@@ -83,9 +84,11 @@ async function harnessesFor(spec: string | undefined): Promise<string[]> {
 }
 
 export const HELP = `ultrasearch v${VERSION}
-Recap everything the web says about a topic — fan out keyless web search,
-fetch + dedupe sources into a dossier, and write a citation-checked, tiered
-report (with self-contained HTML). The web-facing sibling of ultradoc.
+Turn web pages into numbered sources, and check that a report cites them
+correctly. Your own web search finds the pages (--web-results); free search
+engines and public APIs complete it. No API key.
+
+'ultrasearch <command> --help' prints one command only.
 
 Usage:
   ultrasearch flights (--url <google-flights-search> | --q "HAM CFE 2027-01-30 [return-date]") [--flex] [--adults 1] [--cabin economy|premiumeconomy|business|first] [--lang fr] [--compare-lang de] [--region DE]
@@ -110,17 +113,20 @@ Usage:
   ultrasearch merge  --runs "<dir1,dir2,…>" --master <dir> [--q "<question>"] [--force]
   ultrasearch verify --run <dossier-dir> [--apply <files>] [--shards <n> --shard <i>] [--max-verify <n>]
   ultrasearch orchestrate --run <run-dir> [--phase gather|verify] [--eco] [--list] [--browser <m>]
+  ultrasearch searxng   up | down | status
+  ultrasearch firecrawl up | down | status
   ultrasearch browser open <url>
   ultrasearch human  --run <dossier-dir> [--id <S#,...>] [--timeout <s>] [--list] [--json]
 
 Commands:
+  flights  Read live prices for a route or a shared Google Flights search, or
+           rank the quotes you read (--offers). Prints JSON, writes nothing.
   gather   Fan out the mode's backends, fetch + dedupe, write the evidence
            dossier (sources.json, sources/S#.md, DOSSIER.md, manifest.json).
            You then write SUMMARY/REPORT.md, run render, then check.
   queries  Print the web search worklist: how many DISTINCT queries to run for
-           this depth, the mode's angles to cover, and the planner's starting
-           points. Run YOUR OWN web search once per angle, pool every hit, and
-           feed them to gather --web-results. One query is not a sweep.
+           this depth, the mode's angles, and some starting points. Run them in
+           your own web search and pass the hits to gather --web-results.
   search   Drill ONE backend and print ranked results (writes nothing).
   fetch    Ingest ONE URL into an existing dossier (alias: add-source). Prints
            the new source id (S#).
@@ -155,6 +161,9 @@ Commands:
            Ids are stable — the gaps stay, and a dropped id is never reused, so
            a report still citing one fails 'check' as dangling. --dry-run lists
            what would go.
+  mcp      Serve these commands to an MCP client, over stdio or http.
+           --transport stdio|http (default: stdio) · --port, --bind: where http
+           listens · --run: default dossier · --root: see Options.
   modes    List the report modes and their backend profiles.
   doctor   Report the state of the engine and its optional helpers: SearXNG,
            Firecrawl (and which one answers: firecrawl-local or self-hosted,
@@ -165,7 +174,8 @@ Commands:
            container is up but unused, or a stronger PDF reader is missing.
            With --run <dossier-dir>, also says whether THAT run had a web search
            lane — a dossier built without one looks just like a good one.
-  searxng  | firecrawl   Manage the optional container: up | down | status.
+  searxng | firecrawl  Manage the optional container: up | down | status.
+           Starting or stopping one is the user's decision, never an agent's.
            Firecrawl is the Docker stack, or the firecrawl-local binary when it
            is on PATH, started with Firecrawl Cloud off
            (env ULTRASEARCH_FIRECRAWL_ENGINE=auto|local|docker). The Docker
@@ -194,7 +204,7 @@ Commands:
            propose candidate angles + clarifying questions before a full run
            (writes BRAINSTORM.md / BRAINSTORM.json). Use when the ask is unclear.
 
-Deep research (the agentic tier — see references/deep-research-playbook.md):
+Deep research (see references/deep-research-playbook.md):
   plan     Decompose a question into sub-questions (JSON) for the fan-out:
            run one 'gather' per sub-question, then 'merge'. With --run-root <dir>
            each sub-question carries a deterministic 'out' dir (<dir>/q1…) so you
@@ -214,7 +224,8 @@ Deep research (the agentic tier — see references/deep-research-playbook.md):
            verify --apply folds stay with you.
 
 Options:
-  --q, --question <s>  The topic or question                      (required)
+  --q, --question <s>  The topic or question. For 'flights': "HAM CFE 2027-01-30
+                       [return-date]", or "CDG,ORY ANY 2027-01" for a month
   --mode <m>           ${ALL_MODES.join(" | ")}   (default: topic)
                        (checking a bibliography is the 'refcheck' command, not a mode)
   --template <t>       For gather / ingest: write the report to another template
@@ -224,6 +235,12 @@ Options:
                        only expects an "Open questions" section.
   --depth <d>          ${ALL_DEPTHS.join(" | ")}            (default: standard)
   --backends <list>    Override the mode profile (comma-separated backend kinds)
+  --flex               For 'flights': also search up to 3 days either side
+  --nights <n|n-m>     For 'flights' with ANY: length of stay   (default: 2-4)
+  --adults <n>         For 'flights': 1 to 9                     (default: 1)
+  --cabin <c>          For 'flights': economy | premiumeconomy | business | first
+  --compare-lang <c>   For 'flights': read the same search in this language too
+  --offers <f|->       For 'flights': rank the quotes in this JSON file or stdin
   --backend <kind>     For 'search': the single backend to drill
   --queries <a|b|c>    Pipe-separated query variants to search with (overrides the
                        built-in planner; kept in dedup order, capped 2/4/6 by depth)
@@ -261,8 +278,7 @@ Options:
                        (a bare array of URLs, or '-' for stdin, also work). For
                        'ingest', a hit may add citeUrl: read the text from url,
                        cite that page (fetch --cite-url, per hit). This
-                       is the PRIMARY discovery lane — the strongest index here,
-                       and the only one needing neither a container nor a scrape.
+                       is the main way to find pages.
   --search <p>         ${ALL_SEARCH_PROFILES.join(" | ")}   how wide discovery casts:
                        light = the web-search lane + the mode's API backends
                        full  = also fuse the keyless cascade + SearXNG
@@ -278,7 +294,8 @@ Options:
                               ('claude' is accepted as a deprecated alias)
   --pages <n>          Result pages to fetch per web engine (≤5; default: per depth)
   --web-breadth <n>    Web engines the auto cascade fuses   (≤5; default: per depth)
-  --url <u,...>        URLs for the 'generic' backend / 'fetch' / 'relink'
+  --url <u,...>        URLs for the 'generic' backend / 'fetch' / 'relink', or
+                       the shared Google Flights search for 'flights'
   --urls <u,...>       For 'ingest': the URLs to add (alternative to --web-results)
   --files <p,...>      For 'ingest': local documents to add — PDFs, office files
                        (.docx/.pptx/.xlsx/.odt/…) and plain text. Their contents
@@ -532,7 +549,7 @@ export function parseCli(argv: string[]): Parsed {
     fail(e.message);
   }
   if (parsed.kind === "help") {
-    process.stdout.write(HELP);
+    process.stdout.write(helpFor(HELP, parsed.command));
     process.exit(0);
   }
   if (parsed.kind === "version") {
@@ -667,7 +684,7 @@ function sourceNum(rel: string): number {
 // agent, at real token cost — while --json carries every artifact losslessly.
 //
 // The `===== path =====` delimiter is for READING, not parsing: fetched page
-// text is untrusted (invariant I2) and could itself contain such a line. --json
+// text is untrusted (rule 1 of SKILL.md) and could itself contain such a line. --json
 // is the form to parse.
 function emitArtifacts(dir: string, asJson: boolean, extra: Record<string, unknown> = {}): void {
   const artifacts = takeArtifacts().map((a) => ({ rel: relative(dir, a.path) || basename(a.path), content: a.content }));
@@ -730,7 +747,7 @@ export function gatherReport(r: GatherResult, options: GatherOptions): { lines: 
         options.stdout
           ? `    2. or read the pages your web search found directly — \`fetch\`/\`ingest\` need a dossier on disk.`
           : `    2. or pin what you found: ultrasearch ingest --run ${r.dir} --web-results <hits.json>`,
-        `    3. stop after two empty attempts — report the gap; NEVER invent sources.`,
+        `    3. after two empty attempts, stop and report the gap; never invent a source.`,
       ],
     };
   }
@@ -1027,7 +1044,7 @@ async function dispatch(p: Parsed): Promise<void> {
         if (down.length) {
           process.stderr.write(
             `ultrasearch: --search max wants the container stack, and ${down.map((s) => s.name).join(" + ")} ${down.length > 1 ? "are" : "is"} not answering.\n` +
-              `             Start it:  ultrasearch firecrawl up\n` +
+              `             The user can start it: ${down.map((s) => `ultrasearch ${s.name} up`).join(", ")} (an agent asks first)\n` +
               `             Continuing without it — the run will say what it lost.\n`,
           );
         }

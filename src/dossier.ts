@@ -12,31 +12,22 @@ import { selectSourcePassages } from "./passages.js";
 // The grounding contract, inlined into DOSSIER.md so the model writing the
 // tiers has the rules in front of it. `check` enforces exactly this.
 export const CITATION_RULES = [
-  "**Cite every factual claim** with the id of the source it rests on, e.g. `[S1]`",
-  "(multiple sources: `[S1][S4]`). The ids are listed below and in `sources.json`.",
-  "",
-  "If you state something from your **own background knowledge** that no fetched",
-  "source backs, you must FLAG it as unverified — either end the sentence with",
-  "`[M]`, or put the passage in a `> [model-hint] …` blockquote. `ultrasearch check`",
-  "tolerates flagged hints but FAILS on any *unmarked* unsourced claim, and on any",
-  "`[S#]` that does not resolve to a real source.",
+  "Cite each factual claim with the id of its source, `[S1]` or `[S1][S4]`, right after the claim.",
+  "What comes from your own knowledge, or says that something was not found, ends with `[M]` or",
+  "sits in a `> [model-hint] …` blockquote. Quotation marks are for words copied from the cited",
+  "extract. `ultrasearch check` fails on an unmarked claim without a source, an `[S#]` that does",
+  "not exist and a quotation its source does not contain.",
 ].join("\n");
 
 // The same contract for a run that wrote nothing: there is no sources.json to
 // point at, and no `check` to enforce it. Saying so is the honest move — a brief
 // that threatens a gate which cannot run teaches the reader the gate is bluffing.
 export const CITATION_RULES_NO_WRITE = [
-  "**Cite every factual claim** with the id of the source it rests on, e.g. `[S1]`",
-  "(multiple sources: `[S1][S4]`). The ids are listed below, and each source's full",
-  "extract is streamed after this brief.",
+  "Cite each factual claim with the id of its source, `[S1]` or `[S1][S4]`. Each source's extract",
+  "follows this brief. What comes from your own knowledge ends with `[M]`.",
   "",
-  "If you state something from your **own background knowledge** that no fetched",
-  "source backs, you must FLAG it as unverified — either end the sentence with",
-  "`[M]`, or put the passage in a `> [model-hint] …` blockquote.",
-  "",
-  "**Nothing was written, so `ultrasearch check` cannot run here.** The mechanical",
-  "gate that normally catches a dangling `[S#]` or an unsourced sentence is absent:",
-  "the discipline is entirely yours. Never state anything the extracts do not say.",
+  "**Nothing was written, so `ultrasearch check` cannot run here.** State nothing the extracts do",
+  "not say, and tell the user the answer was not checked.",
 ].join("\n");
 
 // Read + JSON.parse a file, rethrowing a message that names WHAT was being read
@@ -325,9 +316,8 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
     out.push(
       ws.supplied
         ? `**Web-search lane:** ${ws.supplied} agent-supplied hit(s) → ${ws.kept} kept` + (ws.rejected ? ` (${ws.rejected} rejected as unusable)` : "")
-        : `> 🔎 **No web-search lane** — discovery ran on the keyless engines alone, and those are best-effort. ` +
-            `If you have a web search tool, search yourself and fold the hits in with \`ingest --run <dir> --web-results <f.json>\`; ` +
-            `next time, pass them to \`gather --web-results\` from the start.`,
+        : `> 🔎 **No web-search lane** — only the free search engines were used, and they miss a lot. ` +
+            `If you have a web search tool, search and add the hits with \`ingest --run <dir> --web-results <f.json>\`.`,
     );
     out.push("");
   }
@@ -373,13 +363,11 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
   out.push(
     noWrite
       ? `> Nothing was written — every source's full extract follows this brief on stdout. ` +
-          `Answer the question directly from them, in the shape of the template below ` +
-          `(use every relevant source and end with an "Open questions / contradictions" ` +
-          `section). Do not answer from memory.`
-      : `> Write two tiers from these sources: \`SUMMARY.md\` (TL;DR) and \`REPORT.md\` ` +
-          `(the full template below, filled exhaustively — use every relevant source and end ` +
-          `with an "Open questions / contradictions" section). ` +
-          `Then run \`render\` and \`check\`. Do not answer from memory.`,
+          `Answer from them, not from memory, and say what stays open or contradictory. ` +
+          `The template below is a guide.`
+      : `> Write \`REPORT.md\` (the answer, with an "Open questions / contradictions" section) and \`SUMMARY.md\` ` +
+          `(a few lines) from these sources, not from memory. The template below is a guide: drop the headings ` +
+          `that do not serve the question. Then run \`render\` and \`check\`.`,
   );
   out.push("");
   out.push(`## Grounding rules`);
@@ -416,29 +404,11 @@ export function renderDossierMarkdown(sources: Source[], manifest: Manifest, tem
   );
   out.push("");
   out.push(
-    `> **You are the judge of these sources.** This engine ranks for RELEVANCE and keeps everything it ` +
-      `retrieved — it holds no list of "good" websites, and \`trust\` below reflects only the ROUTE a source ` +
-      `arrived by (a scholarly API vouches for a record; a web engine vouches for nothing). Deciding what is ` +
-      `authoritative is your job, and you are the only party here who can actually read the page.`,
-  );
-  out.push(`>`);
-  out.push(
-    `> As you read each extract, appraise it: is this the primary source (a spec, a vendor's own docs, the ` +
-      `paper), secondary reporting, or content marketing rewriting someone else's work? Prefer the primary ` +
-      `one for a load-bearing claim, and when only a weak source carries a claim, **say so in the report** ` +
-      `rather than leaning on it silently. Discarding a page you judge worthless is a legitimate reading ` +
-      `decision — the engine deliberately did not make it for you.`,
+    `> **You judge the sources.** \`trust\` only tells how a source arrived (a scholarly API vouches for a record, a web ` +
+      `search for nothing), and the counts on each source are facts, not verdicts. Prefer the primary source, and when ` +
+      `only a weak one supports a claim, say so in the report.`,
   );
   out.push("");
-  if (sources.some((s) => s.signals?.length)) {
-    out.push(
-      `> Each source carries three **measured facts** — how many external sources it cites, how many engines ` +
-        `independently surfaced it, whether it declares a persistent identity. They are counts, not verdicts: ` +
-        `a page citing nothing can be the primary source (a spec, an API reference), and a page citing plenty ` +
-        `can be a rewrite. Use them to decide what to open first, then judge from the text.`,
-    );
-    out.push("");
-  }
   if (sources.length === 0) {
     out.push(
       noWrite

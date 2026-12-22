@@ -65,7 +65,7 @@ export function formatQueryPlan(plan: QueryPlan): string {
       : `Run ${plan.target} DISTINCT web search queries, phrased in ${plan.lang} — these ${plan.angles.length} angles, then ${plan.target - plan.angles.length} of your own:`,
     ...plan.angles.map((a, i) => `  ${i + 1}. ${a}`),
     ``,
-    `Starting points from the built-in planner (yours will be better):`,
+    `Starting points:`,
     ...plan.planned.map((q) => `  · ${q}`),
     ``,
     `Then pool every hit into one JSON array — [{"url":…,"title":…,"snippet":…}, …] — and:`,

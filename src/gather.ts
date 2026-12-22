@@ -1338,7 +1338,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
               ]
             : services.firecrawl.pages === 0
               ? [
-                  `⚠ max asked for Firecrawl and no page came back through it — the stack is down. Start it: \`ultrasearch firecrawl up\`. ` +
+                  `⚠ max asked for Firecrawl and no page came back through it — the stack is down. The user can start it: \`ultrasearch firecrawl up\`. ` +
                     `Without it you lose Firecrawl's extraction and its consent-wall rescue, so this run is max-minus-the-stack. ` +
                     (browser !== "off"
                       ? `The browser rung (${browser}) was on, so walled and JS-rendered pages still went through a real browser — the keyless alternative to the stack.`

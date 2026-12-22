@@ -57,7 +57,7 @@ export const searxngBackend: Backend = async (ctx): Promise<BackendResult> => {
       notes: [
         explicit
           ? `SearXNG not reachable at ${base}. Skipping; consider your own web search.`
-          : `SearXNG not running at ${base} — start it with \`ultrasearch searxng up\` for a local, keyless discovery backend. Skipping.`,
+          : `SearXNG not running at ${base}. Skipping. It is optional; the user can start it with \`ultrasearch searxng up\`.`,
       ],
     };
   }
