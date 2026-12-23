@@ -1,7 +1,7 @@
 import type { Depth, Manifest, ModeName, Provenance, RawSource, Source } from "./types.js";
 import { ALL_DEPTHS, VERSION } from "./types.js";
 import { heldText, type KeptDossier, readDossier, RENUMBERS, reportsOverwritten, staleReportNote, writeDossier } from "./dossier.js";
-import { fuseSources, defaultRunDir } from "./gather.js";
+import { fuseSources, newRunDir } from "./gather.js";
 import { dedupeNearDuplicates, identityKey, slugify, RUN_SLUG } from "./util.js";
 import { templateFor } from "./templates.js";
 import { getMode } from "./modes/registry.js";
@@ -147,7 +147,7 @@ export function runMerge(options: MergeOptions): MergeResult {
     subQuestions,
   };
 
-  const dir = options.master ?? defaultRunDir(modeName, question);
+  const dir = options.master ?? newRunDir(modeName, question);
   const { sources, kept } = writeDossier(dir, merged, manifest, templateFor(manifest));
   return { dir, sources, manifest: { ...manifest, sourceCount: sources.length }, ...(kept ? { kept } : {}) };
 }

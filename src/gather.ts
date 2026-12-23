@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { merchantOf, namesMerchant } from "./codes.js";
 import { siteBannerText } from "./banner.js";
@@ -26,7 +26,7 @@ import { templateFor } from "./templates.js";
 import { docFormatForUrl } from "./backends/doc.js";
 import { cachedFetchAndExtract } from "./cache.js";
 import { redactDeep, redactUrl } from "./redact.js";
-import { buildMatcher, challengeUrl, firecrawlText, fuse, termCoverage, UNDER_COVERED_MIN, underCovered } from "./engine.js";
+import { buildMatcher, challengeUrl, claimRunDir, firecrawlText, fuse, termCoverage, UNDER_COVERED_MIN, underCovered } from "./engine.js";
 import { firecrawlLocalTried, isWordedWall, looksLikeWall, MIN_USEFUL_CHARS, readPastCachedWall, usefulChars } from "./walls.js";
 import { redirectedHome, searchPageOf } from "./listing.js";
 import { identityKeys, readFromEutils, sameTitledPaper, type TitledRecord } from "./identity.js";
@@ -293,6 +293,12 @@ const ENRICH_NUDGE_NO_WRITE = "agent: run another web search round at the thin a
 // Default dossier directory under the OS temp dir, keyed by mode + question.
 export function defaultRunDir(mode: string, question: string, d?: Date): string {
   return join(tmpdir(), "ultrasearch", `${mode}-${slugify(question, RUN_SLUG)}`, runId(d));
+}
+
+// The same, created: two runs of one question in one second get a folder each.
+export function newRunDir(mode: string, question: string): string {
+  const dir = defaultRunDir(mode, question);
+  return claimRunDir(dirname(dir), basename(dir));
 }
 
 // General-web discovery engines, in cascade preference order: the more precise/
@@ -1484,7 +1490,7 @@ export async function runGather(options: GatherOptions): Promise<GatherResult> {
     services,
   };
 
-  const dir = options.out ?? defaultRunDir(options.mode, options.question);
+  const dir = options.out ?? newRunDir(options.mode, options.question);
   const { sources, kept } = writeDossier(dir, merged, manifest, templateFor(manifest));
   return { dir, sources, manifest: redactDeep({ ...manifest, sourceCount: sources.length }), ...(kept ? { kept } : {}) };
 }

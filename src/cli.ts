@@ -34,7 +34,7 @@ import type {
   WebSearchHit,
 } from "./types.js";
 import { parseWebResults } from "./backends/websearch.js";
-import { defaultRunDir, runGather, ignoredByExplicitBackends, type GatherResult } from "./gather.js";
+import { newRunDir, runGather, ignoredByExplicitBackends, type GatherResult } from "./gather.js";
 import { formatLookup, runLookup } from "./lookup.js";
 import { partlyAnswered, runBackends, unanswered } from "./backends/registry.js";
 import { getMode, listModes } from "./modes/registry.js";
@@ -62,6 +62,7 @@ import {
   runStdioServer,
   startHttpServer,
   UsageError,
+  setCacheMode,
 } from "./engine.js";
 import { closeBrowserOnSignal, resolveBrowserRung, withBrowserClosed } from "./browser.js";
 import {
@@ -1230,7 +1231,7 @@ async function dispatch(p: Parsed): Promise<void> {
       }
       if (!hits.length) fail("missing --urls <u,...> or --web-results <f.json|->: the pages your web search found");
       const given = p.values.run ?? p.values.out;
-      const r = await runLookup(given ? resolve(given) : defaultRunDir("lookup", question), hits, {
+      const r = await runLookup(given ? resolve(given) : newRunDir("lookup", question), hits, {
         question,
         lang: p.values.lang,
         ...(p.values["max-sources"] ? { max: num("max-sources", p.values["max-sources"], 0) } : {}),
@@ -1699,13 +1700,16 @@ async function dispatch(p: Parsed): Promise<void> {
     case "refcheck": {
       const refs = p.values.refs;
       if (!refs) fail("missing --refs <list.txt|.docx|.pdf|.bib>");
+      // Reading a .docx or a .pdf may start a helper that npx would download.
+      const offline = p.bools.has("offline");
+      if (offline) setCacheMode({ offline: true });
       const r = await runRefcheck({
         refs,
         citing: p.values.citing,
         out: p.values.out ?? p.values.run,
-        offline: p.bools.has("offline"),
+        offline,
         force: p.bools.has("force"),
-      });
+      }).finally(() => offline && setCacheMode({ offline: false }));
       if (r.unanswered) process.exitCode = 1;
       if (p.bools.has("json")) {
         process.stdout.write(JSON.stringify(r, null, 2) + "\n");

@@ -5,7 +5,7 @@ import { getMode } from "./modes/registry.js";
 import { partlyAnswered, runBackends, unanswered } from "./backends/registry.js";
 import { redactDeep } from "./redact.js";
 import { fuseSources } from "./gather.js";
-import { defaultRunDir } from "./gather.js";
+import { newRunDir } from "./gather.js";
 import { keywords, foldTerm, domainOf, extractIdentifiers } from "./util.js";
 import { facetQuestion, subjectOf } from "./plan.js";
 
@@ -180,7 +180,7 @@ export async function runBrainstorm(options: GatherOptions): Promise<BrainstormR
   const candidateQuestions = buildCandidateQuestions(options.question, options.mode, angles);
   const userQuestions = buildUserQuestions(angles, signals);
 
-  const dir = options.out ?? defaultRunDir("brainstorm", options.question);
+  const dir = options.out ?? newRunDir("brainstorm", options.question);
   const result: BrainstormResult = {
     question: options.question,
     mode: options.mode,

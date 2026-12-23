@@ -67,6 +67,9 @@ describe("mcp --root", () => {
     expect(String(confineArgs("ultrasearch_merge", { runs: [join(root, "a")] }, root).master).startsWith(join(root, "merge-"))).toBe(true);
     expect(String(confineArgs("ultrasearch_refcheck", { refs: join(root, "r.txt") }, root).out).startsWith(join(root, "refcheck-"))).toBe(true);
     expect(String(confineArgs("ultrasearch_brainstorm", { question: "q" }, root).out).startsWith(join(root, "brainstorm-"))).toBe(true);
+    // Two calls of one second get a folder each.
+    const again = Array.from({ length: 3 }, () => confineArgs("ultrasearch_gather", { question: "q" }, root).out);
+    expect(new Set(again).size).toBe(3);
   });
 
   it("refuses a server default dossier outside the root when the client relies on it, however `run` is left blank", () => {

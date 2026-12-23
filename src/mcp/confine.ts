@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { ToolError } from "../engine.js";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { claimRunDir, ToolError } from "../engine.js";
 import { defaultRunDir } from "../gather.js";
 import { runId } from "../util.js";
 
@@ -100,10 +100,10 @@ export function confineArgs(name: string, args: Record<string, unknown>, root: s
 
   if (name === "ultrasearch_gather" && blank("out") && typeof out.question === "string") {
     const dir = defaultRunDir(typeof out.mode === "string" ? out.mode : "topic", out.question);
-    out.out = join(fence, relative(join(tmpdir(), "ultrasearch"), dir));
+    out.out = claimRunDir(join(fence, relative(join(tmpdir(), "ultrasearch"), dirname(dir))), basename(dir));
   }
-  if (name === "ultrasearch_merge" && blank("master")) out.master = join(fence, `merge-${runId()}`);
-  if (name === "ultrasearch_refcheck" && blank("out")) out.out = join(fence, `refcheck-${runId()}`);
-  if (name === "ultrasearch_brainstorm" && blank("out")) out.out = join(fence, `brainstorm-${runId()}`);
+  if (name === "ultrasearch_merge" && blank("master")) out.master = claimRunDir(fence, `merge-${runId()}`);
+  if (name === "ultrasearch_refcheck" && blank("out")) out.out = claimRunDir(fence, `refcheck-${runId()}`);
+  if (name === "ultrasearch_brainstorm" && blank("out")) out.out = claimRunDir(fence, `brainstorm-${runId()}`);
   return out;
 }

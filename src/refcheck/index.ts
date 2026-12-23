@@ -21,7 +21,7 @@ import { basename, extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import type { Manifest, RawSource, Source } from "../types.js";
 import { VERSION } from "../types.js";
-import { officeToText, runId, slugify } from "../engine.js";
+import { claimRunDir, officeToText, slugify } from "../engine.js";
 import { extractPdf } from "../backends/pdf.js";
 import { buildSource, reportsOverwritten, writeDossierIndex, writeSourceExtract } from "../dossier.js";
 import { ensureDir, writeArtifact } from "../no-write.js";
@@ -220,7 +220,7 @@ export async function runRefcheck(opts: RefcheckOptions): Promise<RefcheckResult
   else notes.push("Offline: nothing was resolved — metadata, DOIs and figures are unchecked.");
 
   const builtAt = new Date().toISOString();
-  const dir = resolve(opts.out ?? join(tmpdir(), "ultrasearch", `refcheck-${slugify(basename(opts.refs), RUN_SLUG)}`, runId()));
+  const dir = opts.out ? resolve(opts.out) : claimRunDir(join(tmpdir(), "ultrasearch", `refcheck-${slugify(basename(opts.refs), RUN_SLUG)}`));
   if (existsSync(join(dir, "sources.json")) && !existsSync(join(dir, "refcheck.json"))) {
     throw new Error(`${dir} already holds a dossier that refcheck did not write — pass another --out`);
   }
