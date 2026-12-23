@@ -42,9 +42,9 @@ describe("extractNumerals", () => {
     expect(extractNumerals("since version 1.7.1 of the engine")).toContain("1.7");
   });
 
-  it("dedupes and caps at 8", () => {
+  it("reads every figure of a claim, each once", () => {
     const text = "11 22 33 44 55 66 77 88 99 1010 plus 11 again";
-    expect(extractNumerals(text).length).toBe(8);
+    expect(extractNumerals(text)).toEqual(["11", "22", "33", "44", "55", "66", "77", "88", "99", "1010"]);
   });
 });
 

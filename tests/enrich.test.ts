@@ -105,7 +105,7 @@ describe("addSource — walls and API endpoints", () => {
     installFetchMock(routes([["pubmed.ncbi.nlm.nih.gov", CAPTCHA]])); // the abstract endpoint 404s too
     const r = await addSource(dir, "https://pubmed.ncbi.nlm.nih.gov/34397876/", {});
     expect(r).toMatchObject({ id: "", added: false });
-    expect(r.note).toMatch(/anti-bot interstitial/);
+    expect(r.note).toMatch(/an anti-bot challenge stands in front of the page/);
     const sources = JSON.parse(readFileSync(join(dir, "sources.json"), "utf8")) as Source[];
     expect(sources).toHaveLength(1); // nothing added
     rmSync(dir, { recursive: true, force: true });

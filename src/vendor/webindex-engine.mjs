@@ -243,22 +243,22 @@ function* contentStreams(buf) {
       for (const f of filters) {
         if (!data) break;
         const cap = Math.min(MAX_STREAM_BYTES, budget);
-        let decoded;
-        if (f === "ASCII85Decode" || f === "A85") decoded = ascii85Decode(data.toString("latin1"), cap);
-        else if (f === "ASCIIHexDecode" || f === "AHx") decoded = asciiHexDecode(data.toString("latin1"));
-        else if (f === "FlateDecode" || f === "Fl") decoded = inflateCapped(data, cap);
-        if (decoded === TOO_BIG) budget -= cap;
-        data = decoded instanceof Buffer ? decoded : void 0;
+        let decoded2;
+        if (f === "ASCII85Decode" || f === "A85") decoded2 = ascii85Decode(data.toString("latin1"), cap);
+        else if (f === "ASCIIHexDecode" || f === "AHx") decoded2 = asciiHexDecode(data.toString("latin1"));
+        else if (f === "FlateDecode" || f === "Fl") decoded2 = inflateCapped(data, cap);
+        if (decoded2 === TOO_BIG) budget -= cap;
+        data = decoded2 instanceof Buffer ? decoded2 : void 0;
       }
     } else {
       const cap = Math.min(MAX_STREAM_BYTES, budget);
       if (/~>\s*$/.test(s.slice(Math.max(start, stop - 8), stop))) {
-        const decoded = ascii85Decode(data.toString("latin1"), cap);
-        if (decoded === TOO_BIG) {
+        const decoded2 = ascii85Decode(data.toString("latin1"), cap);
+        if (decoded2 === TOO_BIG) {
           budget -= cap;
           continue;
         }
-        data = decoded ?? data;
+        data = decoded2 ?? data;
       }
       const inflated = inflateCapped(data, cap);
       if (inflated === TOO_BIG) {
@@ -727,6 +727,866 @@ var init_ocr = __esm({
   }
 });
 
+// src/cache-mode.ts
+function whenOnlineAgain(forget2) {
+  onlineAgain.push(forget2);
+}
+function change(next) {
+  const left = mode.offline && !next.offline;
+  mode = next;
+  if (left) for (const forget2 of onlineAgain) forget2();
+}
+function setCacheMode(next) {
+  change({ ...mode, ...next });
+}
+function cacheMode() {
+  return { ...mode };
+}
+function resetCacheMode() {
+  change({ refresh: false, offline: false });
+}
+function offlineRefusal(url) {
+  if (!mode.offline) return void 0;
+  let host;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return void 0;
+  }
+  return LOOPBACK_HOST.test(host) ? void 0 : `offline: ${host} was not asked`;
+}
+var mode, onlineAgain, LOOPBACK_HOST;
+var init_cache_mode = __esm({
+  "src/cache-mode.ts"() {
+    "use strict";
+    mode = { refresh: false, offline: false };
+    onlineAgain = [];
+    LOOPBACK_HOST = /^(?:localhost|(?:.+\.)?localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+  }
+});
+
+// src/mime.ts
+var AMBIGUOUS_TYPES;
+var init_mime = __esm({
+  "src/mime.ts"() {
+    "use strict";
+    AMBIGUOUS_TYPES = /* @__PURE__ */ new Set([
+      "",
+      "application/octet-stream",
+      "binary/octet-stream",
+      "application/x-download",
+      "application/force-download",
+      "application/download",
+      "application/unknown",
+      "application/zip",
+      "application/x-zip-compressed"
+    ]);
+  }
+});
+
+// src/charset.ts
+function bomEncoding(bytes) {
+  if (bytes.length >= 3 && bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return { encoding: "utf-8", skip: 3 };
+  if (bytes.length >= 2 && bytes[0] === 255 && bytes[1] === 254) return { encoding: "utf-16le", skip: 2 };
+  if (bytes.length >= 2 && bytes[0] === 254 && bytes[1] === 255) return { encoding: "utf-16be", skip: 2 };
+  return void 0;
+}
+function charsetFromContentType(contentType) {
+  return CHARSET_IN_CONTENT_TYPE.exec(contentType ?? "")?.[1]?.toLowerCase();
+}
+function prescanLabel(label) {
+  const lower = label.toLowerCase();
+  if (UTF16_LABELS.has(lower)) return "utf-8";
+  return lower === "x-user-defined" ? "windows-1252" : lower;
+}
+function metaAttributes(tag) {
+  const attrs = /* @__PURE__ */ new Map();
+  for (const m of tag.slice(5).matchAll(TAG_ATTRIBUTE)) {
+    const value = m[2] ?? m[3] ?? m[4];
+    const name = m[1].toLowerCase();
+    if (value !== void 0 && !attrs.has(name)) attrs.set(name, value);
+  }
+  return attrs;
+}
+function charsetFromHtml(head) {
+  for (const [tag] of head.slice(0, 4096).matchAll(META_TAG)) {
+    const attrs = metaAttributes(tag);
+    const direct = attrs.get("charset")?.trim();
+    if (direct) return prescanLabel(direct);
+    if (attrs.get("http-equiv")?.trim().toLowerCase() !== "content-type") continue;
+    const pragma = charsetFromContentType(attrs.get("content") ?? "");
+    if (pragma) return prescanLabel(pragma);
+  }
+  return void 0;
+}
+function charsetFromXmlDeclaration(bytes) {
+  const label = XML_DECLARATION.exec(bytes.subarray(0, 256).toString("latin1"))?.[1];
+  return label ? prescanLabel(label) : void 0;
+}
+function readsAsUtf8(text) {
+  let valid = 0;
+  let replaced = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 128 || c >= 56320 && c <= 57343) continue;
+    if (c === 65533) replaced++;
+    else valid++;
+  }
+  return valid > replaced;
+}
+function decodeUtf8OrCp1252(bytes) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text;
+  try {
+    text = decoder.decode(bytes, { stream: true });
+  } catch {
+    const lenient = new TextDecoder("utf-8").decode(bytes);
+    return readsAsUtf8(lenient) ? lenient : decodeCp1252(bytes);
+  }
+  try {
+    return text + decoder.decode();
+  } catch {
+    return /[\x80-\uffff]/.test(text) ? text : decodeCp1252(bytes);
+  }
+}
+function decodeBody(bytes, contentType = "") {
+  const bom = bomEncoding(bytes);
+  if (bom) return decodeWith(bytes.subarray(bom.skip), bom.encoding);
+  const declared = charsetFromContentType(contentType);
+  if (declared && !isUtf8Label(declared)) return decodeWith(bytes, declared);
+  if (declared) return bytes.toString("utf8");
+  const mime = contentType.split(";")[0].trim().toLowerCase();
+  const own = charsetFromXmlDeclaration(bytes) ?? (SNIFFABLE_MIME.has(mime) ? charsetFromHtml(bytes.subarray(0, 4096).toString("latin1")) : void 0);
+  if (own && !isUtf8Label(own)) return decodeWith(bytes, own);
+  return decodeUtf8OrCp1252(bytes);
+}
+function decodeLocal(bytes, opts = {}) {
+  const bom = bomEncoding(bytes);
+  if (bom) return decodeWith(bytes.subarray(bom.skip), bom.encoding);
+  const own = charsetFromXmlDeclaration(bytes) ?? (opts.sniffHtmlCharset === false ? void 0 : charsetFromHtml(bytes.subarray(0, 4096).toString("latin1")));
+  if (own && !isUtf8Label(own)) return decodeWith(bytes, own);
+  return decodeUtf8OrCp1252(bytes);
+}
+function decodeCp1252(bytes) {
+  return bytes.toString("latin1").replace(CP1252_C1_RANGE, cp1252C1);
+}
+function decodeWith(bytes, encoding) {
+  if (CP1252_LABELS.has(encoding)) return decodeCp1252(bytes);
+  try {
+    return new TextDecoder(encoding, { fatal: false }).decode(bytes);
+  } catch {
+    return bytes.toString("utf8");
+  }
+}
+var CHARSET_IN_CONTENT_TYPE, UTF16_LABELS, META_TAG, TAG_ATTRIBUTE, XML_DECLARATION, isUtf8Label, SNIFFABLE_MIME, CP1252_C1, CP1252_LABELS, CP1252_C1_RANGE, cp1252C1;
+var init_charset = __esm({
+  "src/charset.ts"() {
+    "use strict";
+    init_mime();
+    CHARSET_IN_CONTENT_TYPE = /charset\s*=\s*["']?([a-z0-9_:.+-]+)/i;
+    UTF16_LABELS = /* @__PURE__ */ new Set(["utf-16", "utf-16le", "utf-16be", "unicode", "unicodefeff", "unicodefffe", "ucs-2", "csunicode", "iso-10646-ucs-2"]);
+    META_TAG = /<meta\b(?:[^>"']|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)/gi;
+    TAG_ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s"'=<>`]+)))?/g;
+    XML_DECLARATION = /^\s*<\?xml\b[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]+)["']/;
+    isUtf8Label = (label) => label === "utf-8" || label === "utf8";
+    SNIFFABLE_MIME = /* @__PURE__ */ new Set(["text/html", "application/xhtml+xml", ...AMBIGUOUS_TYPES]);
+    CP1252_C1 = [
+      8364,
+      129,
+      8218,
+      402,
+      8222,
+      8230,
+      8224,
+      8225,
+      710,
+      8240,
+      352,
+      8249,
+      338,
+      141,
+      381,
+      143,
+      144,
+      8216,
+      8217,
+      8220,
+      8221,
+      8226,
+      8211,
+      8212,
+      732,
+      8482,
+      353,
+      8250,
+      339,
+      157,
+      382,
+      376
+    ];
+    CP1252_LABELS = /* @__PURE__ */ new Set([
+      "windows-1252",
+      "cp1252",
+      "cp-1252",
+      "x-cp1252",
+      "ansi_x3.4-1968",
+      "iso-8859-1",
+      "iso8859-1",
+      "latin1",
+      "l1",
+      "us-ascii",
+      "ascii"
+    ]);
+    CP1252_C1_RANGE = /[\x80-\x9f]/g;
+    cp1252C1 = (c) => String.fromCharCode(CP1252_C1[c.charCodeAt(0) - 128]);
+  }
+});
+
+// src/entities.ts
+function numericChar(n) {
+  if (n >= 128 && n <= 159) return String.fromCodePoint(CP1252_C1[n - 128]);
+  if (n === 0 || !(n <= 1114111) || n >= 55296 && n <= 57343) return "\uFFFD";
+  return charFor(n);
+}
+function decodeEntities(s) {
+  return s.replace(ENTITY_RE, (m, ref) => {
+    if (ref[0] !== "#") return ENTITY_BY_NAME.get(ref) ?? m;
+    return numericChar(ref[1] === "x" || ref[1] === "X" ? Number.parseInt(ref.slice(2), 16) : Number(ref.slice(1)));
+  });
+}
+var NAMED, INVISIBLE, charFor, ENTITY_BY_NAME, ENTITY_RE;
+var init_entities = __esm({
+  "src/entities.ts"() {
+    "use strict";
+    init_charset();
+    NAMED = `
+  quot 22 amp 26 apos 27 lt 3c gt 3e QUOT 22 AMP 26 LT 3c GT 3e COPY a9 REG ae
+  nbsp a0 iexcl a1 cent a2 pound a3 curren a4 yen a5 brvbar a6 sect a7 uml a8 copy a9 ordf aa laquo ab not ac shy ad reg ae macr af
+  deg b0 plusmn b1 sup2 b2 sup3 b3 acute b4 micro b5 para b6 middot b7 cedil b8 sup1 b9 ordm ba raquo bb frac14 bc frac12 bd frac34 be iquest bf
+  Agrave c0 Aacute c1 Acirc c2 Atilde c3 Auml c4 Aring c5 AElig c6 Ccedil c7 Egrave c8 Eacute c9 Ecirc ca Euml cb Igrave cc Iacute cd Icirc ce Iuml cf
+  ETH d0 Ntilde d1 Ograve d2 Oacute d3 Ocirc d4 Otilde d5 Ouml d6 times d7 Oslash d8 Ugrave d9 Uacute da Ucirc db Uuml dc Yacute dd THORN de szlig df
+  agrave e0 aacute e1 acirc e2 atilde e3 auml e4 aring e5 aelig e6 ccedil e7 egrave e8 eacute e9 ecirc ea euml eb igrave ec iacute ed icirc ee iuml ef
+  eth f0 ntilde f1 ograve f2 oacute f3 ocirc f4 otilde f5 ouml f6 divide f7 oslash f8 ugrave f9 uacute fa ucirc fb uuml fc yacute fd thorn fe yuml ff
+  OElig 152 oelig 153 Scaron 160 scaron 161 Yuml 178 fnof 192 circ 2c6 tilde 2dc
+  Alpha 391 Beta 392 Gamma 393 Delta 394 Epsilon 395 Zeta 396 Eta 397 Theta 398 Iota 399 Kappa 39a Lambda 39b Mu 39c Nu 39d Xi 39e Omicron 39f
+  Pi 3a0 Rho 3a1 Sigma 3a3 Tau 3a4 Upsilon 3a5 Phi 3a6 Chi 3a7 Psi 3a8 Omega 3a9
+  alpha 3b1 beta 3b2 gamma 3b3 delta 3b4 epsilon 3b5 zeta 3b6 eta 3b7 theta 3b8 iota 3b9 kappa 3ba lambda 3bb mu 3bc nu 3bd xi 3be omicron 3bf
+  pi 3c0 rho 3c1 sigmaf 3c2 sigma 3c3 tau 3c4 upsilon 3c5 phi 3c6 chi 3c7 psi 3c8 omega 3c9 thetasym 3d1 upsih 3d2 piv 3d6
+  ensp 2002 emsp 2003 thinsp 2009 zwnj 200c zwj 200d lrm 200e rlm 200f ndash 2013 mdash 2014 lsquo 2018 rsquo 2019 sbquo 201a
+  ldquo 201c rdquo 201d bdquo 201e dagger 2020 Dagger 2021 bull 2022 hellip 2026 permil 2030 prime 2032 Prime 2033 lsaquo 2039 rsaquo 203a
+  oline 203e frasl 2044 euro 20ac image 2111 weierp 2118 real 211c trade 2122 alefsym 2135
+  larr 2190 uarr 2191 rarr 2192 darr 2193 harr 2194 crarr 21b5 lArr 21d0 uArr 21d1 rArr 21d2 dArr 21d3 hArr 21d4
+  forall 2200 part 2202 exist 2203 empty 2205 nabla 2207 isin 2208 notin 2209 ni 220b prod 220f sum 2211 minus 2212 lowast 2217 radic 221a
+  prop 221d infin 221e ang 2220 and 2227 or 2228 cap 2229 cup 222a int 222b there4 2234 sim 223c cong 2245 asymp 2248 ne 2260 equiv 2261
+  le 2264 ge 2265 sub 2282 sup 2283 nsub 2284 sube 2286 supe 2287 oplus 2295 otimes 2297 perp 22a5 sdot 22c5
+  lceil 2308 rceil 2309 lfloor 230a rfloor 230b lang 27e8 rang 27e9 loz 25ca spades 2660 clubs 2663 hearts 2665 diams 2666
+`;
+    INVISIBLE = /* @__PURE__ */ new Set([173, 8203, 8204, 8205, 8206, 8207, 8288, 65279]);
+    charFor = (cp) => INVISIBLE.has(cp) ? "" : String.fromCodePoint(cp);
+    ENTITY_BY_NAME = /* @__PURE__ */ new Map();
+    {
+      const parts = NAMED.trim().split(/\s+/);
+      for (let i = 0; i < parts.length; i += 2) ENTITY_BY_NAME.set(parts[i], charFor(Number.parseInt(parts[i + 1], 16)));
+      ENTITY_BY_NAME.set("nbsp", " ");
+    }
+    ENTITY_RE = /&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g;
+  }
+});
+
+// src/html.ts
+function closeTagRe(name) {
+  let re = CLOSE_TAG_RE.get(name);
+  if (!re) CLOSE_TAG_RE.set(name, re = new RegExp(`</${name}\\s*>`, "gi"));
+  return re;
+}
+function htmlAttributes(tag) {
+  const attrs = /* @__PURE__ */ new Map();
+  for (const m of tag.matchAll(/(?<![^\s"'<>/=])([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
+    const name = m[1].toLowerCase();
+    if (!attrs.has(name)) attrs.set(name, m[2] ?? m[3] ?? m[4] ?? "");
+  }
+  return attrs;
+}
+function implicitHeadEnd(html, from) {
+  const re = new RegExp(TAG_RE.source, "g");
+  re.lastIndex = from;
+  let m;
+  while (m = re.exec(html)) {
+    const tag = m[0];
+    if (tag[1] === "/" || tag[1] === "!" || tag[1] === "?") continue;
+    const name = tagName(tag);
+    if (!HEAD_CONTENT.has(name)) return m.index;
+    if (!HEAD_RAW.has(name) || tag.endsWith("/>")) continue;
+    const close = closeTagRe(name);
+    close.lastIndex = re.lastIndex;
+    const c = close.exec(html);
+    if (!c) return -1;
+    re.lastIndex = c.index + c[0].length;
+  }
+  return -1;
+}
+function dropElements(html, names, toEof = /* @__PURE__ */ new Set()) {
+  if (!new RegExp(`<!--|<(?:${names.join("|")})(?=[\\s/>])`, "i").test(html)) return html;
+  const drop = new Set(names);
+  const open2 = new RegExp(`<!--|${TAG_RE.source}|<(${names.join("|")})(?=[\\s/>])`, "gi");
+  const unclosed = /* @__PURE__ */ new Set();
+  const noClose = /* @__PURE__ */ new Set();
+  let out = "";
+  let last = 0;
+  let m;
+  while (m = open2.exec(html)) {
+    const tag = m[0];
+    const name = m[1]?.toLowerCase() ?? (tag === "<!--" ? "!--" : tag[1] === "/" ? "" : tagName(tag));
+    const opaque = !drop.has(name) && RCDATA_ELEMENTS.has(name);
+    if (name !== "!--" && !drop.has(name) && !opaque || unclosed.has(name)) continue;
+    let end;
+    if (!m[1] && SELF_CLOSING_FOREIGN.has(name) && tag.endsWith("/>")) {
+      end = m.index + tag.length;
+    } else if (name === "!--") {
+      const close = html.indexOf("-->", m.index + 2);
+      end = close < 0 ? -1 : close + 3;
+    } else {
+      let c = null;
+      if (!noClose.has(name)) {
+        const close = closeTagRe(name);
+        close.lastIndex = open2.lastIndex;
+        c = close.exec(html);
+        if (!c) noClose.add(name);
+      }
+      end = c ? c.index + c[0].length : toEof.has(name) ? html.length : name === "head" ? implicitHeadEnd(html, open2.lastIndex) : -1;
+    }
+    if (end < 0) {
+      unclosed.add(name);
+      continue;
+    }
+    if (!opaque) {
+      out += html.slice(last, m.index) + " ";
+      last = end;
+    }
+    open2.lastIndex = end;
+  }
+  return last === 0 ? html : out + html.slice(last);
+}
+function balancedRegions(html, tag, isCandidate) {
+  const re = new RegExp(`<${tag}(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|</${tag}\\s*>`, "gi");
+  const stack = [];
+  const out = [];
+  let m;
+  while (m = re.exec(html)) {
+    if (m[0][1] === "/") {
+      const top = stack.pop();
+      if (top?.open) out.push({ start: top.start, end: m.index, from: top.from, to: re.lastIndex, open: top.open });
+    } else {
+      stack.push({ start: re.lastIndex, from: m.index, open: isCandidate(m[0]) ? m[0] : void 0 });
+    }
+  }
+  return out;
+}
+function elementsWith(html, attribute) {
+  const names = /* @__PURE__ */ new Set();
+  let last = 0;
+  for (const m of html.matchAll(attribute)) {
+    const open2 = html.slice(last, m.index).lastIndexOf("<");
+    const at = last + open2;
+    last = m.index;
+    if (open2 < 0 || html.slice(at, m.index).includes(">")) continue;
+    TAG_OPEN.lastIndex = at;
+    const name = TAG_OPEN.exec(html)?.[1];
+    if (name) names.add(name.toLowerCase());
+  }
+  return names;
+}
+function dropLandmarks(html, roles) {
+  const role = `\\srole\\s*=\\s*["']?(?:${roles.join("|")})(?=["'\\s/>])`;
+  const hasRole = new RegExp(role, "i");
+  const names = elementsWith(html, new RegExp(role, "gi"));
+  if (!names.size) return html;
+  const regions = [...names].flatMap((name) => balancedRegions(html, name, (open2) => hasRole.test(open2))).sort((a, b) => a.from - b.from);
+  let out = "";
+  let last = 0;
+  for (const r of regions) {
+    if (r.from < last) continue;
+    out += `${html.slice(last, r.from)} `;
+    last = r.to;
+  }
+  return last === 0 ? html : out + html.slice(last);
+}
+function displaysNone(style) {
+  let value = "";
+  let important = false;
+  for (const m of style.matchAll(DISPLAY)) {
+    if (important && !m[2]) continue;
+    value = m[1];
+    important = m[2] !== void 0;
+  }
+  return value.trim().toLowerCase() === "none";
+}
+function saysHidden(tag) {
+  const style = STYLE_ATTR.exec(tag);
+  if (style && displaysNone(style[1] ?? style[2] ?? style[3] ?? "")) return true;
+  return HIDDEN_ATTR.test(tag.replace(/"[^"]*"|'[^']*'/g, '""')) && !/\shidden\s*=\s*["']?until-found/i.test(tag);
+}
+function kindOf(tag) {
+  const names = (htmlAttributes(tag).get("class") ?? "").split(/\s+/).filter((c) => c && !STATE_CLASS.test(c));
+  return names.length ? `${tagName(tag)} ${names.sort().join(" ")}` : void 0;
+}
+function dropHidden(html) {
+  const asIs = { html, leftOut: [] };
+  if (!/\shidden(?=[\s/>=])|display\s*:\s*none/i.test(html)) return asIs;
+  const root = { name: "", from: -1, gap: 0, hides: false, keep: false, nth: 0, children: [] };
+  const stack = [];
+  const open2 = /* @__PURE__ */ new Map();
+  const hiding = [];
+  const opened = /* @__PURE__ */ new Set();
+  const handled = /* @__PURE__ */ new Map();
+  const ids = [];
+  const hidden = [];
+  const gaps = [];
+  let last = 0;
+  for (const m of html.matchAll(TAG_RE)) {
+    gaps.push(last, m.index);
+    const tag = m[0];
+    last = m.index + tag.length;
+    const name = tagName(tag);
+    if (!name) continue;
+    if (tag[1] !== "/") {
+      const hides = MAY_HIDE.test(tag) && saysHidden(tag);
+      const opens2 = MAY_OPEN.test(tag);
+      const handles = HANDLER.test(tag);
+      const attrs = opens2 || hides || handles || hiding.length && tag.includes("=") ? htmlAttributes(tag) : void 0;
+      for (const a of opens2 ? OPENER_ATTRS : []) {
+        const v = attrs.get(a);
+        if (v && (a !== "href" || v[0] === "#")) for (const ref of v.split(/\s+/)) opened.add(ref.replace(/^#/, ""));
+      }
+      if (handles) {
+        for (const [a, v] of attrs) {
+          if (!a.startsWith("on")) continue;
+          for (const [, , ref] of decodeEntities(v).matchAll(HANDLER_NAMES)) {
+            const by = handled.get(ref);
+            if (by) by.last = m.index;
+            else handled.set(ref, { first: m.index, last: m.index });
+          }
+        }
+      }
+      const id = attrs?.get("id");
+      if (id && (hides || hiding.length)) ids.push({ at: m.index, id });
+      if (hiding.length && (name === "math" || PAGE_ELEMENTS.has(name))) hiding.at(-1).keep = true;
+      if (VOID_ELEMENTS.has(name) || tag.endsWith("/>")) continue;
+      const parent = stack.at(-1) ?? root;
+      const el2 = {
+        name,
+        from: m.index,
+        gap: gaps.length,
+        hides,
+        keep: PAGE_ELEMENTS.has(name) || attrs?.get("role")?.toLowerCase() === "tabpanel",
+        parent,
+        nth: parent.children.push(m.index) - 1,
+        children: [],
+        ...id ? { id } : {}
+      };
+      stack.push(el2);
+      if (hides) hiding.push(el2);
+      open2.set(name, (open2.get(name) ?? 0) + 1);
+      continue;
+    }
+    if (!open2.get(name)) continue;
+    let el;
+    do {
+      el = stack.pop();
+      open2.set(el.name, open2.get(el.name) - 1);
+      if (!el.hides) continue;
+      hiding.pop();
+      if (el.keep && hiding.length) hiding.at(-1).keep = true;
+    } while (el.name !== name);
+    const chrome = CHROME_ELEMENTS.includes(el.name) || CHROME_ELEMENTS.some((c) => open2.get(c));
+    if (el.hides && !el.keep) hidden.push({ el, from: el.from, to: last, gap: el.gap, gapEnd: gaps.length, chrome });
+  }
+  gaps.push(last, html.length);
+  const upTo = [0];
+  const textTo = (gap) => {
+    for (let k = upTo.length - 1; k * 2 < gap; k++) upTo.push(upTo[k] + countVisible(html, gaps[k * 2], gaps[k * 2 + 1]));
+    return upTo[gap / 2];
+  };
+  const holds2 = (n) => {
+    let gap = (upTo.length - 1) * 2;
+    while (upTo.at(-1) < n && gap < gaps.length) textTo(gap += 2);
+    return upTo.at(-1) >= n;
+  };
+  const tagAt = (at2) => {
+    TAG_AT.lastIndex = at2;
+    return TAG_AT.exec(html)?.[0] ?? "";
+  };
+  const shownIn = (parent) => {
+    if (!parent.shown) {
+      parent.shown = /* @__PURE__ */ new Set();
+      for (const at2 of parent.children) {
+        const tag = tagAt(at2);
+        const kind = saysHidden(tag) ? void 0 : kindOf(tag);
+        if (kind) parent.shown.add(kind);
+      }
+    }
+    return parent.shown;
+  };
+  const answers2 = ({ parent, nth, from }) => {
+    const [before, after] = [parent.children[nth - 1], parent.children[nth + 1]].map((at2) => at2 === void 0 ? "" : tagAt(at2));
+    if (!before || !TITLES.has(tagName(before)) || saysHidden(before) || after && !TITLES.has(tagName(after))) return void 0;
+    const tag = tagAt(from);
+    return kindOf(tag) ?? tagName(tag);
+  };
+  const alike = /* @__PURE__ */ new Map();
+  for (const h of hidden) {
+    const kind = answers2(h.el);
+    if (kind) alike.set(kind, (alike.get(kind) ?? 0) + 1);
+  }
+  const reachable = ({ el, from, to }) => {
+    const by = el.id ? handled.get(el.id) : void 0;
+    if (by && (by.first < from || by.last >= to)) return true;
+    const kind = kindOf(tagAt(from));
+    if (kind && shownIn(el.parent).has(kind)) return true;
+    return (alike.get(answers2(el) ?? "") ?? 0) > 1;
+  };
+  const reached = ids.filter((i) => opened.has(i.id));
+  const leftOut = [];
+  let out = "";
+  let at = 0;
+  let next = 0;
+  let dropped = 0;
+  for (const r of hidden.sort((a, b) => a.from - b.from)) {
+    while (next < reached.length && reached[next].at < r.from) next++;
+    if (r.from < at || reached[next] && reached[next].at < r.to || reachable(r)) continue;
+    const text = textTo(r.gapEnd) - textTo(r.gap);
+    if (!holds2(text * 2)) continue;
+    out += html.slice(at, r.from);
+    if (!INLINE_TAGS.has(r.el.name) || out.endsWith("<")) out += " ";
+    at = r.to;
+    dropped += text;
+    if (text && !r.chrome) leftOut.push({ at: out.length, chars: text });
+  }
+  return at === 0 || !holds2(dropped * 2) ? asIs : { html: out + html.slice(at), leftOut };
+}
+function dropTagCharacters(text) {
+  if (!text.includes("\uDB40")) return text;
+  return text.replace(/(\u{1f3f4}?)([\u{e0000}-\u{e007f}]+)/gu, (all, flag, tags) => flag && [...tags].length <= MAX_FLAG_TAGS ? all : flag);
+}
+function dropInlineControls(html) {
+  let s = html;
+  if (s.includes(EDIT_LINKS)) {
+    const marked = (open2) => open2.includes(EDIT_LINKS) && (htmlAttributes(open2).get("class") ?? "").split(/\s+/).includes(EDIT_LINKS);
+    s = cut(s, balancedRegions(s, "span", marked));
+  }
+  if (!/<button(?=[\s/>])/i.test(s)) return s;
+  const close = closeTagRe("button");
+  const buttons = [];
+  let found = [];
+  let inPre = false;
+  let end = { from: -1, to: -1 };
+  const closePre = /<\/pre\s*>/gi;
+  let preEnd = -1;
+  PRE_BUTTON.lastIndex = 0;
+  for (let m = PRE_BUTTON.exec(s); m; m = PRE_BUTTON.exec(s)) {
+    const name = m[0].toLowerCase();
+    if (name !== "<button") {
+      if (inPre && name !== "<pre") buttons.push(...found);
+      found = [];
+      inPre = name === "<pre";
+    } else if (inPre) {
+      if (end.from < m.index) {
+        close.lastIndex = PRE_BUTTON.lastIndex;
+        const c = close.exec(s);
+        const from = c ? c.index : Number.POSITIVE_INFINITY;
+        end = { from, to: from + (c?.[0].length ?? 0) };
+      }
+      if (preEnd < m.index) {
+        closePre.lastIndex = m.index;
+        preEnd = closePre.exec(s)?.index ?? Number.POSITIVE_INFINITY;
+      }
+      if (preEnd <= end.from) continue;
+      found.push({ from: m.index, to: end.to });
+      PRE_BUTTON.lastIndex = end.to;
+    }
+  }
+  return cut(s, buttons);
+}
+function cut(html, spans) {
+  let out = "";
+  let last = 0;
+  for (const r of [...spans].sort((a, b) => a.from - b.from)) {
+    if (r.from < last) continue;
+    out += html.slice(last, r.from);
+    last = r.to;
+  }
+  return last === 0 ? html : out + html.slice(last);
+}
+function dropLanguageSelectors(html) {
+  let seen = 0;
+  for (let i = html.indexOf("hreflang"); i >= 0 && seen < MIN_LANGUAGE_LINKS; i = html.indexOf("hreflang", i + 8)) seen++;
+  if (seen < MIN_LANGUAGE_LINKS) return html;
+  const totals = { links: 0, lang: 0, text: 0, blocks: 0 };
+  const stack = [];
+  const open2 = /* @__PURE__ */ new Map();
+  const done = [];
+  let inLangLink = false;
+  let last = 0;
+  const re = new RegExp(TAG_RE.source, "g");
+  let m;
+  while (m = re.exec(html)) {
+    if (!inLangLink) totals.text += countVisible(html, last, m.index);
+    last = re.lastIndex;
+    const tag = m[0];
+    const closing = tag[1] === "/";
+    const name = tagName(tag);
+    if (name === "a") {
+      if (closing) inLangLink = false;
+      else {
+        totals.links++;
+        if (HREFLANG_ATTR.test(tag)) {
+          totals.lang++;
+          inLangLink = true;
+        }
+      }
+    } else if (!closing && SELECTOR_BLOCKERS.has(name)) totals.blocks++;
+    if (!SELECTOR_CONTAINERS.has(name)) continue;
+    if (!closing) {
+      if (tag.endsWith("/>")) continue;
+      stack.push({ name, node: { from: m.index, to: -1, links: 0, lang: 0, text: 0, blocks: 0, parent: stack.at(-1)?.node }, at: { ...totals } });
+      open2.set(name, (open2.get(name) ?? 0) + 1);
+      continue;
+    }
+    if (!open2.get(name)) continue;
+    let i = stack.length - 1;
+    while (stack[i].name !== name) i--;
+    for (let j = i; j < stack.length; j++) open2.set(stack[j].name, open2.get(stack[j].name) - 1);
+    const { node, at: at2 } = stack[i];
+    stack.length = i;
+    Object.assign(node, {
+      to: re.lastIndex,
+      links: totals.links - at2.links,
+      lang: totals.lang - at2.lang,
+      text: totals.text - at2.text,
+      blocks: totals.blocks - at2.blocks
+    });
+    done.push(node);
+  }
+  const isSelector = (n) => !!n && n.to >= 0 && n.lang >= MIN_LANGUAGE_LINKS && n.lang * 2 > n.links && n.blocks === 0 && n.text <= MAX_SELECTOR_TEXT;
+  const outermost = /* @__PURE__ */ new Map();
+  const targets = /* @__PURE__ */ new Set();
+  for (let k = done.length - 1; k >= 0; k--) {
+    const n = done[k];
+    if (!isSelector(n)) continue;
+    const top = isSelector(n.parent) ? outermost.get(n.parent) ?? n.parent : n;
+    outermost.set(n, top);
+    targets.add(top);
+  }
+  if (!targets.size) return html;
+  let out = "";
+  let at = 0;
+  for (const r of [...targets].sort((a, b) => a.from - b.from)) {
+    if (r.from < at) continue;
+    out += `${html.slice(at, r.from)} `;
+    at = r.to;
+  }
+  return out + html.slice(at);
+}
+function countVisible(html, from, to) {
+  let n = 0;
+  for (let i = from; i < to; i++) {
+    const c = html.charCodeAt(i);
+    if (c > 32) n++;
+  }
+  return n;
+}
+function collapsedLength(html, from = 0, to = html.length, tags = false) {
+  let n = 0;
+  let gap = false;
+  for (let i = from; i < to; i++) {
+    const c = html.charCodeAt(i);
+    if (isSpace2(c)) {
+      gap = true;
+      continue;
+    }
+    if (tags && c === 60) {
+      let j = i + 1;
+      while (j < to && html.charCodeAt(j) !== 60 && html.charCodeAt(j) !== 62) j++;
+      if (j < to && html.charCodeAt(j) === 62) {
+        gap = true;
+        i = j;
+        continue;
+      }
+    }
+    if (gap && n) n++;
+    gap = false;
+    n++;
+  }
+  return n;
+}
+function firstElementText(html, name) {
+  const open2 = new RegExp(`<${name}(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`, "i").exec(html);
+  if (!open2) return void 0;
+  const close = closeTagRe(name);
+  close.lastIndex = open2.index + open2[0].length;
+  const c = close.exec(html);
+  if (!c) return void 0;
+  const inner = html.slice(open2.index + open2[0].length, c.index).replace(TAG_RE, (tag) => INLINE_TAGS.has(tagName(tag)) ? "" : " ");
+  return decodeEntities(inner).replace(/\s+/g, " ").trim() || void 0;
+}
+function metaContent(html, keys) {
+  const found = /* @__PURE__ */ new Map();
+  for (const m of html.matchAll(/<meta(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
+    const attrs = htmlAttributes(m[0]);
+    const key = (attrs.get("property") ?? attrs.get("name"))?.toLowerCase();
+    const value = attrs.get("content")?.trim();
+    if (key && value && keys.includes(key) && !found.has(key)) found.set(key, decodeEntities(value).replace(/\s+/g, " ").trim());
+  }
+  return keys.map((k) => found.get(k)).find(Boolean);
+}
+function canonicalHref(clean3) {
+  const end = clean3.search(/<\/head\s*>|<body(?=[\s/>])/i);
+  const head = end < 0 ? clean3 : clean3.slice(0, end);
+  let og;
+  for (const m of head.matchAll(/<(link|meta)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
+    const attrs = htmlAttributes(m[0]);
+    if (m[1].toLowerCase() === "link") {
+      const href = attrs.get("href")?.trim();
+      if (href && (attrs.get("rel") ?? "").toLowerCase().split(/\s+/).includes("canonical")) return decodeEntities(href);
+    } else if (og === void 0 && attrs.get("property")?.toLowerCase() === "og:url") {
+      og = attrs.get("content")?.trim() || void 0;
+    }
+  }
+  return og && decodeEntities(og);
+}
+var BLOCK_TAGS, INLINE_TAGS, TAG_RE, LOOSE_TAG_RE, tagName, CLOSE_TAG_RE, RCDATA_ELEMENTS, SELF_CLOSING_FOREIGN, HEAD_CONTENT, HEAD_RAW, TAG_OPEN, VOID_ELEMENTS, STYLE_ATTR, DISPLAY, HIDDEN_ATTR, OPENER_ATTRS, MAY_OPEN, MAY_HIDE, PAGE_ELEMENTS, HANDLER, HANDLER_NAMES, TITLES, STATE_CLASS, hiddenNote, TAG_AT, MAX_FLAG_TAGS, PRE_BUTTON, EDIT_LINKS, SELECTOR_CONTAINERS, SELECTOR_BLOCKERS, HREFLANG_ATTR, MIN_LANGUAGE_LINKS, MAX_SELECTOR_TEXT, isSpace2, CHROME_ROLES, HIDDEN_ELEMENTS, CHROME_ELEMENTS, RAW_TEXT_ELEMENTS, METADATA_HIDDEN;
+var init_html = __esm({
+  "src/html.ts"() {
+    "use strict";
+    init_entities();
+    BLOCK_TAGS = /* @__PURE__ */ new Set([
+      "p",
+      "div",
+      "section",
+      "article",
+      "li",
+      "tr",
+      "td",
+      "th",
+      "ul",
+      "ol",
+      "pre",
+      "blockquote",
+      "table",
+      "caption",
+      "dl",
+      "dt",
+      "dd",
+      "header",
+      "footer",
+      "nav",
+      "aside",
+      "main",
+      "search",
+      "figure",
+      "figcaption",
+      "details",
+      "summary",
+      "address",
+      "form",
+      "fieldset",
+      "legend",
+      "hgroup",
+      "center",
+      "dialog",
+      "menu"
+    ]);
+    INLINE_TAGS = /* @__PURE__ */ new Set([
+      "a",
+      "abbr",
+      "acronym",
+      "b",
+      "bdi",
+      "bdo",
+      "big",
+      "cite",
+      "code",
+      "data",
+      "del",
+      "dfn",
+      "em",
+      "font",
+      "i",
+      "ins",
+      "kbd",
+      "label",
+      "mark",
+      "nobr",
+      "q",
+      "s",
+      "samp",
+      "small",
+      "span",
+      "strike",
+      "strong",
+      "sub",
+      "sup",
+      "time",
+      "tt",
+      "u",
+      "var",
+      "wbr"
+    ]);
+    TAG_RE = /<[a-zA-Z!/?][^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>/g;
+    LOOSE_TAG_RE = /<[a-zA-Z!/?][^<>]*>/g;
+    tagName = (tag) => /^<\/?([a-zA-Z][^\s/>]*)/.exec(tag)?.[1]?.toLowerCase() ?? "";
+    CLOSE_TAG_RE = /* @__PURE__ */ new Map();
+    RCDATA_ELEMENTS = /* @__PURE__ */ new Set(["title"]);
+    SELF_CLOSING_FOREIGN = /* @__PURE__ */ new Set(["svg", "math"]);
+    HEAD_CONTENT = /* @__PURE__ */ new Set(["title", "meta", "link", "base", "style", "script", "noscript", "template"]);
+    HEAD_RAW = /* @__PURE__ */ new Set(["title", "style", "script", "noscript", "template"]);
+    TAG_OPEN = /<([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])/y;
+    VOID_ELEMENTS = /* @__PURE__ */ new Set([
+      "area",
+      "base",
+      "br",
+      "col",
+      "embed",
+      "hr",
+      "img",
+      "input",
+      "link",
+      "meta",
+      "param",
+      "source",
+      "track",
+      "wbr"
+    ]);
+    STYLE_ATTR = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/i;
+    DISPLAY = /(?:^|;)\s*display\s*:\s*([^;!]*)(!\s*important)?/gi;
+    HIDDEN_ATTR = /\shidden(?=[\s/>=])/i;
+    OPENER_ATTRS = ["aria-controls", "aria-owns", "data-target", "data-bs-target", "popovertarget", "commandfor", "href"];
+    MAY_OPEN = /aria-(?:controls|owns)|data-(?:bs-)?target|popovertarget|commandfor|href\s*=\s*["']?#/i;
+    MAY_HIDE = /hidden|display/i;
+    PAGE_ELEMENTS = /* @__PURE__ */ new Set(["html", "body", "main", "article", "h1"]);
+    HANDLER = /\son[a-z]+\s*=/i;
+    HANDLER_NAMES = /(["'`])#?([\w:-]{1,100})\1/g;
+    TITLES = /* @__PURE__ */ new Set(["h1", "h2", "h3", "h4", "h5", "h6", "dt"]);
+    STATE_CLASS = /(?:^|[-_])(?:active|inactive|current|selected|open|opened|closed|collapsed|expanded|show|shown|visible|invisible|hidden|hide|first|last|next|prev)$/i;
+    hiddenNote = (hidden) => hidden?.parts ? `Left out ${hidden.parts} hidden part${hidden.parts === 1 ? "" : "s"} of the page (${hidden.chars} characters) that nothing on it was seen to open; a full-page read keeps ${hidden.parts === 1 ? "it" : "them"}.` : void 0;
+    TAG_AT = new RegExp(TAG_RE.source, "y");
+    MAX_FLAG_TAGS = 7;
+    PRE_BUTTON = /<pre(?=[\s/>])|<\/pre\s*>|<button(?=[\s/>])/gi;
+    EDIT_LINKS = "mw-editsection";
+    SELECTOR_CONTAINERS = /* @__PURE__ */ new Set(["div", "ul", "ol", "menu", "nav", "section", "aside", "details"]);
+    SELECTOR_BLOCKERS = /* @__PURE__ */ new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "table", "article", "main", "pre", "blockquote"]);
+    HREFLANG_ATTR = /\shreflang\s*=/i;
+    MIN_LANGUAGE_LINKS = 3;
+    MAX_SELECTOR_TEXT = 80;
+    isSpace2 = (c) => c <= 32 ? c === 32 || c >= 9 && c <= 13 : c >= 160 && (c === 160 || c === 5760 || c >= 8192 && c <= 8202 || c === 8232 || c === 8233 || c === 8239 || c === 8287 || c === 12288 || c === 65279);
+    CHROME_ROLES = ["navigation", "banner", "contentinfo"];
+    HIDDEN_ELEMENTS = ["script", "style", "noscript", "head", "svg", "template", "select", "datalist"];
+    CHROME_ELEMENTS = ["nav", "footer"];
+    RAW_TEXT_ELEMENTS = /* @__PURE__ */ new Set(["script", "style"]);
+    METADATA_HIDDEN = ["script", "style", "template", "svg"];
+  }
+});
+
 // src/pdf/npx.ts
 import { isAbsolute } from "path";
 function npxTimeoutMs() {
@@ -737,6 +1597,7 @@ function npxEnv() {
   for (const [key, value] of Object.entries(FAIL_FAST)) {
     if (env2[key] === void 0 && env2[key.toUpperCase()] === void 0) env2[key] = value;
   }
+  if (cacheMode().offline) env2.npm_config_offline = "true";
   return env2;
 }
 function resetNpxState() {
@@ -769,6 +1630,7 @@ function findInstalled(spec) {
       const r = await runWithInput("npx", probe, Buffer.alloc(0), npxTimeoutMs(), { env: npxEnv() });
       if (!r.ok) {
         const why = unavailability(r, spec);
+        if (why && cacheMode().offline) installed.delete(spec);
         return why ? { unavailable: { ...r, unavailable: why } } : {};
       }
       const path = r.stdout.trim().split("\n").pop()?.trim();
@@ -823,6 +1685,7 @@ var init_npx = __esm({
   "src/pdf/npx.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
     init_exec();
     FAIL_FAST = {
       npm_config_fetch_retries: "1",
@@ -844,6 +1707,9 @@ var init_npx = __esm({
       "ERR_SOCKET_TIMEOUT"
     ]);
     proven = /* @__PURE__ */ new Set();
+    whenOnlineAgain(() => {
+      registryDown = void 0;
+    });
     installed = /* @__PURE__ */ new Map();
     NOISE_RE = /^(?:npm (?:warn|WARN|notice)\b|\(node:\d+\)|\(Use `node --|\^+$|at\s|Node\.js v\d)/;
     THROW_SITE_RE = /^(?:file:\/\/|\/|[A-Za-z]:\\)\S*:\d+$/;
@@ -948,7 +1814,7 @@ async function extractPdf(bytes, opts = {}) {
       continue;
     }
     const verdict = assessPdfText(got.text);
-    if (verdict.ok) return { text: got.text.trim(), via: id };
+    if (verdict.ok) return { text: dropTagCharacters(got.text).trim(), via: id };
     lastReason = verdict.reason;
   }
   if (lastReason === NO_TEXT_LAYER) {
@@ -963,6 +1829,8 @@ var init_ladder = __esm({
   "src/pdf/ladder.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
+    init_html();
     init_exec();
     init_npx();
     init_quality();
@@ -971,6 +1839,7 @@ var init_ladder = __esm({
     PDF_EXTRACTORS = ["pdf-inspector", "anydoc", "firecrawl", "pdftotext", "native", "ocr"];
     PDFTOTEXT_TIMEOUT_MS = 6e4;
     dead = /* @__PURE__ */ new Map();
+    whenOnlineAgain(() => dead.clear());
     warnedEngineValues = /* @__PURE__ */ new Set();
   }
 });
@@ -1271,7 +2140,7 @@ function wordText(xml, budget, styles) {
   const blocks = [];
   const paragraphs = [];
   const tables = [];
-  let inText = 0;
+  let inText2 = 0;
   let fallback = 0;
   let tabStops = 0;
   let moved = 0;
@@ -1293,7 +2162,7 @@ function wordText(xml, budget, styles) {
       const table = tables[tables.length - 1];
       if (n === "moveFrom") moved++;
       else if (n === "p") paragraphs.push({ text: "", prefix: "" });
-      else if (n === "t") inText++;
+      else if (n === "t") inText2++;
       else if (n === "tab" && !tabStops) add2(p, "	");
       else if (n === "br" || n === "cr") add2(p, "\n");
       else if (n === "noBreakHyphen") add2(p, "-");
@@ -1316,7 +2185,7 @@ function wordText(xml, budget, styles) {
       if (fallback) return;
       const table = tables[tables.length - 1];
       if (n === "moveFrom") moved = Math.max(0, moved - 1);
-      else if (n === "t") inText = Math.max(0, inText - 1);
+      else if (n === "t") inText2 = Math.max(0, inText2 - 1);
       else if (n === "p") {
         const p = paragraphs.pop();
         if (p?.text.trim()) emit(table?.cell ? p.text.trim() : p.prefix ? p.prefix + p.text.trim() : p.text.trimEnd());
@@ -1332,7 +2201,7 @@ function wordText(xml, budget, styles) {
       }
     },
     text(s) {
-      if (!fallback && inText) add2(paragraphs[paragraphs.length - 1], s);
+      if (!fallback && inText2) add2(paragraphs[paragraphs.length - 1], s);
     }
   });
   return joinBlocks(blocks);
@@ -1341,13 +2210,13 @@ function sharedStrings(xml) {
   const strings2 = [];
   if (!xml) return strings2;
   let current2;
-  let inText = 0;
+  let inText2 = 0;
   let phonetic = 0;
   walkXml(xml, {
     open(name) {
       const n = local(name);
       if (n === "si") current2 = "";
-      else if (n === "t") inText++;
+      else if (n === "t") inText2++;
       else if (n === "rPh") phonetic++;
     },
     close(name) {
@@ -1355,11 +2224,11 @@ function sharedStrings(xml) {
       if (n === "si" && current2 !== void 0) {
         strings2.push(current2);
         current2 = void 0;
-      } else if (n === "t") inText = Math.max(0, inText - 1);
+      } else if (n === "t") inText2 = Math.max(0, inText2 - 1);
       else if (n === "rPh") phonetic = Math.max(0, phonetic - 1);
     },
     text(s) {
-      if (current2 !== void 0 && inText && !phonetic) current2 += s;
+      if (current2 !== void 0 && inText2 && !phonetic) current2 += s;
     }
   });
   return strings2;
@@ -1373,9 +2242,9 @@ function columnOf(ref) {
 }
 function temporalOf(code) {
   if (code.length > 255 || /\[[hms]+\]/i.test(code)) return void 0;
-  const bare2 = code.replace(/"[^"]*"|[\\_*].|\[[^[\]]*\]|General|E[+-]/gi, "");
-  const time = /[hs]/i.test(bare2);
-  const date = /[yd]/i.test(bare2) || !time && /m/i.test(bare2);
+  const bare3 = code.replace(/"[^"]*"|[\\_*].|\[[^[\]]*\]|General|E[+-]/gi, "");
+  const time = /[hs]/i.test(bare3);
+  const date = /[yd]/i.test(bare3) || !time && /m/i.test(bare3);
   return date && time ? "datetime" : date ? "date" : time ? "time" : void 0;
 }
 function cellTemporals(xml) {
@@ -1487,7 +2356,7 @@ function drawingText(xml, budget, onlyBody = false) {
   const shapes = [];
   const tables = [];
   let para;
-  let inText = 0;
+  let inText2 = 0;
   let fallback = 0;
   const add2 = (s) => {
     if (para !== void 0 && budget.take(s.length)) para += s;
@@ -1509,7 +2378,7 @@ function drawingText(xml, budget, onlyBody = false) {
         const type = attr(attrs, "type");
         shapes[shapes.length - 1].kind = type === "title" || type === "ctrTitle" ? "title" : type === "body" ? "body" : "other";
       } else if (n === "p" && name.startsWith("a:")) para = "";
-      else if (n === "t") inText++;
+      else if (n === "t") inText2++;
       else if (n === "br") add2("\n");
       else if (name === "a:tbl") tables.push({ rows: [] });
       else if (name === "a:tr" && table) table.row = [];
@@ -1523,7 +2392,7 @@ function drawingText(xml, budget, onlyBody = false) {
       }
       if (fallback) return;
       const table = tables[tables.length - 1];
-      if (n === "t") inText = Math.max(0, inText - 1);
+      if (n === "t") inText2 = Math.max(0, inText2 - 1);
       else if (n === "p" && name.startsWith("a:") && para !== void 0) {
         const line = para.trim();
         para = void 0;
@@ -1547,7 +2416,7 @@ ${markdownTable(done.rows, budget)}
       }
     },
     text(s) {
-      if (!fallback && inText) add2(s);
+      if (!fallback && inText2) add2(s);
     }
   });
   return { title: titles.join(" ").trim(), text: lines.join("\n").trim() };
@@ -1882,7 +2751,7 @@ async function extractDocument(bytes, fmt, opts = {}) {
       continue;
     }
     const verdict = assessExtractedText(got.text, "the converter produced no text", "the converter returned the file's bytes, not its text");
-    if (verdict.ok) return { text: got.text.trim(), via: id };
+    if (verdict.ok) return { text: dropTagCharacters(got.text).trim(), via: id };
     lastReason = verdict.reason;
   }
   const reason = [lastReason, ...failures].filter(Boolean).join("; ");
@@ -1893,6 +2762,8 @@ var init_ladder2 = __esm({
   "src/doc/ladder.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
+    init_html();
     init_exec();
     init_ladder();
     init_npx();
@@ -1900,6 +2771,7 @@ var init_ladder2 = __esm({
     init_office();
     DOC_EXTRACTORS = ["anydoc", "firecrawl", "builtin"];
     dead2 = /* @__PURE__ */ new Map();
+    whenOnlineAgain(() => dead2.clear());
   }
 });
 
@@ -1913,11 +2785,115 @@ var init_doc = __esm({
   }
 });
 
+// src/redact.ts
+function redactValue(name, value, signs, depth) {
+  const key = decoded(name);
+  if (SECRET.test(key)) {
+    if (NUMBERED.test(key) && /^\d{1,6}$/.test(value)) return value;
+    return SIGNATURE_LIKE.test(key) && PLAIN.test(decoded(value)) && !signs(key) ? value : "REDACTED";
+  }
+  return redactInside(value, depth);
+}
+function redactInside(value, depth) {
+  if (!/%(?:3F|23|2F%2F|25)/i.test(value)) return value;
+  if (depth >= DEPTH) return "REDACTED";
+  const inner = decoded(value);
+  let kept;
+  if (/:\/\//.test(inner)) kept = redactAt(inner, depth + 1);
+  else if (/[?#]|^\/\//.test(inner)) kept = redactOne(inner, /\s/.test(inner) ? PARAM : PARAM_WHOLE, depth + 1);
+  else kept = redactInside(inner, depth + 1);
+  return kept === inner ? value : encodeURIComponent(kept);
+}
+function redactOne(url, param, depth) {
+  let added;
+  const signs = (name) => (added ??= addedBySigning(url)).some((adds) => adds.test(name));
+  return url.replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)[^/?#]*@/i, "$1").replace(/(=(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/)[^/?#&;\s]*@/gi, "$1").replace(param, (_whole, lead, name, value) => `${lead}${name}=${redactValue(name, value, signs, depth)}`);
+}
+function redactUrls(text) {
+  return redactAt(text, 0);
+}
+function mapStrings(value, change2) {
+  if (typeof value === "string") return change2(value);
+  if (Array.isArray(value)) return value.map((v) => mapStrings(v, change2));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, AS_IT_CAME.has(k) ? v : mapStrings(v, change2)]));
+}
+function readFrom(url, kept) {
+  const shown = redactUrls(url);
+  return shown === url ? kept : mapStrings(kept, (s) => s === shown ? url : s);
+}
+function addedBySigning(url) {
+  const names = [...url.matchAll(PARAM_WHOLE)].map((m) => decoded(m[2]));
+  return SIGNING.filter(({ whole: whole2 }) => whole2.every((part) => names.some((n) => part.test(n)))).map(({ adds }) => adds);
+}
+function withoutSignature(url) {
+  const added = addedBySigning(url);
+  return url.replace(AKAMAI, "$1").replace(PARAM_WHOLE, (all, lead, name) => added.some((adds) => adds.test(decoded(name))) ? `${lead}${name}=` : all);
+}
+var URLS, WHOLE, PARAM, PARAM_WHOLE, SECRET, NUMBERED, SIGNATURE_LIKE, PLAIN, decoded, DEPTH, redactAt, AS_IT_CAME, shownRead, SIGNING, AKAMAI;
+var init_redact = __esm({
+  "src/redact.ts"() {
+    "use strict";
+    URLS = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>`\\]+/gi;
+    WHOLE = /^[a-z][a-z0-9+.-]{0,30}:\/\/\S+$/i;
+    PARAM = /([?&#;])([^=&#;?\s]+)=((?:[^&#;\s)\]?]|\?(?![^=&#;?\s]+=))+)/g;
+    PARAM_WHOLE = /([?&#;])([^=&#;?\s]+)=((?:[^&#;\s?]|\?(?![^=&#;?\s]+=))+)/g;
+    SECRET = /^x-(?:amz|goog|ms|oss|cos)-|(?:^|[-_.])(?:sig|sign|signature|hmac|token|auth|authorization|key|secret|password|passwd|pwd|pass|jwt|session|sid|credentials?|policy|ticket|hdn\w*)(?:$|[-_.])|(?:token|secret|signature|password|apikey|accesskey|keyid|sessionid|authkey)$/i;
+    NUMBERED = /^(?:key|session|sid|ticket)$/i;
+    SIGNATURE_LIKE = /^(?!x-)(?:.*[-_.])?(?:sig|sign|signature|hmac|policy)(?:[-_.]id)?$/i;
+    PLAIN = /^(?:[A-Z]?[a-z]{1,15}|[A-Z]{1,5}|\d{1,8})(?:[-_.+ ](?:[A-Z]?[a-z]{1,15}|\d{1,8})){0,5}$/;
+    decoded = (s) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s.replace(/%[0-7][0-9a-f]/gi, decodeURIComponent);
+      }
+    };
+    DEPTH = 5;
+    redactAt = (text, depth) => {
+      const param = WHOLE.test(text) ? PARAM_WHOLE : PARAM;
+      return text.replace(URLS, (url) => redactOne(url, param, depth));
+    };
+    AS_IT_CAME = /* @__PURE__ */ new Set(["text", "html", "links", "pending", "etag", "lastModified"]);
+    shownRead = (read3) => mapStrings(read3, redactUrls);
+    SIGNING = [
+      // S3, Google Cloud Storage and Alibaba OSS, version 4.
+      ...["amz", "goog", "oss"].map((cloud) => ({
+        whole: [new RegExp(`^x-${cloud}-signature$`, "i"), new RegExp(`^x-${cloud}-credential$`, "i")],
+        adds: new RegExp(`^x-${cloud}-(?:algorithm|credential|date|expires|signedheaders|signature|signature-version|security-token)$`, "i")
+      })),
+      // The same three before that, and CloudFront.
+      {
+        whole: [/^signature$/i, /^(?:expires|policy)$/i, /^(?:key-pair-id|awsaccesskeyid|googleaccessid|ossaccesskeyid)$/i],
+        adds: /^(?:signature|expires|policy|key-pair-id|awsaccesskeyid|googleaccessid|ossaccesskeyid)$/i
+      },
+      // Azure Storage.
+      { whole: [/^sig$/i, /^sv$/i, /^s[ei]$/i], adds: /^(?:sig|st|se|skt|ske)$/i }
+    ];
+    AKAMAI = /([?&](?:hdn\w*|__token__)=)[^&#\s]*\bhmac(?:=|%3D)[^&#\s]*/gi;
+  }
+});
+
 // src/trim.ts
 function trimTrailing(s, ch) {
   let end = s.length;
   while (end > 0 && s[end - 1] === ch) end--;
   return s.slice(0, end);
+}
+function trimBlankLines(s) {
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 10) start = i + 1;
+    else if (c !== 32 && c !== 9 && c !== 13) break;
+  }
+  let end = s.length;
+  for (let i = s.length - 1; i >= start; i--) {
+    const c = s.charCodeAt(i);
+    if (c === 10) end = i + 1;
+    else if (c !== 32 && c !== 9 && c !== 13) break;
+  }
+  return start === 0 && end === s.length ? s : s.slice(start, end);
 }
 var init_trim = __esm({
   "src/trim.ts"() {
@@ -2002,6 +2978,7 @@ var init_url = __esm({
 });
 
 // src/video/url.ts
+import { createHash } from "crypto";
 function parse(url) {
   try {
     const u = new URL(url);
@@ -2060,7 +3037,11 @@ function videoRunKey(site, id, pageUrl) {
   if (site === "youtube" && VIDEO_ID.test(id)) return id;
   const key = safeKey(site, id);
   const altered = key !== `${site}-${id}`;
-  return site === "web" || altered ? `${key.slice(0, 110)}-${shortHash(pageUrl ?? id)}` : key;
+  return site === "web" || altered ? `${key.slice(0, 110)}-${shortHash(pageUrl ? withoutSignature(pageUrl) : id)}` : key;
+}
+function pageHash(url) {
+  const page = withoutSignature(url).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#:@]*):[^/?#]*@/i, "$1@");
+  return createHash("sha256").update(page).digest("hex").slice(0, 32);
 }
 function videoUrlAt(webpageUrl, seconds3) {
   const t = Math.max(0, Math.floor(seconds3));
@@ -2078,6 +3059,7 @@ var VIDEO_ID, YOUTUBE_HOSTS, onHost, HOSTS, safeKey, shortHash;
 var init_url2 = __esm({
   "src/video/url.ts"() {
     "use strict";
+    init_redact();
     init_url();
     VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
     YOUTUBE_HOSTS = ["youtube.com", "youtube-nocookie.com"];
@@ -2209,17 +3191,27 @@ function shAsync(cmd, args, opts = {}) {
     };
     let child;
     try {
-      child = spawn3(cmd, args, { cwd: opts.cwd, env: opts.env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn3(cmd, args, { cwd: opts.cwd, env: opts.env ?? process.env, stdio: [opts.input === void 0 ? "ignore" : "pipe", "pipe", "pipe"] });
     } catch (e) {
       done({ ok: false, status: 1, stdout: "", stderr: e.message });
       return;
+    }
+    if (opts.input !== void 0) {
+      child.stdin?.on("error", () => {
+      });
+      child.stdin?.end(opts.input);
     }
     let stdout = "";
     let stderr = "";
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (d) => {
-      if (stdout.length < STDOUT_CAP) stdout += d;
+      if (stdout.length + d.length <= STDOUT_CAP) {
+        stdout += d;
+        return;
+      }
+      killTree(child);
+      done({ ok: false, status: 1, stdout, stderr: TOO_LONG });
     });
     child.stderr?.on("data", (d) => {
       if (stderr.length < STDOUT_CAP) stderr += d;
@@ -2239,13 +3231,14 @@ function shAsync(cmd, args, opts = {}) {
     child.on("close", (code) => done(toResult(code, stdout, stderr)));
   });
 }
-var STDOUT_CAP, defaultTimeoutMs, havePresence;
+var STDOUT_CAP, TOO_LONG, defaultTimeoutMs, havePresence;
 var init_exec2 = __esm({
   "src/exec.ts"() {
     "use strict";
     init_brand();
     init_process_tree();
     STDOUT_CAP = 24 * 1024 * 1024;
+    TOO_LONG = `the command printed more than ${STDOUT_CAP / 1024 / 1024} MB and was stopped`;
     defaultTimeoutMs = () => envInt("SH_TIMEOUT_MS", 6e4, 1e3, MAX_TIMER_MS);
     havePresence = /* @__PURE__ */ new Map();
   }
@@ -2259,9 +3252,17 @@ function ytdlpExtraArgs() {
   return (env("YTDLP_ARGS") ?? "").split(/\s+/).filter(Boolean);
 }
 function runYtdlp(args, opts = {}) {
+  if (cacheMode().offline) return Promise.resolve({ ok: false, status: 1, stdout: "", stderr: YTDLP_OFFLINE });
   const strict = opts.knownOnly ? ["--use-extractors", "default,-generic"] : [];
-  const argv = [...strict, ...args, ...ytdlpExtraArgs(), ...opts.url ? ["--", opts.url] : []];
-  return (opts.run ?? defaultVideoRunner)("yt-dlp", argv, { timeoutMs: opts.timeoutMs ?? PROBE_TIMEOUT_MS, signal: opts.signal });
+  const { url } = opts;
+  const secret = url !== void 0 && redactUrls(url) !== url;
+  const argv = [...strict, ...args, ...ytdlpExtraArgs(), ...secret ? ["--batch-file", "-"] : url ? ["--", url] : []];
+  return (opts.run ?? defaultVideoRunner)("yt-dlp", argv, {
+    timeoutMs: opts.timeoutMs ?? PROBE_TIMEOUT_MS,
+    signal: opts.signal,
+    ...secret ? { input: `${url}
+` } : {}
+  });
 }
 function siteOf(extractor) {
   const e = extractor.toLowerCase().split(":")[0].replace(/[^a-z0-9]/g, "");
@@ -2283,13 +3284,21 @@ function siteOf(extractor) {
   if (!e || e === "generic") return "web";
   return known.find(([prefix]) => e.startsWith(prefix))?.[1] ?? e;
 }
+function splitMachineTracks(site, tracks) {
+  if (site !== "dailymotion") return { typed: tracks, machine: [] };
+  const named2 = tracks.filter((t) => !SITE_MACHINE_TRACK.test(t));
+  if (named2.length) return { typed: tracks.filter((t) => !t.endsWith("-auto")), machine: tracks.filter((t) => t.endsWith("-auto")) };
+  return { typed: [], machine: tracks };
+}
 function videoMetaFromInfo(info, sourceUrl) {
   const id = str(info.id);
   if (!id) return void 0;
   const site = siteOf(str(info.extractor_key) ?? str(info.extractor) ?? "youtube");
-  const webpageUrl = httpUrl(str(info.webpage_url)) ?? httpUrl(str(info.original_url)) ?? httpUrl(sourceUrl) ?? `https://www.youtube.com/watch?v=${id}`;
+  const page = httpUrl(str(info.webpage_url)) ?? httpUrl(str(info.original_url)) ?? httpUrl(sourceUrl) ?? `https://www.youtube.com/watch?v=${id}`;
+  const webpageUrl = redactUrls(page);
   const date = str(info.upload_date);
   const tracks = (v) => v && typeof v === "object" ? Object.keys(v).filter((k) => k !== "live_chat") : [];
+  const { typed, machine } = splitMachineTracks(site, tracks(info.subtitles));
   const duration = num(info.duration);
   const chapters = Array.isArray(info.chapters) ? info.chapters.map((c) => ({
     start: num(c.start_time) ?? 0,
@@ -2299,36 +3308,47 @@ function videoMetaFromInfo(info, sourceUrl) {
   return {
     id,
     site,
-    key: videoRunKey(site, id, webpageUrl),
+    key: videoRunKey(site, id, page),
     title: str(info.title) ?? id,
     channel: str(info.channel) ?? str(info.uploader),
     uploadDate: date && /^\d{8}$/.test(date) ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : void 0,
     duration,
     language: str(info.language),
     chapters,
-    subtitles: tracks(info.subtitles),
-    autoCaptions: tracks(info.automatic_captions),
+    subtitles: typed,
+    autoCaptions: [...tracks(info.automatic_captions), ...machine],
     webpageUrl,
+    ...webpageUrl !== page ? { signed: true } : {},
     ...info.live_status === "is_live" || info.is_live === true ? { live: "live" } : {},
     ...info.live_status === "is_upcoming" ? { live: "upcoming" } : {}
   };
 }
 async function probeVideo(url, run = defaultVideoRunner, signal, knownOnly = false) {
-  const r = await runYtdlp(["-J", "--skip-download", "--no-playlist", "--no-warnings"], { run, url, signal, knownOnly });
+  const r = await runYtdlp(["-J", "--skip-download", "--write-subs", "--no-playlist", "--no-warnings"], { run, url, signal, knownOnly });
   if (signal?.aborted) return { error: "cancelled" };
   if (r.missing) return { error: "install yt-dlp (https://github.com/yt-dlp/yt-dlp) to read videos", missing: true };
-  if (!r.ok) return { error: classifyYtdlpError(r.stderr) };
+  if (!r.ok) return { error: classifyYtdlpError(r.stderr, siteOfUrl(url)) };
   try {
-    const parsed = JSON.parse(r.stdout);
-    if (parsed?._type === "playlist") return { error: "a list of videos, not one \u2014 read it with `video list`" };
-    const meta = parsed ? videoMetaFromInfo(parsed, url) : void 0;
+    const parsed3 = JSON.parse(r.stdout);
+    if (parsed3?._type === "playlist") return { error: "a list of videos, not one \u2014 name one of them, or read it as a playlist" };
+    const meta = parsed3 ? videoMetaFromInfo(parsed3, url) : void 0;
     return meta ? { meta, info: r.stdout } : { error: "no video at this URL (yt-dlp found none)" };
   } catch {
     return { error: "yt-dlp returned unreadable metadata" };
   }
 }
-function classifyYtdlpError(stderr) {
+function siteOfInfo(info) {
+  try {
+    const { extractor_key, extractor } = JSON.parse(info);
+    const name = str(extractor_key) ?? str(extractor);
+    return name && siteOf(name);
+  } catch {
+    return void 0;
+  }
+}
+function classifyYtdlpError(stderr, site) {
   const s = stderr || "";
+  if (s === YTDLP_OFFLINE) return s;
   const unblock = `update yt-dlp (\`${brand().cli} doctor\` shows how old it is) or set ${envName("YTDLP_ARGS")}="--cookies-from-browser firefox"`;
   if (/private video/i.test(s)) return "private video";
   if (/logged-in|log(?:ged)? ?in (?:is )?required|login required|requires? (?:a )?login|--username and --password|account credentials/i.test(s)) {
@@ -2338,14 +3358,19 @@ function classifyYtdlpError(stderr) {
   if (/confirm your age|age[- ]restricted|inappropriate for some users/i.test(s)) {
     return `age-restricted video \u2014 it needs a signed-in session: ${envName("YTDLP_ARGS")}="--cookies-from-browser firefox"`;
   }
-  if (/not a bot|sign in to confirm|po[ _-]?token|HTTP Error 403/i.test(s)) return `YouTube refused yt-dlp \u2014 ${unblock}`;
+  if (/not a bot|sign in to confirm|po[ _-]?token|HTTP Error 403/i.test(s)) {
+    const said2 = /(?:ERROR|WARNING): \[([\w:+-]+)\]/.exec(s)?.[1];
+    const who = said2 ? siteOf(said2) : site ?? "youtube";
+    return `${SITE_NAMES[who] ?? "the site"} refused yt-dlp \u2014 ${unblock}`;
+  }
   if (/has been removed|account .*terminated|no longer available|copyright claim/i.test(s)) return "video removed";
   if (/unavailable|not available/i.test(s)) return "video unavailable";
   if (/timed out after/i.test(s)) return "yt-dlp timed out";
   if (/DRM protected/i.test(s)) return "the site serves this video under DRM: its picture and sound cannot be downloaded (subtitles still can)";
   if (/unsupported url|no video (?:formats|could be found)|no media found|there's no video/i.test(s)) return "no video at this URL (yt-dlp found none)";
   const line = s.split("\n").map((l) => l.trim()).find((l) => l.startsWith("ERROR:"));
-  return `yt-dlp failed: ${(line ?? s.trim().split("\n")[0] ?? "").replace(/^ERROR:\s*/, "").slice(0, 200) || "no output"}`;
+  const said = redactUrls(line ?? s.trim().split("\n")[0] ?? "");
+  return `yt-dlp failed: ${said.replace(/^ERROR:\s*/, "").slice(0, 200) || "no output"}`;
 }
 async function withTempDir(label, fn) {
   const dir = mkdtempSync2(join3(tmpdir3(), `${brand().name}-${label}-`));
@@ -2365,7 +3390,8 @@ async function downloadSubtitle(info, lang, auto, run = defaultVideoRunner, sign
         infoPath,
         "--skip-download",
         "--no-warnings",
-        auto ? "--write-auto-subs" : "--write-subs",
+        // A machine track the site lists among its subtitles is downloaded as one.
+        auto && !SITE_MACHINE_TRACK.test(lang) ? "--write-auto-subs" : "--write-subs",
         "--sub-langs",
         lang,
         "--sub-format",
@@ -2378,7 +3404,7 @@ async function downloadSubtitle(info, lang, auto, run = defaultVideoRunner, sign
     const file = readdirSync2(dir).find((f) => f.endsWith(".vtt")) ?? readdirSync2(dir).find((f) => f.endsWith(".srt"));
     if (file) return { vtt: readFileSync3(join3(dir, file), "utf8") };
     if (signal?.aborted) return { error: "cancelled" };
-    return { error: r.ok ? `yt-dlp wrote no ${lang} track` : classifyYtdlpError(r.stderr) };
+    return { error: r.ok ? `yt-dlp wrote no ${lang} track` : classifyYtdlpError(r.stderr, siteOfInfo(info)) };
   });
 }
 async function ytdlpVersionAge(run = defaultVideoRunner, now = Date.now()) {
@@ -2407,21 +3433,40 @@ async function downloadMedia(args, dir, stem, opts) {
     if (file) return { file };
     stderr = r.ok ? "yt-dlp wrote no file" : r.stderr;
   }
-  return { error: classifyYtdlpError(stderr) };
+  return { error: classifyYtdlpError(stderr, opts.url ? siteOfUrl(opts.url) : opts.info && siteOfInfo(opts.info)) };
 }
-var defaultVideoRunner, PROBE_TIMEOUT_MS, SUBTITLE_TIMEOUT_MS, str, httpUrl, num;
+var defaultVideoRunner, PROBE_TIMEOUT_MS, SUBTITLE_TIMEOUT_MS, YTDLP_OFFLINE, str, httpUrl, num, SITE_MACHINE_TRACK, SITE_NAMES, siteOfUrl;
 var init_ytdlp = __esm({
   "src/video/ytdlp.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
     init_exec2();
+    init_redact();
     init_url2();
     defaultVideoRunner = (cmd, args, opts) => shAsync(cmd, args, opts);
     PROBE_TIMEOUT_MS = 12e4;
     SUBTITLE_TIMEOUT_MS = 12e4;
-    str = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
-    httpUrl = (v) => v && /^https?:\/\//i.test(v) ? v : void 0;
+    YTDLP_OFFLINE = "offline: yt-dlp was not run";
+    str = (v) => typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim() : void 0;
+    httpUrl = (v) => v && /^https?:\/\/\S+$/i.test(v) ? v : void 0;
     num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+    SITE_MACHINE_TRACK = /-auto$|^und$/;
+    SITE_NAMES = {
+      youtube: "YouTube",
+      vimeo: "Vimeo",
+      dailymotion: "Dailymotion",
+      twitch: "Twitch",
+      x: "X",
+      ted: "TED",
+      loom: "Loom",
+      tiktok: "TikTok",
+      instagram: "Instagram",
+      facebook: "Facebook",
+      bilibili: "Bilibili",
+      rumble: "Rumble"
+    };
+    siteOfUrl = (url) => knownVideo(url)?.site ?? (youtubeListKind(url) ? "youtube" : "web");
   }
 });
 
@@ -2446,26 +3491,47 @@ function parseVtt(src, opts = {}) {
   const rolling = opts.rolling ?? (/<\d{2}:\d{2}[:.]\d/.test(text) || /<c>/.test(text));
   const out = [];
   let shown = [];
-  for (const block of text.split(/\n{2,}/)) {
-    const raw = block.split("\n");
-    const at = raw.findIndex((l) => TIMING.test(l));
-    if (at < 0) continue;
-    const m = TIMING.exec(raw[at]);
+  let last = "";
+  for (const raw of cueBlocks(text)) {
+    const m = TIMING.exec(raw[0]);
     const start = seconds(m[1]);
     const end = seconds(m[2]);
-    const lines = raw.slice(at + 1).map(clean).filter(Boolean);
+    const lines = raw.slice(1).map(clean).filter(Boolean);
+    const cue = `${start} ${end}
+${lines.join("\n")}`;
+    if (cue === last) continue;
+    last = cue;
     const previous = shown;
     shown = lines;
     if (end - start < MIN_CUE_S) continue;
     let fresh = lines;
     if (rolling) {
       fresh = lines.slice(repeatedLead(lines, previous));
-      const last = previous[previous.length - 1];
-      if (last && fresh[0]?.startsWith(`${last} `)) fresh = [fresh[0].slice(last.length + 1), ...fresh.slice(1)];
+      const held = previous[previous.length - 1];
+      if (held && fresh[0]?.startsWith(`${held} `)) fresh = [fresh[0].slice(held.length + 1), ...fresh.slice(1)];
     }
     if (fresh.length) out.push({ start, end, text: fresh.join(" ") });
   }
   return out;
+}
+function cueBlocks(text) {
+  const cues = [];
+  let numbered;
+  for (const block of text.split(/\n{2,}/)) {
+    let cue;
+    let above = "";
+    for (const line of block.split("\n")) {
+      if (TIMING.test(line)) {
+        const index = /^\d+[ \t]*$/.test(above);
+        numbered ??= index;
+        if (cue && numbered && index) cue.pop();
+        cue = [line];
+        cues.push(cue);
+      } else cue?.push(line);
+      above = line;
+    }
+  }
+  return cues;
 }
 function repeatedLead(lines, previous) {
   for (let n = Math.min(lines.length, previous.length); n > 0; n--) {
@@ -2482,7 +3548,7 @@ function mergeSegments(cues, breaks = []) {
     cur = void 0;
   };
   const crossesBreak = (from, to) => breaks.some((b) => b > from + BREAK_SLACK_S && b <= to + BREAK_SLACK_S);
-  let sentences = 0;
+  let sentences2 = 0;
   let spaceRuns = 0;
   let endsInSpace = false;
   for (const cue of cues) {
@@ -2490,17 +3556,17 @@ function mergeSegments(cues, breaks = []) {
     const found = cue.text.match(SENTENCE_END)?.length ?? 0;
     const runs = cue.text.match(/\s+/g)?.length ?? 0;
     if (cur) {
-      sentences += found;
+      sentences2 += found;
       spaceRuns += runs + 1 - Number(endsInSpace) - Number(/^\s/.test(cue.text));
       endsInSpace = cue.text === "" || /\s$/.test(cue.text);
       cur = { start: cur.start, end: Math.max(cur.end, cue.end), text: `${cur.text} ${cue.text}` };
     } else {
-      sentences = found;
+      sentences2 = found;
       spaceRuns = runs;
       endsInSpace = /\s$/.test(cue.text);
       cur = { ...cue };
     }
-    if (sentences >= MAX_SENTENCES || ENDS_SENTENCE.test(cue.text) && spaceRuns + 1 >= WORDS_TO_CLOSE) flush();
+    if (sentences2 >= MAX_SENTENCES || ENDS_SENTENCE.test(cue.text) && spaceRuns + 1 >= WORDS_TO_CLOSE) flush();
   }
   flush();
   return out;
@@ -2532,13 +3598,16 @@ function resetWhisperBudget() {
 function whisperBudgetLeft() {
   return Math.max(0, envInt("WHISPER_MAX", DEFAULT_MAX) - spent2);
 }
+function whisperOff() {
+  return envInt("WHISPER_MAX", DEFAULT_MAX) === 0 ? `whisper is switched off (${envName("WHISPER_MAX")}=0)` : void 0;
+}
 function whisperModel() {
   return env("WHISPER_MODEL") ?? DEFAULT_MODEL;
 }
 function whisperSegments(json2) {
   try {
-    const parsed = JSON.parse(json2);
-    return (parsed.segments ?? []).map((s) => ({
+    const parsed3 = JSON.parse(json2);
+    return (parsed3.segments ?? []).map((s) => ({
       start: Number(s.start),
       end: Number(s.end),
       text: String(s.text ?? "").replace(/\s+/g, " ").trim()
@@ -2565,7 +3634,7 @@ async function whisperTranscribe(info, language, run, signal, knownOnly = false)
   return withTempDir("whisper", async (dir) => {
     const infoPath = join4(dir, "info.json");
     writeFileSync3(infoPath, info);
-    const dl = await downloadMedia(["--load-info-json", infoPath, "-f", AUDIO_FORMAT], dir, "audio", { run, timeoutMs: left, signal, knownOnly });
+    const dl = await downloadMedia(["--load-info-json", infoPath, "-f", AUDIO_FORMAT], dir, "audio", { run, timeoutMs: left, signal, knownOnly, info });
     if (signal?.aborted) return refund({ failed: "whisper: cancelled" });
     if ("timedOut" in dl) return refund(timedOut);
     if ("error" in dl) return refund({ failed: `whisper: the audio download failed (${dl.error})` });
@@ -2582,7 +3651,7 @@ async function whisperTranscribe(info, language, run, signal, knownOnly = false)
     const args = ["--with", PYAV_PIN, "whisper-ctranslate2", wav, "--model", whisperModel(), "--output_format", "json", "--output_dir", dir];
     const lang = whisperLanguage(language);
     if (lang) args.push("--language", lang);
-    const w = await run("uvx", args, { timeoutMs: left(), cwd: dir, signal });
+    const w = await run("uvx", args, { timeoutMs: left(), cwd: dir, signal, env: whisperEnv() });
     if (w.missing) return refund({ failed: "whisper needs uvx", unavailable: true });
     if (signal?.aborted) return { failed: "whisper: cancelled" };
     if (w.status === 124) return timedOut;
@@ -2591,11 +3660,12 @@ async function whisperTranscribe(info, language, run, signal, knownOnly = false)
     return { segments: whisperSegments(readFileSync4(out, "utf8")) };
   });
 }
-var DEFAULT_MAX, DEFAULT_TIMEOUT_MS2, DEFAULT_MODEL, PYAV_PIN, AUDIO_FORMAT, spent2;
+var DEFAULT_MAX, DEFAULT_TIMEOUT_MS2, DEFAULT_MODEL, PYAV_PIN, AUDIO_FORMAT, spent2, WHISPER_PYTHON, whisperEnv;
 var init_whisper = __esm({
   "src/video/whisper.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
     init_ytdlp();
     DEFAULT_MAX = 3;
     DEFAULT_TIMEOUT_MS2 = 30 * 6e4;
@@ -2603,6 +3673,12 @@ var init_whisper = __esm({
     PYAV_PIN = "av<18";
     AUDIO_FORMAT = "bestaudio/best";
     spent2 = 0;
+    WHISPER_PYTHON = ">=3.10,<3.15";
+    whisperEnv = () => ({
+      UV_PYTHON: WHISPER_PYTHON,
+      ...process.env,
+      ...cacheMode().offline ? { UV_OFFLINE: "1", HF_HUB_OFFLINE: "1" } : {}
+    });
   }
 });
 
@@ -2647,25 +3723,31 @@ function pickAutoTrack(meta) {
   const tracks = meta.autoCaptions;
   const lang = meta.language;
   if (lang) {
-    for (const want of [`${lang}-orig`, lang]) {
+    for (const want of [`${lang}-orig`, `${lang}-auto`, lang]) {
       const hit = tracks.find((t) => t.toLowerCase() === want.toLowerCase());
       if (hit) return hit;
     }
     const orig = tracks.find((t) => t.endsWith("-orig") && base(t) === base(lang));
     if (orig) return orig;
-    return void 0;
+  } else {
+    const origs = tracks.filter((t) => t.endsWith("-orig"));
+    if (origs.length === 1) return origs[0];
   }
-  const origs = tracks.filter((t) => t.endsWith("-orig"));
-  return origs.length === 1 ? origs[0] : void 0;
+  const heard = tracks.filter((t) => t.endsWith("-auto"));
+  if (heard.length === 1) return heard[0];
+  return heard.length ? void 0 : tracks.find((t) => t === "und");
 }
 async function subtitleRung(auto, meta, info, opts, deps) {
   const track2 = auto ? pickAutoTrack(meta) : pickManualTrack(meta, opts.lang);
   if (!track2) return { failure: auto ? "no auto-captions in the video's language" : "no manual subtitles", noTrack: true };
   const got = await downloadSubtitle(info, track2, auto, deps.run, opts.signal, opts.knownHostsOnly);
   if ("error" in got) return { failure: `${auto ? "auto-captions" : "subtitles"} (${track2}): ${got.error}` };
-  return { segments: mergeSegments(parseVtt(got.vtt, { rolling: auto }), chapterStarts(meta)), track: track2 };
+  const rolling = auto && !/-auto$|^und$/.test(track2);
+  return { segments: mergeSegments(parseVtt(got.vtt, { rolling }), chapterStarts(meta)), track: track2 };
 }
 async function whisperRung(meta, info, opts, deps) {
+  const off = whisperOff();
+  if (off) return { failure: off };
   const missing = ["uvx", "ffmpeg"].filter((c) => !deps.have(c));
   if (missing.length) return { failure: "whisper needs uvx and ffmpeg", unavailable: true };
   if (whisperBudgetLeft() <= 0) return { failure: `this run's whisper budget is spent (raise ${envName("WHISPER_MAX")})` };
@@ -2683,10 +3765,10 @@ async function transcribeVideo(url, opts = {}) {
     reason: reason2
   });
   const source2 = videoSource(url, { anySite: !opts.knownHostsOnly });
-  if (!source2) return none(`not a video URL${opts.knownHostsOnly ? " on a known video host" : ""}: ${url}`);
+  if (!source2) return none(`not a video URL${opts.knownHostsOnly ? " on a known video host" : ""}: ${redactUrls(url)}`);
   const deps = videoDeps(opts.deps);
   const rungs = enabledTranscribers(opts.engines);
-  if (!rungs.length) return none(`every transcript rung is switched off (${envName("VIDEO_ENGINES")})`);
+  if (!rungs.length) return none(everyRungOff());
   const probe = opts.probed ?? await probeVideo(source2.url, deps.run, opts.signal, opts.knownHostsOnly);
   if ("error" in probe) return none(probe.error);
   const { meta, info } = probe;
@@ -2727,13 +3809,14 @@ async function transcribeVideo(url, opts = {}) {
   else reason = [...new Set([gateReason, ...failures].filter(Boolean))].join("; ");
   return none(reason || "no transcript", meta);
 }
-var VIDEO_TRANSCRIBERS, processDeps, dead3, MIN_WORDS_PER_MINUTE, base, chapterStarts, plain;
+var VIDEO_TRANSCRIBERS, processDeps, dead3, everyRungOff, MIN_WORDS_PER_MINUTE, base, chapterStarts, plain;
 var init_ladder3 = __esm({
   "src/video/ladder.ts"() {
     "use strict";
     init_brand();
     init_exec2();
     init_ladder();
+    init_redact();
     init_url2();
     init_vtt();
     init_whisper();
@@ -2741,6 +3824,7 @@ var init_ladder3 = __esm({
     VIDEO_TRANSCRIBERS = ["manual-subs", "auto-subs", "whisper"];
     processDeps = {};
     dead3 = /* @__PURE__ */ new Map();
+    everyRungOff = () => `every transcript rung is switched off (${envName("VIDEO_ENGINES")})`;
     MIN_WORDS_PER_MINUTE = 5;
     base = (tag) => tag.toLowerCase().split(/[-_]/)[0];
     chapterStarts = (meta) => meta.chapters.map((c) => c.start);
@@ -2920,13 +4004,14 @@ var init_private_dir = __esm({
 function spentSlackMs(budgetMs) {
   return budgetMs === void 0 ? 0 : Math.min(25, budgetMs / 4);
 }
-var REDIRECT_STATUS, DOT_SEGMENT, MAX_IDENT;
+var REDIRECT_STATUS, DOT_SEGMENT, MAX_IDENT, DEFAULT_MAX_RESPONSE_BYTES;
 var init_shared = __esm({
   "src/shared.ts"() {
     "use strict";
     REDIRECT_STATUS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
     DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i;
     MAX_IDENT = 64;
+    DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
   }
 });
 
@@ -3032,13 +4117,14 @@ function expandTokens(tokens, max = 8) {
   for (const raw of tokens) {
     if (byCanonical.size >= max) break;
     if (raw.length > MAX_KEYWORD_CHARS) continue;
-    const canonical = foldTerm(raw);
+    const whole2 = isQualified(raw);
+    const canonical = whole2 ? raw.toLowerCase().replace(qualifiedWord(raw).toLowerCase(), foldTerm(qualifiedWord(raw))) : foldTerm(raw);
     if (!canonical || byCanonical.has(canonical)) continue;
     const plain2 = deaccent(raw.toLowerCase());
     const variants = [{ text: raw.toLowerCase(), kind: "original" }];
     if (canonical !== plain2) variants.push({ text: canonical, kind: "folded" });
     if (plain2.length > 4 && plain2.endsWith("ies")) variants.push({ text: plain2.slice(0, -1), kind: "folded" });
-    for (const sub of subtokens(raw)) variants.push({ text: sub, kind: "subtoken" });
+    if (!whole2) for (const sub of subtokens(raw)) variants.push({ text: sub, kind: "subtoken" });
     byCanonical.set(canonical, { canonical, original: raw, variants });
   }
   const all = [...byCanonical.values()].flatMap((ek, kwIdx) => ek.variants.map((v) => ({ ek, v, kwIdx })));
@@ -3089,8 +4175,15 @@ function lineRegex(source2, text) {
   }
   return new RegExp(source2, "i");
 }
+function qualifiedPattern(text) {
+  if (!isQualified(text)) return void 0;
+  const word = accentPattern(qualifiedWord(text));
+  return text[1] === " " ? `\\b${accentPattern(text[0])}[\\s-]${word}` : `${word}[\\s-]${accentPattern(text.slice(-1))}\\b`;
+}
 function makeMatcher(expanded) {
-  const variants = expanded.flatMap((ek) => ek.variants.map((v) => ({ text: v.text, source: accentPattern(v.text), canonical: ek.canonical })));
+  const variants = expanded.flatMap(
+    (ek) => ek.variants.map((v) => ({ text: v.text, source: qualifiedPattern(v.text) ?? accentPattern(v.text), canonical: ek.canonical }))
+  );
   const regexes = variants.map(({ text, source: source2, canonical }) => ({ re: lineRegex(source2, text), canonical }));
   const anchored = variants.map(({ source: source2, canonical }) => ({ re: new RegExp(`^(?:${source2})$`, "i"), canonical }));
   return {
@@ -3108,7 +4201,13 @@ function makeMatcher(expanded) {
   };
 }
 function buildMatcher(question, max = 8) {
-  return makeMatcher(expandTokens(keywords(question), max));
+  const words = keywords(question);
+  for (const term of qualifiedTerms(question)) {
+    const word = qualifiedWord(term).toLowerCase();
+    const at = words.findIndex((w) => w.toLowerCase() === word);
+    words.splice(at < 0 ? words.length : at, 0, term);
+  }
+  return makeMatcher(expandTokens(words, max));
 }
 function matcherFromTokens(tokens, max = 8) {
   return makeMatcher(expandTokens(tokens.filter(Boolean), max));
@@ -3181,8 +4280,8 @@ function slugify(input, opts = {}) {
   if (!/[\u0080-\uffff]/.test(normalized) && s.length <= max) return s || (opts.fallback ?? "");
   const canonical = trimDashes(normalized.replace(/[^\p{L}\p{N}._-]+/gu, "-"));
   const tag = fnv1a64(canonical).toString(16).padStart(16, "0").slice(0, 8);
-  const readable = /[\u0080-\uffff]/.test(normalized) ? s.replace(/-{2,}/g, "-") : s;
-  const head = readable.slice(0, Math.max(0, max - tag.length - 1)).replace(/-+$/, "");
+  const readable2 = /[\u0080-\uffff]/.test(normalized) ? s.replace(/-{2,}/g, "-") : s;
+  const head = readable2.slice(0, Math.max(0, max - tag.length - 1)).replace(/-+$/, "");
   return head ? `${head}-${tag}` : tag;
 }
 var STOPWORDS, LOCALE_STOPWORDS, extraSets, TOKEN_RE, CJK_CHAR, CJK_RUNS, ACCENT_CLASSES, BASE_OF, NON_ASCII, MAX_PATTERNS, MAX_KEYWORD_CHARS, VARIANT_PRIORITY, LIGATURE_SPELLING, LIGATURE_OF, SHORT_VARIANT, ATX_OPEN, ATX_CLOSE, MD_ESCAPE;
@@ -3192,6 +4291,7 @@ var init_text = __esm({
     init_brand();
     init_url();
     init_shared();
+    init_qualified();
     STOPWORDS = /* @__PURE__ */ new Set([
       "the",
       "a",
@@ -3418,6 +4518,69 @@ var init_text = __esm({
   }
 });
 
+// src/qualified.ts
+function wordAt(side, text, at) {
+  if (at < 0) return void 0;
+  side.lastIndex = at;
+  const word = side.exec(text)?.[1];
+  return word && LETTER.test(word) ? word : void 0;
+}
+function labelsIn(question) {
+  const out = [];
+  const neighbour = (word) => word && [...word].length > 1 && !isStopword(word) && !CJK.test(word) ? word : void 0;
+  for (const m of question.matchAll(LABEL)) {
+    const label = m[1];
+    if (label === "I" || /[a-z]/.test(label) && !LABEL_LOWER.test(label)) continue;
+    const before = neighbour(wordAt(WORD_BEFORE, question, m.index - 1));
+    if (before) {
+      out.push({ word: before, label, first: false });
+      continue;
+    }
+    const after = /[B-Z]/.test(label) ? neighbour(wordAt(WORD_AFTER, question, m.index + 1)) : void 0;
+    if (after) out.push({ word: after, label, first: true });
+  }
+  return out;
+}
+function qualifiedTerms(question) {
+  const seen = /* @__PURE__ */ new Set();
+  return labelsIn(question.normalize("NFC")).map(labelText).filter((t) => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+}
+function qualifiedKeys(question) {
+  return [...new Set(labelsIn(question.normalize("NFC")).map((l) => labelText({ ...l, word: foldTerm(l.word), label: l.label.toLowerCase() })))];
+}
+function qualifiedKeysIn(text, keys) {
+  const out = [];
+  for (const key of keys) {
+    const at = key.indexOf(" ");
+    const first = at === 1;
+    const [label, word] = first ? [key[0], key.slice(2)] : [key.slice(at + 1), key.slice(0, at)];
+    for (const m of text.matchAll(new RegExp(`${LABEL_BEFORE}${label}${LABEL_AFTER}`, "giu"))) {
+      const found = first ? wordAt(WORD_AFTER, text, m.index + 1) : wordAt(WORD_BEFORE, text, m.index - 1);
+      if (found !== void 0 && foldTerm(found.normalize("NFC")) === word) out.push(key);
+    }
+  }
+  return out;
+}
+var LABEL_BEFORE, LABEL_AFTER, LABEL, NEIGHBOUR_CHARS, CJK, WORD_BEFORE, WORD_AFTER, LETTER, LABEL_LOWER, labelText, isQualified, qualifiedWord;
+var init_qualified = __esm({
+  "src/qualified.ts"() {
+    "use strict";
+    init_text();
+    LABEL_BEFORE = "(?<![\\p{L}\\p{M}\\p{N}_'\u2019.,])";
+    LABEL_AFTER = "(?![\\p{L}\\p{M}\\p{N}_'\u2019%+#]|[.,][\\p{L}\\p{N}]|-\\p{N})";
+    LABEL = new RegExp(`${LABEL_BEFORE}([A-Za-z\\d])${LABEL_AFTER}`, "gu");
+    NEIGHBOUR_CHARS = 64;
+    CJK = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
+    WORD_BEFORE = new RegExp(`(?<=([\\p{L}\\p{M}\\p{N}_]{1,${NEIGHBOUR_CHARS}}))[ \\t\\u00a0-]`, "uy");
+    WORD_AFTER = new RegExp(`[ \\t\\u00a0-]([\\p{L}\\p{M}\\p{N}_]{1,${NEIGHBOUR_CHARS}})`, "uy");
+    LETTER = new RegExp("\\p{L}", "u");
+    LABEL_LOWER = /[b-df-hj-np-tvx]/;
+    labelText = (l) => l.first ? `${l.label} ${l.word}` : `${l.word} ${l.label}`;
+    isQualified = (term) => /^(?:\S{2,} [a-z\d]|[a-z] \S{2,})$/i.test(term);
+    qualifiedWord = (term) => term[1] === " " ? term.slice(2) : term.slice(0, -2);
+  }
+});
+
 // src/rank.ts
 function rrf(lists, keyOf, k = 60) {
   const score = /* @__PURE__ */ new Map();
@@ -3500,12 +4663,35 @@ function dedupeByUrl(items) {
 function bm25Tokenize(text, opts = {}) {
   return tokenize(text, opts.subtokens !== false);
 }
+function wordsOf(text) {
+  const out = [];
+  let start = -1;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    let kind = wordUnits[unit];
+    let width = 1;
+    if (!kind) {
+      const point = text.codePointAt(i);
+      kind = WORD_CHAR.test(String.fromCodePoint(point)) ? IN_WORD : OUT_OF_WORD;
+      if (point > 65535) width = 2;
+      else if (unit < 55296 || unit > 57343) wordUnits[unit] = kind;
+    }
+    if (kind === IN_WORD) {
+      if (start < 0) start = i;
+    } else if (start >= 0) {
+      out.push(text.slice(start, i));
+      start = -1;
+    }
+    i += width - 1;
+  }
+  if (start >= 0) out.push(text.slice(start));
+  return out;
+}
 function tokenize(text, expand2) {
   if (!text) return [];
   const out = [];
   const nonAscii = NON_ASCII2.test(text);
-  for (const raw of (nonAscii ? text.normalize("NFC") : text).split(WORD_SPLIT)) {
-    if (!raw) continue;
+  for (const raw of wordsOf(nonAscii ? text.normalize("NFC") : text)) {
     if (nonAscii && CJK_CHAR2.test(raw)) {
       for (const piece of raw.split(CJK_RUNS2)) {
         if (!piece) continue;
@@ -3573,13 +4759,24 @@ function bm25Stem(t) {
   stemCache.set(t, out);
   return out;
 }
-function docTokens(doc, titleWeight, headingWeight, body) {
+function docTokens(doc, titleWeight, headingWeight, queryTerms, body) {
   const out = body ? [...body] : bm25Tokenize(doc.body);
   const headings = bm25Tokenize(doc.headings);
   for (let r = 0; r < headingWeight; r++) for (const t of headings) out.push(t);
   const title = bm25Tokenize(doc.title);
   for (let r = 0; r < titleWeight; r++) for (const t of title) out.push(t);
   for (let i = 0; i < out.length; i++) out[i] = bm25Stem(out[i]);
+  const qualified = queryTerms.filter((t) => t.includes(" "));
+  if (qualified.length) {
+    for (const [text, weight] of [
+      [doc.body, 1],
+      [doc.headings, headingWeight],
+      [doc.title, titleWeight]
+    ]) {
+      const found = qualifiedKeysIn(text, qualified);
+      for (let r = 0; r < weight; r++) for (const t of found) out.push(t);
+    }
+  }
   return out;
 }
 function proximityBonus(tokens, queryTerms, window = 6, cap = 0.1) {
@@ -3602,13 +4799,13 @@ function buildBm25Index(question, docs, opts = {}) {
   const b = opts.b ?? 0.75;
   const titleWeight = 3;
   const headingWeight = 2;
-  const queryTerms = [...new Set(bm25Tokenize(question))];
+  const queryTerms = [.../* @__PURE__ */ new Set([...bm25Tokenize(question), ...qualifiedKeys(question)])];
   const N = docs.length;
   const df = /* @__PURE__ */ new Map();
   const tokenCache = /* @__PURE__ */ new WeakMap();
   let totalLen = 0;
   for (const doc of docs) {
-    const toks = docTokens(doc, titleWeight, headingWeight, opts.tokensOf?.(doc));
+    const toks = docTokens(doc, titleWeight, headingWeight, queryTerms, opts.tokensOf?.(doc));
     tokenCache.set(doc, { title: doc.title, headings: doc.headings, body: doc.body, tokens: toks });
     totalLen += toks.length;
     for (const t of new Set(toks)) df.set(t, (df.get(t) ?? 0) + 1);
@@ -3631,7 +4828,7 @@ function indexedDocTokens(index, doc) {
   const cache2 = indexTokenCache.get(index);
   const cached = cache2?.get(doc);
   if (cached && cached.title === doc.title && cached.headings === doc.headings && cached.body === doc.body) return cached.tokens;
-  const tokens = docTokens(doc, index.titleWeight, index.headingWeight);
+  const tokens = docTokens(doc, index.titleWeight, index.headingWeight, index.queryTerms);
   cache2?.set(doc, { title: doc.title, headings: doc.headings, body: doc.body, tokens });
   return tokens;
 }
@@ -3818,9 +5015,18 @@ function mmr(sorted, tokensOf, lambda) {
   const cache2 = m <= PAIR_CACHE_MAX ? new Float64Array(m * (m - 1) / 2) : void 0;
   const pair = (i, j) => i < j ? i * (2 * m - i - 1) / 2 + (j - i - 1) : j * (2 * m - j - 1) / 2 + (i - j - 1);
   let simMax = 0;
+  const holders = Array.from({ length: ids.size }, () => []);
+  const shared = new Int32Array(m);
   for (let i = 0; i < m; i++) {
-    for (let j = i + 1; j < m; j++) {
-      const v = jaccardSorted(sets[i], sets[j]);
+    const set = sets[i];
+    shared.fill(0, 0, i);
+    for (const t of set) {
+      const h = holders[t];
+      for (let k = 0; k < h.length; k++) shared[h[k]]++;
+      h.push(i);
+    }
+    for (let j = 0; j < i; j++) {
+      const v = shared[j] ? shared[j] / (set.length + sets[j].length - shared[j]) : 0;
       if (cache2) cache2[pair(i, j)] = v;
       if (v > simMax) simMax = v;
     }
@@ -3923,28 +5129,36 @@ function coverageWindow(nTerms) {
   return Math.max(10, nTerms);
 }
 function termCoverage(items, queryTerms, top = coverageWindow(queryTerms.length)) {
-  const toks = items.slice(0, Math.min(top, items.length)).map((it) => new Set(bm25Tokenize(it.text || it.snippet || "")));
+  const qualified = queryTerms.filter((t) => t.includes(" "));
+  const toks = items.slice(0, Math.min(top, items.length)).map((it) => {
+    const text = it.text || it.snippet || "";
+    return /* @__PURE__ */ new Set([...bm25Tokenize(text), ...qualifiedKeysIn(text, qualified)]);
+  });
   return queryTerms.map((term) => ({ term, sources: toks.reduce((n, t) => n + (t.has(term) ? 1 : 0), 0) }));
 }
 function underCovered(cov, min = UNDER_COVERED_MIN) {
   return cov.filter((c) => c.sources < min).map((c) => c.term);
 }
-var byCodeUnit, indexTokenCache, WORD_SPLIT, NON_ASCII2, CJK_CHAR2, CJK_RUNS2, IDENT_BOUNDARY, FOLD_CACHE_MAX, foldCache, NO_SUBTERMS, subtermCache, subtermExtras, STEM_CACHE_MAX, stemCache, MASK32, unsigned64, PAIR_CACHE_MAX, URL_IN_TEXT, UNDER_COVERED_MIN;
+var byCodeUnit, indexTokenCache, WORD_CHAR, NON_ASCII2, CJK_CHAR2, CJK_RUNS2, IDENT_BOUNDARY, IN_WORD, OUT_OF_WORD, wordUnits, FOLD_CACHE_MAX, foldCache, NO_SUBTERMS, subtermCache, subtermExtras, STEM_CACHE_MAX, stemCache, MASK32, unsigned64, PAIR_CACHE_MAX, URL_IN_TEXT, UNDER_COVERED_MIN;
 var init_rank = __esm({
   "src/rank.ts"() {
     "use strict";
     init_brand();
+    init_qualified();
     init_text();
     init_trim();
     init_url();
     init_shared();
     byCodeUnit = (a, b) => a < b ? -1 : a > b ? 1 : 0;
     indexTokenCache = /* @__PURE__ */ new WeakMap();
-    WORD_SPLIT = /[^\p{L}\p{M}\p{N}_]+/u;
+    WORD_CHAR = /[\p{L}\p{M}\p{N}_]/u;
     NON_ASCII2 = /[^\p{ASCII}]/u;
     CJK_CHAR2 = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
     CJK_RUNS2 = /([\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]+)/u;
     IDENT_BOUNDARY = new RegExp("_|[\\p{Ll}\\p{N}]\\p{Lu}|\\p{Lu}\\p{Lu}\\p{Ll}|\\p{L}\\p{N}|\\p{N}\\p{L}", "u");
+    IN_WORD = 1;
+    OUT_OF_WORD = 2;
+    wordUnits = new Uint8Array(65536);
     FOLD_CACHE_MAX = 5e4;
     foldCache = /* @__PURE__ */ new Map();
     NO_SUBTERMS = [];
@@ -3960,12 +5174,184 @@ var init_rank = __esm({
   }
 });
 
+// src/video/generation.ts
+import { randomUUID } from "crypto";
+import {
+  constants,
+  copyFileSync,
+  existsSync as existsSync3,
+  linkSync,
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync3,
+  readdirSync as readdirSync3,
+  readFileSync as readFileSync5,
+  renameSync as renameSync2,
+  rmdirSync,
+  rmSync as rmSync3,
+  statSync
+} from "fs";
+import { join as join5 } from "path";
+function textOf(path) {
+  try {
+    return readFileSync5(path, "utf8");
+  } catch {
+    return void 0;
+  }
+}
+function listedFrames(path) {
+  let listed;
+  try {
+    listed = JSON.parse(textOf(path) ?? "");
+  } catch {
+    return [];
+  }
+  const files = (Array.isArray(listed) ? listed : []).map((f) => f?.file);
+  return [...new Set(files)].filter((f) => typeof f === "string" && FRAME_FILE.test(f));
+}
+function entriesOf(dir) {
+  const rank2 = (e) => e.isDirectory() ? 0 : e.name === "meta.json" ? 2 : 1;
+  try {
+    return readdirSync3(dir, { withFileTypes: true }).sort((a, b) => rank2(a) - rank2(b));
+  } catch (e) {
+    if (codeOf(e) === "ENOENT") return [];
+    throw e;
+  }
+}
+function moveAll(from, to) {
+  for (const e of entriesOf(from)) {
+    const [source2, target] = [join5(from, e.name), join5(to, e.name)];
+    if (e.name === BEFORE) continue;
+    if (e.isDirectory()) {
+      mkdirSync3(target, { recursive: true });
+      moveAll(source2, target);
+      removeEmpty(source2);
+    } else move(source2, target);
+  }
+}
+function move(source2, target) {
+  for (let tries2 = 0; ; tries2++) {
+    try {
+      renameSync2(source2, target);
+      return;
+    } catch (e) {
+      if (!lstat(source2)) return;
+      if (tries2 > 20) throw e;
+    }
+  }
+}
+function removeEmpty(dir) {
+  try {
+    rmdirSync(dir);
+  } catch {
+  }
+}
+function settle(dir) {
+  const next = join5(dir, NEXT);
+  if (!existsSync3(next)) return;
+  const [index, before] = [join5(dir, INDEX), join5(next, BEFORE)];
+  if (existsSync3(join5(next, INDEX)) && existsSync3(index) && !existsSync3(before)) {
+    try {
+      linkSync(index, before);
+    } catch (e) {
+      if (codeOf(e) !== "EEXIST" && !existsSync3(before)) copyFileSync(index, before, constants.COPYFILE_EXCL);
+    }
+  }
+  moveAll(next, dir);
+  for (const f of listedFrames(before)) if (!listedFrames(index).includes(f) && lstat(join5(dir, f))?.isFile()) rmSync3(join5(dir, f), { force: true });
+  rmSync3(before, { force: true });
+  removeEmpty(next);
+}
+function generation(dir) {
+  const stamp = (name) => {
+    try {
+      const s = statSync(join5(dir, name), { bigint: true });
+      return `${s.ino}@${s.mtimeNs}`;
+    } catch {
+      return "";
+    }
+  };
+  return `${stamp(NEXT)} ${stamp("meta.json")}`;
+}
+function readWhole(dir, read3) {
+  for (let tries2 = 0; tries2 < 50; tries2++) {
+    try {
+      if (!isNoWrite()) settle(dir);
+    } catch {
+    }
+    const before = generation(dir);
+    const got = read3((name) => textOf(join5(dir, NEXT, name)) ?? textOf(join5(dir, name)));
+    if (generation(dir) === before) return got;
+  }
+  return void 0;
+}
+function refuse(next, dir, within = "") {
+  for (const e of entriesOf(next)) {
+    const there = lstat(join5(dir, e.name));
+    if (there && there.isDirectory() !== e.isDirectory())
+      throw new Error(`${within}${e.name} is ${there.isDirectory() ? "a directory" : "not a directory"}: move it away first`);
+    if (e.isDirectory()) refuse(join5(next, e.name), join5(dir, e.name), `${within}${e.name}/`);
+  }
+}
+function sweep(dir) {
+  for (const e of entriesOf(dir)) {
+    if (!e.name.startsWith(`${NEXT}-`) || Date.now() - (lstat(join5(dir, e.name))?.mtimeMs ?? Date.now()) < ABANDONED_AFTER_MS) continue;
+    const gone = join5(dir, `${NEXT}-${randomUUID()}`);
+    try {
+      renameSync2(join5(dir, e.name), gone);
+      rmSync3(gone, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+function replaceRun(dir, make) {
+  mkdirSync3(dir, { recursive: true });
+  const next = join5(dir, `${NEXT}-${randomUUID()}`);
+  try {
+    sweep(dir);
+    settle(dir);
+    mkdirSync3(next);
+    make(next);
+    refuse(next, dir);
+    for (let tries2 = 0; ; tries2++) {
+      try {
+        renameSync2(next, join5(dir, NEXT));
+        break;
+      } catch (e) {
+        if (tries2 > 50 || !existsSync3(next)) throw e;
+        settle(dir);
+      }
+    }
+    settle(dir);
+  } catch (e) {
+    if (codeOf(e) === "ENOENT" && !existsSync3(next) && !existsSync3(join5(dir, NEXT)))
+      throw new Error("another process took this one for dead and removed what it was writing: the run is as that one left it, try again");
+    throw e;
+  } finally {
+    rmSync3(next, { recursive: true, force: true });
+    removeEmpty(dir);
+  }
+}
+var NEXT, BEFORE, INDEX, lstat, codeOf, FRAME_FILE, ABANDONED_AFTER_MS;
+var init_generation = __esm({
+  "src/video/generation.ts"() {
+    "use strict";
+    init_no_write();
+    NEXT = ".next";
+    BEFORE = ".before.json";
+    INDEX = "frames.json";
+    lstat = (path) => lstatSync2(path, { throwIfNoEntry: false });
+    codeOf = (e) => e.code ?? "";
+    FRAME_FILE = /^frames\/\d{4,}_(?:\d+-)?\d{2}-\d{2}\.jpg$/;
+    ABANDONED_AFTER_MS = 10 * 6e4;
+  }
+});
+
 // src/video/run.ts
-import { existsSync as existsSync3, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync } from "fs";
-import { join as join5, resolve } from "path";
+import { readdirSync as readdirSync4, readFileSync as readFileSync6, writeFileSync as writeFileSync5 } from "fs";
+import { join as join6, resolve } from "path";
 function videoRoot(out) {
-  const named = (out?.trim() ? out : void 0) ?? env("VIDEO_DIR");
-  if (named !== void 0 || typeof process.getuid !== "function") return resolve(named ?? userTmpDir("video"));
+  const named2 = (out?.trim() ? out : void 0) ?? env("VIDEO_DIR");
+  if (named2 !== void 0 || typeof process.getuid !== "function") return resolve(named2 ?? userTmpDir("video"));
   const dir = resolve(userTmpDir("video"));
   const { refused } = openPrivateTmpDir(dir, !isNoWrite());
   if (refused) throw new Error(`the video directory is not used: ${refused}. Remove it, or set ${envName("VIDEO_DIR")} to a directory only you can write.`);
@@ -3977,19 +5363,76 @@ function servesLang(meta, lang) {
   return read3 !== void 0 && baseLang2(read3) === baseLang2(lang);
 }
 function readVideoRun(dir) {
-  const meta = readJson(join5(dir, "meta.json"));
-  const segments = readJson(join5(dir, "segments.json"));
+  return readWhole(dir, readFiles);
+}
+function readFiles(file) {
+  const meta = readMeta(file);
+  const segments = parsed(file("segments.json"));
   if (!meta?.id || !Array.isArray(segments)) return void 0;
-  return { meta, segments };
+  const webpageUrl = redactUrls(String(meta.webpageUrl ?? ""));
+  return { meta: webpageUrl && webpageUrl !== meta.webpageUrl ? { ...meta, webpageUrl, signed: true } : meta, segments };
+}
+function readKept(dir) {
+  return readWhole(dir, (file) => {
+    const run = readFiles(file);
+    const markdown = file("TRANSCRIPT.md");
+    return run && markdown !== void 0 ? { ...run, markdown } : void 0;
+  });
+}
+function writeRun(dir, segments, markdown, meta) {
+  replaceRun(dir, (next) => {
+    writeFileSync5(join6(next, "segments.json"), `${JSON.stringify(segments, null, 1)}
+`);
+    writeFileSync5(join6(next, "TRANSCRIPT.md"), markdown);
+    writeFileSync5(join6(next, "meta.json"), `${JSON.stringify(meta, null, 2)}
+`);
+  });
+}
+function withOlderRun(r, dir, opts = {}) {
+  if (r.ok || !dir) return r;
+  const run = readKept(dir);
+  if (!run) return r;
+  return {
+    ...r,
+    reason: `${r.reason} \u2014 the refresh failed; what is kept is the older copy, read on ${readOn(run.meta)}`,
+    older: {
+      dir,
+      transcript: join6(dir, "TRANSCRIPT.md"),
+      meta: run.meta,
+      segments: run.segments.length,
+      ...opts.markdown ? { markdown: run.markdown } : {}
+    }
+  };
 }
 async function fetchVideoRun(url, root, opts = {}) {
+  const r = await readRun(url, root, opts);
+  if (r.ok || !opts.refresh) return r;
+  return withOlderRun(r, r.id ? join6(root, r.id) : runOfPage(root, url), opts);
+}
+function runOfPage(root, url) {
+  const page = videoSource(url, { anySite: true })?.url;
+  if (!page) return void 0;
+  const hash = pageHash(page);
+  let found;
+  for (const name of childNames(root)) {
+    const dir = join6(root, name);
+    const kept = readWhole(dir, readMeta);
+    if (!kept?.id || !(kept.pageHash === hash || !kept.signed && kept.webpageUrl === page)) continue;
+    const readAt = Date.parse(String(kept.fetchedAt)) || 0;
+    if (!found || readAt > found.readAt) found = { dir, readAt };
+  }
+  return found?.dir;
+}
+async function readRun(url, root, opts = {}) {
   const source2 = videoSource(url, { anySite: !opts.knownHostsOnly });
-  if (!source2) return { ok: false, reason: `not a video URL${opts.knownHostsOnly ? " on a known video host" : ""}: ${url}` };
+  if (!source2) return { ok: false, reason: `not a video URL${opts.knownHostsOnly ? " on a known video host" : ""}: ${redactUrls(url)}` };
   const kept = (key) => {
-    const dir2 = join5(root, key);
-    const run = opts.refresh ? void 0 : readVideoRun(dir2);
-    if (!run || !existsSync3(join5(dir2, "TRANSCRIPT.md")) || !servesLang(run.meta, opts.lang)) return void 0;
-    return { ok: true, id: key, dir: dir2, transcript: join5(dir2, "TRANSCRIPT.md"), reused: true, meta: run.meta, segments: run.segments.length };
+    if (opts.refresh) return void 0;
+    const dir2 = join6(root, key);
+    const run = readKept(dir2);
+    if (!run || !servesLang(run.meta, opts.lang)) return void 0;
+    const done2 = { ok: true, id: key, dir: dir2, transcript: join6(dir2, "TRANSCRIPT.md"), reused: true, meta: run.meta, segments: run.segments.length };
+    return opts.markdown ? { ...done2, markdown: run.markdown } : done2;
   };
   if (source2.key) {
     const reused = kept(source2.key);
@@ -4006,29 +5449,25 @@ async function fetchVideoRun(url, root, opts = {}) {
   const t = await transcribeVideo(url, { ...opts, ...probed3 ? { probed: probed3 } : {} });
   const id = source2.key ?? t.meta?.key ?? t.meta?.id;
   if (!t.via || !t.meta || !id) return { ok: false, ...id ? { id } : {}, reason: t.reason ?? "no transcript" };
-  const dir = join5(root, id);
-  const transcriptPath = join5(dir, "TRANSCRIPT.md");
+  const dir = join6(root, id);
+  const transcriptPath = join6(dir, "TRANSCRIPT.md");
   const meta = {
     ...t.meta,
     via: t.via,
     ...t.track ? { track: t.track } : {},
     ...opts.lang ? { lang: opts.lang } : {},
+    pageHash: pageHash(source2.url),
     fetchedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
   const markdown = transcriptMarkdown(t);
   const done = { ok: true, id, dir, transcript: transcriptPath, reused: false, meta, segments: t.segments.length };
   if (isNoWrite()) return { ...done, markdown };
   try {
-    ensureDir(dir);
-    writeArtifact(join5(dir, "segments.json"), `${JSON.stringify(t.segments, null, 1)}
-`);
-    writeArtifact(transcriptPath, markdown);
-    writeArtifact(join5(dir, "meta.json"), `${JSON.stringify(meta, null, 2)}
-`);
+    writeRun(dir, t.segments, markdown, meta);
   } catch (e) {
     return { ok: false, id, reason: `cannot write the run in ${dir}: ${e.message}` };
   }
-  return done;
+  return opts.markdown ? { ...done, markdown } : done;
 }
 function passageGroups(segments, chapterStarts2) {
   const out = [];
@@ -4047,38 +5486,46 @@ function passageGroups(segments, chapterStarts2) {
   if (cur.length) out.push(cur);
   return out;
 }
-function listVideoRuns(dir) {
-  const self = readVideoRun(dir);
-  if (self) return [{ dir, ...self }];
-  let names = [];
+function childNames(dir) {
   try {
-    names = readdirSync3(dir).sort();
+    return readdirSync4(dir).sort();
   } catch {
     return [];
   }
-  return names.flatMap((name) => {
-    const child = join5(dir, name);
-    try {
-      if (!statSync(child).isDirectory()) return [];
-    } catch {
-      return [];
-    }
+}
+function listVideoRuns(dir) {
+  const self = readVideoRun(dir);
+  if (self) return [{ dir, ...self }];
+  return childNames(dir).flatMap((name) => {
+    const child = join6(dir, name);
     const run = readVideoRun(child);
     return run ? [{ dir: child, ...run }] : [];
   });
 }
 function corpusLabels(dir) {
-  const c = readJson(join5(dir, "corpus.json"));
+  const c = readJson(join6(dir, "corpus.json"));
   const out = /* @__PURE__ */ new Map();
   for (const v of c?.videos ?? []) if (typeof v.id === "string" && typeof v.label === "string") out.set(v.id, v.label);
+  return out;
+}
+function unreadInCorpus(dir) {
+  const c = readJson(join6(dir, "corpus.json"));
+  const out = /* @__PURE__ */ new Map();
+  for (const v of Array.isArray(c?.videos) ? c.videos : []) {
+    if (typeof v?.id !== "string" || typeof v.reason !== "string") continue;
+    const readAt = Date.parse(String(readWhole(join6(dir, v.id), readMeta)?.fetchedAt));
+    if (!(readAt > Date.parse(String(c.createdAt)))) out.set(v.id, v.reason);
+  }
   return out;
 }
 function searchVideoRuns(dir, query, opts = {}) {
   const labels = opts.labels ?? corpusLabels(dir);
   const docs = [];
+  const unread = unreadInCorpus(dir);
   for (const run of listVideoRuns(dir)) {
     const { meta } = run;
     const key = meta.key ?? meta.id;
+    if (unread.has(key)) continue;
     for (const parts of passageGroups(
       run.segments,
       (meta.chapters ?? []).map((c) => c.start).sort((a, b) => a - b)
@@ -4112,26 +5559,37 @@ function searchVideoRuns(dir, query, opts = {}) {
     };
   });
 }
-var baseLang2, readJson, PASSAGE_S, chapterAt;
+var baseLang2, parsed, readJson, readMeta, readOn, PASSAGE_S, chapterAt;
 var init_run = __esm({
   "src/video/run.ts"() {
     "use strict";
     init_brand();
     init_no_write();
     init_private_dir();
+    init_redact();
     init_rank();
+    init_generation();
     init_ladder3();
     init_markdown();
     init_url2();
     init_ytdlp();
     baseLang2 = (tag) => tag.toLowerCase().replace(/-orig$/, "").split(/[-_]/)[0];
-    readJson = (path) => {
+    parsed = (json2) => {
       try {
-        return JSON.parse(readFileSync5(path, "utf8"));
+        return json2 === void 0 ? void 0 : JSON.parse(json2);
       } catch {
         return void 0;
       }
     };
+    readJson = (path) => {
+      try {
+        return parsed(readFileSync6(path, "utf8"));
+      } catch {
+        return void 0;
+      }
+    };
+    readMeta = (file) => parsed(file("meta.json"));
+    readOn = (meta) => typeof meta.fetchedAt === "string" ? meta.fetchedAt.slice(0, 10) : "a day it does not say";
     PASSAGE_S = 45;
     chapterAt = (chapters, t) => [...chapters].sort((a, b) => b.start - a.start).find((c) => c.start <= t + 0.5)?.title;
   }
@@ -4231,9 +5689,8 @@ var init_dhash = __esm({
 });
 
 // src/video/frames.ts
-import { randomUUID } from "crypto";
-import { copyFileSync, cpSync, existsSync as existsSync4, mkdirSync as mkdirSync3, readdirSync as readdirSync4, readFileSync as readFileSync6, renameSync as renameSync2, rmSync as rmSync3 } from "fs";
-import { join as join6, resolve as resolve2 } from "path";
+import { accessSync, constants as constants2, copyFileSync as copyFileSync2, existsSync as existsSync4, lstatSync as lstatSync3, mkdirSync as mkdirSync4, readdirSync as readdirSync5, readFileSync as readFileSync7, writeFileSync as writeFileSync6 } from "fs";
+import { basename, join as join7, resolve as resolve2 } from "path";
 function parseShowinfo(stderr) {
   const out = [];
   for (const m of stderr.matchAll(/\bn:\s*(\d+)\s+pts:\s*-?\d+\s+pts_time:(-?[\d.]+)/g)) out[Number(m[1])] = Number(m[2]);
@@ -4258,17 +5715,49 @@ function capFrames(frames, max) {
   }
   return kept;
 }
+function framesRefused(runDir) {
+  const path = join7(runDir, "frames");
+  const at = lstat2(path);
+  if (!at) return void 0;
+  if (!at.isDirectory()) return `${path} is ${at.isSymbolicLink() ? "a link" : "not a directory"}: move it away first`;
+  try {
+    accessSync(path, constants2.W_OK);
+    return void 0;
+  } catch {
+    return `${path} is read-only`;
+  }
+}
+function replaceFrames(runDir, staged, files, describe2) {
+  replaceRun(runDir, (next) => {
+    const run = readVideoRun(runDir);
+    if (!run) throw new Error("the run is no longer there");
+    const refused = framesRefused(runDir);
+    if (refused) throw new Error(refused);
+    const earlier = listedFrames(join7(runDir, "frames.json"));
+    const taken = files.find((f) => lstat2(join7(runDir, f)) && !earlier.includes(f));
+    if (taken) throw new Error(`${join7(runDir, taken)} is already there, and no extraction listed it: move it away first`);
+    mkdirSync4(join7(next, "frames"));
+    for (const f of files) copyFileSync2(join7(staged, basename(f)), join7(next, f), constants2.COPYFILE_EXCL);
+    const { frames, markdown } = describe2(run);
+    writeFileSync6(join7(next, "frames.json"), `${JSON.stringify(frames, null, 2)}
+`);
+    writeFileSync6(join7(next, "FRAMES.md"), markdown);
+  });
+}
 async function extractFrames(runDir, opts = {}) {
   if (isNoWrite()) return { ok: false, reason: "frames are image files, and nothing may be written (NO_WRITE)" };
   const run = readVideoRun(runDir);
   if (!run) return { ok: false, reason: `no video run in ${runDir} \u2014 fetch the video first` };
   const deps = videoDeps(opts.deps);
   if (!deps.have("ffmpeg")) return { ok: false, reason: "frames need ffmpeg" };
+  const refused = framesRefused(runDir);
+  if (refused) return { ok: false, reason: `cannot write the frames in ${runDir}: ${refused}` };
   const effort = opts.effort ?? "med";
-  const { meta, segments } = run;
+  const { meta } = run;
   const local2 = opts.file === void 0 ? void 0 : resolve2(opts.file);
   if (local2 !== void 0 && !existsSync4(local2)) return { ok: false, reason: `no video file at ${local2}` };
   const source2 = local2 === void 0 ? videoSource(opts.url ?? meta.webpageUrl, { anySite: !opts.knownHostsOnly }) : void 0;
+  if (local2 === void 0 && opts.url === void 0 && meta.signed) return { ok: false, reason: "the run was read from a signed link: pass the URL again" };
   if (local2 === void 0 && !source2) return { ok: false, reason: `the run in ${runDir} names no page this may download the video from` };
   const duration = meta.duration ?? 0;
   const download = async (tmp) => {
@@ -4282,15 +5771,15 @@ async function extractFrames(runDir, opts = {}) {
     });
     if (opts.signal?.aborted) return { error: "cancelled" };
     if ("error" in dl) return { error: `the video download failed: ${dl.error}` };
-    return { input: join6(tmp, dl.file) };
+    return { input: join7(tmp, dl.file) };
   };
   const extract = async (tmp) => {
     const got = await download(tmp);
     if ("error" in got) return { ok: false, reason: got.error };
     const { input } = got;
     const ffmpeg = (args) => deps.run("ffmpeg", ["-nostdin", "-hide_banner", ...args], { timeoutMs: FRAMES_TIMEOUT_MS, signal: opts.signal });
-    const sceneDir = join6(tmp, "scene");
-    mkdirSync3(sceneDir);
+    const sceneDir = join7(tmp, "scene");
+    mkdirSync4(sceneDir);
     const sceneArgs = (sync) => [
       ...local2 !== void 0 ? ["-skip_frame", "nokey"] : [],
       "-i",
@@ -4300,17 +5789,17 @@ async function extractFrames(runDir, opts = {}) {
       ...sync,
       "-q:v",
       "3",
-      join6(sceneDir, "%04d.jpg")
+      join7(sceneDir, "%04d.jpg")
     ];
     let scenes = await ffmpeg(sceneArgs(["-fps_mode", "vfr"]));
     if (!scenes.ok && /Unrecognized option 'fps_mode'/.test(scenes.stderr) && !opts.signal?.aborted) scenes = await ffmpeg(sceneArgs(["-vsync", "vfr"]));
     if (opts.signal?.aborted) return { ok: false, reason: "cancelled" };
     const lastLine2 = (stderr) => stderr.trim().split("\n").pop();
     const times = parseShowinfo(scenes.stderr);
-    const sceneFiles = readdirSync4(sceneDir).sort();
-    const candidates2 = sceneFiles.slice(0, times.length).map((f, i) => ({ path: join6(sceneDir, f), time: times[i], kind: "scene" }));
+    const sceneFiles = readdirSync5(sceneDir).sort();
+    const candidates2 = sceneFiles.slice(0, times.length).map((f, i) => ({ path: join7(sceneDir, f), time: times[i], kind: "scene" }));
     const single = async (time, kind) => {
-      const path = join6(tmp, `${kind}-${candidates2.length}.jpg`);
+      const path = join7(tmp, `${kind}-${candidates2.length}.jpg`);
       await ffmpeg(["-loglevel", "error", "-ss", time.toFixed(2), "-i", input, "-frames:v", "1", "-vf", JPEG_FILTER, "-q:v", "3", "-y", path]);
       if (existsSync4(path)) candidates2.push({ path, time, kind });
     };
@@ -4323,12 +5812,12 @@ async function extractFrames(runDir, opts = {}) {
     if (opts.signal?.aborted) return { ok: false, reason: "cancelled" };
     if (!candidates2.length) return { ok: false, reason: `ffmpeg took no frame from the video${scenes.ok ? "" : ` (${lastLine2(scenes.stderr)})`}` };
     candidates2.sort((a, b) => a.time - b.time);
-    const candDir = join6(tmp, "cand");
-    mkdirSync3(candDir);
-    candidates2.forEach((c, i) => copyFileSync(c.path, join6(candDir, `${String(i + 1).padStart(4, "0")}.jpg`)));
-    const raw = join6(tmp, "hash.raw");
-    await ffmpeg(["-loglevel", "error", "-i", join6(candDir, "%04d.jpg"), "-vf", "scale=9:8,format=gray", "-f", "rawvideo", "-y", raw]);
-    const hashes = existsSync4(raw) ? dhashStream(readFileSync6(raw)) : [];
+    const candDir = join7(tmp, "cand");
+    mkdirSync4(candDir);
+    candidates2.forEach((c, i) => copyFileSync2(c.path, join7(candDir, `${String(i + 1).padStart(4, "0")}.jpg`)));
+    const raw = join7(tmp, "hash.raw");
+    await ffmpeg(["-loglevel", "error", "-i", join7(candDir, "%04d.jpg"), "-vf", "scale=9:8,format=gray", "-f", "rawvideo", "-y", raw]);
+    const hashes = existsSync4(raw) ? dhashStream(readFileSync7(raw)) : [];
     const kept = [];
     for (const [i, c] of candidates2.entries()) {
       const hash = hashes.length === candidates2.length ? hashes[i] : void 0;
@@ -4336,35 +5825,37 @@ async function extractFrames(runDir, opts = {}) {
       kept.push({ ...c, ...hash !== void 0 ? { hash } : {} });
     }
     const chosen = capFrames(kept, FRAME_EFFORT[effort]);
-    const staged = join6(tmp, "frames");
-    mkdirSync3(staged);
+    const staged = join7(tmp, "frames");
+    mkdirSync4(staged);
     const placed = chosen.map((c, i) => {
       const file = `frames/${String(i + 1).padStart(4, "0")}_${fileStamp(c.time)}.jpg`;
-      copyFileSync(c.path, join6(tmp, file));
+      copyFileSync2(c.path, join7(tmp, file));
       return { file, time: c.time, kind: c.kind };
     });
-    const frames = alignFrames(placed, segments, meta.chapters ?? []);
     const dropped = candidates2.length - kept.length;
     const sceneNote = scenes.ok ? "" : `; scene detection failed (${lastLine2(scenes.stderr)})`;
-    const note = `${plural(frames.length, "frame")} (effort ${effort}: at most ${FRAME_EFFORT[effort]}) from ${plural(candidates2.length, "candidate")} \u2014 scene changes above ${SCENE_THRESHOLD}, one per chapter start, ${plural(dropped, "near-duplicate")} dropped${sceneNote}`;
-    const framesDir = join6(runDir, "frames");
-    const incoming = `${framesDir}.${process.pid}.${randomUUID()}.new`;
+    const note = `${plural(placed.length, "frame")} (effort ${effort}: at most ${FRAME_EFFORT[effort]}) from ${plural(candidates2.length, "candidate")} \u2014 scene changes above ${SCENE_THRESHOLD}, one per chapter start, ${plural(dropped, "near-duplicate")} dropped${sceneNote}`;
+    const framesDir = join7(runDir, "frames");
+    const markdown = join7(runDir, "FRAMES.md");
     try {
-      cpSync(staged, incoming, { recursive: true });
-      rmSync3(framesDir, { recursive: true, force: true });
-      renameSync2(incoming, framesDir);
-      writeArtifact(join6(runDir, "frames.json"), `${JSON.stringify(frames, null, 2)}
-`);
-      const markdown = writeArtifact(join6(runDir, "FRAMES.md"), framesMarkdown(meta, frames, note));
+      let frames = [];
+      replaceFrames(
+        runDir,
+        staged,
+        placed.map((p) => p.file),
+        (now) => {
+          frames = alignFrames(placed, now.segments, now.meta.chapters ?? []);
+          return { frames, markdown: framesMarkdown(now.meta, frames, note) };
+        }
+      );
       return { ok: true, dir: framesDir, markdown, frames, candidates: candidates2.length, duplicates: dropped, effort, note };
     } catch (e) {
-      rmSync3(incoming, { recursive: true, force: true });
       return { ok: false, reason: `cannot write the frames in ${runDir}: ${e.message}` };
     }
   };
   return withRunLock(`frames:${resolve2(runDir)}`, () => withTempDir("frames", extract));
 }
-var FRAME_EFFORT, SCENE_THRESHOLD, VIDEO_FORMAT, FRAMES_TIMEOUT_MS, MIN_FRAMES, INTERVAL_FRAMES, JPEG_FILTER, plural, fileStamp;
+var FRAME_EFFORT, SCENE_THRESHOLD, VIDEO_FORMAT, FRAMES_TIMEOUT_MS, MIN_FRAMES, INTERVAL_FRAMES, JPEG_FILTER, plural, fileStamp, lstat2;
 var init_frames = __esm({
   "src/video/frames.ts"() {
     "use strict";
@@ -4372,6 +5863,7 @@ var init_frames = __esm({
     init_run_lock();
     init_align();
     init_dhash();
+    init_generation();
     init_ladder3();
     init_markdown();
     init_run();
@@ -4386,13 +5878,14 @@ var init_frames = __esm({
     JPEG_FILTER = "scale='min(1280,iw)':-2:out_range=full,format=yuvj420p";
     plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     fileStamp = (t) => formatStamp(t).replace(/:/g, "-");
+    lstat2 = (path) => lstatSync3(path, { throwIfNoEntry: false });
   }
 });
 
 // src/video/local.ts
-import { createHash } from "crypto";
-import { existsSync as existsSync5, readdirSync as readdirSync5, readFileSync as readFileSync7, statSync as statSync2 } from "fs";
-import { basename, dirname as dirname2, extname, join as join7, resolve as resolve3 } from "path";
+import { createHash as createHash2 } from "crypto";
+import { existsSync as existsSync5, readdirSync as readdirSync6, readFileSync as readFileSync8, statSync as statSync2 } from "fs";
+import { basename as basename2, dirname as dirname2, extname, join as join8, resolve as resolve3 } from "path";
 import { pathToFileURL } from "url";
 function isLocalVideo(target) {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return false;
@@ -4403,11 +5896,11 @@ function isLocalVideo(target) {
   }
 }
 function localIdentity(path) {
-  const stem = basename(path, extname(path));
+  const stem = basename2(path, extname(path));
   const m = /^(.*?)\s*\[([A-Za-z0-9_-]{11})\]$/.exec(stem);
   if (m) return { key: m[2], title: m[1].trim() || m[2], youtubeId: m[2] };
   const slug = stem.normalize("NFKD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 80) || "video";
-  const hash = createHash("sha256").update(resolve3(path)).digest("hex").slice(0, 8);
+  const hash = createHash2("sha256").update(resolve3(path)).digest("hex").slice(0, 8);
   return { key: `local-${slug}-${hash}`, title: stem };
 }
 async function ffprobe(path, run, signal) {
@@ -4429,14 +5922,20 @@ async function ffprobe(path, run, signal) {
   }
 }
 function sidecarSubtitle(path, lang) {
-  const stem = basename(path, extname(path));
+  const stem = basename2(path, extname(path));
   let names;
   try {
-    names = readdirSync5(dirname2(path));
+    names = readdirSync6(dirname2(path));
   } catch {
     return void 0;
   }
-  const subs = names.filter((n) => n.startsWith(`${stem}.`) && /\.(?:vtt|srt)$/i.test(n)).sort((a, b) => Number(a.toLowerCase().endsWith(".srt")) - Number(b.toLowerCase().endsWith(".srt")) || (a < b ? -1 : a > b ? 1 : 0)).map((n) => ({ file: join7(dirname2(path), n), track: n.slice(stem.length + 1, -4) || void 0 }));
+  const longer = names.filter((n) => n.startsWith(`${stem}.`) && VIDEO_FILE.test(n)).map((n) => basename2(n, extname(n)));
+  const own = (sub) => {
+    if (!sub.startsWith(`${stem}.`) || !/\.(?:vtt|srt)$/i.test(sub)) return false;
+    const tag = sub.slice(stem.length + 1, -4);
+    return (tag === "" || SUBTITLE_TAG.test(tag)) && !longer.some((v) => v !== stem && sub.startsWith(`${v}.`));
+  };
+  const subs = names.filter(own).sort((a, b) => Number(a.toLowerCase().endsWith(".srt")) - Number(b.toLowerCase().endsWith(".srt")) || (a < b ? -1 : a > b ? 1 : 0)).map((n) => ({ file: join8(dirname2(path), n), track: n.slice(stem.length + 1, -4) || void 0 }));
   if (!lang) return subs[0];
   return subs.find((s) => s.track !== void 0 && base2(s.track) === base2(lang));
 }
@@ -4446,7 +5945,7 @@ async function whisperFile(path, duration, lang, run, signal) {
   const left = () => Math.max(1e3, deadline - Date.now());
   const timedOut = { failed: `whisper: timed out after ${Math.round(budget / 6e4)} min (${envName("WHISPER_TIMEOUT_MS")})` };
   return withTempDir("local", async (dir) => {
-    const wav = join7(dir, "speech.wav");
+    const wav = join8(dir, "speech.wav");
     const ff = await run("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vn", "-ar", "16000", "-ac", "1", wav], {
       timeoutMs: left(),
       signal
@@ -4471,26 +5970,38 @@ async function whisperFile(path, duration, lang, run, signal) {
     ];
     const language = whisperLanguage(lang);
     if (language) args.push("--language", language);
-    const w = await run("uvx", args, { timeoutMs: left(), cwd: dir, signal });
+    const w = await run("uvx", args, { timeoutMs: left(), cwd: dir, signal, env: whisperEnv() });
     if (w.missing) return { failed: "whisper needs uvx (https://docs.astral.sh/uv/)" };
     if (signal?.aborted) return { failed: "whisper: cancelled" };
     if (w.status === 124) return timedOut;
-    const out = join7(dir, "speech.json");
+    const out = join8(dir, "speech.json");
     if (!w.ok || !existsSync5(out)) return { failed: `whisper: ${lastLine(w.stderr) || "failed"}` };
-    return { segments: whisperSegments(readFileSync7(out, "utf8")) };
+    return { segments: whisperSegments(readFileSync8(out, "utf8")) };
   });
 }
 async function fetchLocalRun(file, root, opts = {}) {
+  const r = await readLocalRun(file, root, opts);
+  return !r.ok && r.id && opts.refresh ? withOlderRun(r, join8(root, r.id)) : r;
+}
+async function readLocalRun(file, root, opts) {
   const path = resolve3(file);
   const { key, title, youtubeId } = localIdentity(path);
   if (!isLocalVideo(path)) return { ok: false, id: key, reason: `no video file at ${path}` };
   const { run } = videoDeps(opts.deps);
-  const dir = join7(root, key);
-  const transcriptPath = join7(dir, "TRANSCRIPT.md");
+  const dir = join8(root, key);
+  const transcriptPath = join8(dir, "TRANSCRIPT.md");
   if (!opts.refresh) {
-    const kept = readVideoRun(dir);
-    if (kept && existsSync5(transcriptPath) && servesLang(kept.meta, opts.lang))
+    const kept = readKept(dir);
+    if (kept && servesLang(kept.meta, opts.lang))
       return { ok: true, id: key, dir, transcript: transcriptPath, reused: true, meta: kept.meta, segments: kept.segments.length };
+  }
+  const rungs = enabledTranscribers();
+  if (!rungs.length) return { ok: false, id: key, reason: everyRungOff() };
+  const sub = rungs.includes("manual-subs") ? sidecarSubtitle(path, opts.lang) : void 0;
+  if (!sub) {
+    const off = rungs.includes("whisper") ? whisperOff() : `whisper is switched off (${envName("VIDEO_ENGINES")})`;
+    const looked = rungs.includes("manual-subs") ? `no ${opts.lang ? `${opts.lang} ` : ""}subtitle file beside the video, and ` : "";
+    if (off) return { ok: false, id: key, reason: `${looked}${off}` };
   }
   const probed3 = await ffprobe(path, run, opts.signal);
   if ("error" in probed3) return { ok: false, id: key, reason: probed3.error };
@@ -4510,9 +6021,8 @@ async function fetchLocalRun(file, root, opts = {}) {
   let segments;
   let via;
   let track2;
-  const sub = sidecarSubtitle(path, opts.lang);
   if (sub) {
-    segments = mergeSegments(parseVtt(readFileSync7(sub.file, "utf8")), starts);
+    segments = mergeSegments(parseVtt(readFileSync8(sub.file, "utf8")), starts);
     via = "manual-subs";
     track2 = sub.track;
   } else {
@@ -4536,12 +6046,7 @@ async function fetchLocalRun(file, root, opts = {}) {
   const done = { ok: true, id: key, dir, transcript: transcriptPath, reused: false, meta: runMeta, segments: segments.length };
   if (isNoWrite()) return { ...done, markdown };
   try {
-    ensureDir(dir);
-    writeArtifact(join7(dir, "segments.json"), `${JSON.stringify(segments, null, 1)}
-`);
-    writeArtifact(transcriptPath, markdown);
-    writeArtifact(join7(dir, "meta.json"), `${JSON.stringify(runMeta, null, 2)}
-`);
+    writeRun(dir, segments, markdown, runMeta);
   } catch (e) {
     return { ok: false, id: key, reason: `cannot write the run in ${dir}: ${e.message}` };
   }
@@ -4554,7 +6059,7 @@ function localFileOf(runDir) {
 function extractLocalFrames(runDir, file, opts = {}) {
   return extractFrames(runDir, { ...opts, file });
 }
-var lastLine, base2;
+var lastLine, base2, SUBTITLE_TAG, VIDEO_FILE;
 var init_local = __esm({
   "src/video/local.ts"() {
     "use strict";
@@ -4569,6 +6074,8 @@ var init_local = __esm({
     init_ytdlp();
     lastLine = (stderr) => stderr.trim().split("\n").pop() ?? "";
     base2 = (tag) => tag.toLowerCase().split(/[-_]/)[0];
+    SUBTITLE_TAG = /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*(?:\.(?:forced|sdh|cc))?$/i;
+    VIDEO_FILE = /\.(?:mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|mts|m2ts|mpe?g|ogv|3gp|mp3|m4a|ogg|opus|wav|flac|aac)$/i;
   }
 });
 
@@ -4604,7 +6111,7 @@ var init_pool = __esm({
 });
 
 // src/video/list.ts
-import { join as join8 } from "path";
+import { basename as basename3, join as join9 } from "path";
 function listingUrl(url) {
   const u = new URL(url);
   if (youtubeListKind(url) === "channel" && /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)\/?$/.test(u.pathname)) {
@@ -4615,7 +6122,7 @@ function listingUrl(url) {
 async function listVideos(url, opts = {}) {
   const u = /^https?:\/\//i.test(url) ? url : void 0;
   if (!u || !youtubeListKind(url) && (opts.knownHostsOnly || knownVideo(url)))
-    return { error: `not a playlist or channel URL${opts.knownHostsOnly ? " on YouTube" : ""}: ${url}` };
+    return { error: `not a playlist or channel URL${opts.knownHostsOnly ? " on YouTube" : ""}: ${redactUrls(url)}` };
   const limit = Math.max(1, Math.trunc(opts.limit ?? DEFAULT_LIMIT));
   const r = await runYtdlp(["--flat-playlist", "-J", "--playlist-end", String(limit), "--no-warnings"], {
     run: videoDeps(opts.deps).run,
@@ -4625,14 +6132,14 @@ async function listVideos(url, opts = {}) {
     knownOnly: opts.knownHostsOnly
   });
   if (r.missing) return { error: "install yt-dlp (https://github.com/yt-dlp/yt-dlp) to read videos" };
-  if (!r.ok) return { error: classifyYtdlpError(r.stderr) };
+  if (!r.ok) return { error: classifyYtdlpError(r.stderr, siteOfUrl(url)) };
   try {
     const info = JSON.parse(r.stdout);
     const videos = (info.entries ?? []).flatMap((e) => {
       const id = typeof e.id === "string" ? e.id : "";
       const ie = typeof e.ie_key === "string" ? e.ie_key : "";
       if (!id || e._type === "playlist" || /tab|playlist|channel|user|album|showcase/i.test(ie)) return [];
-      const title = typeof e.title === "string" ? e.title : id;
+      const title = str(e.title) ?? id;
       const duration = typeof e.duration === "number" ? { duration: e.duration } : {};
       if (youtubeListKind(url)) {
         const watch = `https://www.youtube.com/watch?v=${id}`;
@@ -4644,7 +6151,8 @@ async function listVideos(url, opts = {}) {
       return [{ id, ...known?.key ? { key: known.key } : {}, title, ...duration, url: known?.url ?? entryUrl }];
     });
     const unique = videos.filter((v, i) => videos.findIndex((w) => w.url === v.url) === i);
-    return { ...info.title ? { title: info.title } : {}, videos: unique.slice(0, limit) };
+    const listTitle = str(info.title);
+    return { ...listTitle ? { title: listTitle } : {}, videos: unique.slice(0, limit) };
   } catch {
     return { error: "yt-dlp returned an unreadable listing" };
   }
@@ -4679,30 +6187,34 @@ async function fetchVideoCorpus(url, root, opts = {}) {
   if (isNoWrite()) return { ok: false, reason: "a corpus is kept on disk, and nothing may be written (NO_WRITE)" };
   const listed = await listVideos(url, { limit: opts.limit, deps: opts.deps, signal: opts.signal, knownHostsOnly: opts.knownHostsOnly });
   if ("error" in listed) return { ok: false, reason: listed.error };
-  if (!listed.videos.length) return { ok: false, reason: `no videos listed at ${url}` };
+  if (!listed.videos.length) return { ok: false, reason: `no videos listed at ${redactUrls(url)}` };
   let done = 0;
   const videos = await mapLimit(listed.videos, CORPUS_CONCURRENCY, async (v, i) => {
-    const r = await fetchVideoRun(v.url, root, { ...opts });
+    const r = await readRun(v.url, root, { ...opts });
     opts.onVideo?.(++done, listed.videos.length, r.ok ? r.meta.title : v.title);
+    const older = r.ok || r.id || v.key ? void 0 : runOfPage(root, v.url);
     const base3 = {
       label: `V${i + 1}`,
-      id: r.ok ? r.id : v.key ?? v.id,
+      id: r.id ?? v.key ?? (older ? basename3(older) : v.id),
       title: r.ok ? r.meta.title : v.title,
       ...v.duration !== void 0 ? { duration: v.duration } : {}
     };
     return r.ok ? { ...base3, ...r.meta.duration !== void 0 ? { duration: r.meta.duration } : {}, via: r.meta.via, dir: r.dir, reused: r.reused } : { ...base3, reason: r.reason };
   });
-  const corpus = { source: url, ...listed.title ? { title: listed.title } : {}, createdAt: (/* @__PURE__ */ new Date()).toISOString(), videos };
+  const corpus = { source: redactUrls(url), ...listed.title ? { title: listed.title } : {}, createdAt: (/* @__PURE__ */ new Date()).toISOString(), videos };
   let path;
   try {
     ensureDir(root);
-    writeArtifact(join8(root, "corpus.json"), `${JSON.stringify(corpus, null, 2)}
+    writeArtifact(join9(root, "corpus.json"), `${JSON.stringify(corpus, null, 2)}
 `);
-    path = writeArtifact(join8(root, "CORPUS.md"), corpusMarkdown(corpus, root));
+    path = writeArtifact(join9(root, "CORPUS.md"), corpusMarkdown(corpus, root));
   } catch (e) {
     return { ok: false, reason: `cannot write the corpus in ${root}: ${e.message}` };
   }
-  return { ok: true, dir: root, corpus: path, videos, ...listed.title ? { title: listed.title } : {} };
+  const written = { dir: root, corpus: path, videos, ...listed.title ? { title: listed.title } : {} };
+  const unread = videos.filter((v) => !v.dir).length;
+  if (unread === videos.length) return { ok: false, reason: "none of the listed videos had a transcript", ...written };
+  return { ok: true, ...written, unread };
 }
 var LIST_TIMEOUT_MS, DEFAULT_LIMIT, CORPUS_CONCURRENCY;
 var init_list = __esm({
@@ -4710,6 +6222,7 @@ var init_list = __esm({
     "use strict";
     init_no_write();
     init_pool();
+    init_redact();
     init_ladder3();
     init_markdown();
     init_run();
@@ -4739,7 +6252,7 @@ var init_video = __esm({
 });
 
 // src/cli-kit.ts
-import { basename as basename2 } from "path";
+import { basename as basename4 } from "path";
 function parseArgs(argv, spec) {
   const commands = new Set(spec.commands);
   const valueFlags = new Set(spec.valueFlags);
@@ -4868,7 +6381,7 @@ function pipedEnum(line, flag) {
 }
 function isInvokedDirectly(argv1 = process.argv[1], cli = brand().cli) {
   if (!argv1) return false;
-  return basename2(argv1).replace(/\.(mjs|cjs|js)$/, "") === cli;
+  return basename4(argv1).replace(/\.(mjs|cjs|js)$/, "") === cli;
 }
 var EXIT_OK, EXIT_FAILURE, EXIT_USAGE, EXIT_HUMAN, UsageError;
 var init_cli_kit = __esm({
@@ -4887,7 +6400,7 @@ var init_cli_kit = __esm({
 });
 
 // src/browser/ws.ts
-import { createHash as createHash2, randomBytes } from "crypto";
+import { createHash as createHash3, randomBytes } from "crypto";
 import { EventEmitter } from "events";
 function encodeFrame(opcode, payload, opts = {}) {
   const mask = opts.mask ?? true;
@@ -4919,9 +6432,9 @@ async function connectWebSocket(url, opts = {}) {
     }
     if (u.protocol !== "ws:") return reject(new Error(`only ws:// URLs are supported, got ${u.protocol}//`));
     const key = randomBytes(16).toString("base64");
-    const expected = createHash2("sha1").update(key + GUID).digest("base64");
+    const expected = createHash3("sha1").update(key + GUID).digest("base64");
     let settled = false;
-    const settle = (fn) => {
+    const settle2 = (fn) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -4934,7 +6447,7 @@ async function connectWebSocket(url, opts = {}) {
       headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13" }
     });
     const timer = setTimeout(
-      () => settle(() => {
+      () => settle2(() => {
         req.destroy();
         reject(new Error(`WebSocket connect timed out after ${opts.connectTimeoutMs ?? 1e4} ms`));
       }),
@@ -4943,15 +6456,15 @@ async function connectWebSocket(url, opts = {}) {
     req.on("upgrade", (res, socket, head) => {
       if (res.headers["sec-websocket-accept"] !== expected) {
         socket.destroy();
-        return settle(() => reject(new Error("WebSocket handshake failed: bad Accept")));
+        return settle2(() => reject(new Error("WebSocket handshake failed: bad Accept")));
       }
-      settle(() => resolve10(new WsClient(socket, opts, head)));
+      settle2(() => resolve10(new WsClient(socket, opts, head)));
     });
     req.on("response", (res) => {
       res.resume();
-      settle(() => reject(new Error(`WebSocket handshake failed: HTTP ${res.statusCode}`)));
+      settle2(() => reject(new Error(`WebSocket handshake failed: HTTP ${res.statusCode}`)));
     });
-    req.on("error", (e) => settle(() => reject(e)));
+    req.on("error", (e) => settle2(() => reject(e)));
     req.end();
   });
 }
@@ -5193,7 +6706,7 @@ var init_ws = __esm({
 });
 
 // src/browser/cdp.ts
-var DEFAULT_CALL_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS, CdpError, defaultConnector, bucket, CdpClient;
+var DEFAULT_CALL_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS, CdpError, SESSION_GONE, isSessionGone, defaultConnector, bucket, CdpClient;
 var init_cdp = __esm({
   "src/browser/cdp.ts"() {
     "use strict";
@@ -5210,6 +6723,8 @@ var init_cdp = __esm({
       method;
       code;
     };
+    SESSION_GONE = -32001;
+    isSessionGone = (e) => e instanceof CdpError && e.code === SESSION_GONE;
     defaultConnector = (url, { timeoutMs }) => connectWebSocket(url, { connectTimeoutMs: timeoutMs });
     bucket = (sessionId, method) => `${sessionId ?? ""}
 ${method}`;
@@ -5706,13 +7221,13 @@ var init_ask = __esm({
 });
 
 // src/browser/detect.ts
-import { accessSync, constants, statSync as statSync3 } from "fs";
+import { accessSync as accessSync2, constants as constants3, statSync as statSync3 } from "fs";
 import { homedir } from "os";
 import { posix, win32 } from "path";
 function isLaunchable(path) {
   try {
     if (!statSync3(path).isFile()) return false;
-    if (process.platform !== "win32") accessSync(path, constants.X_OK);
+    if (process.platform !== "win32") accessSync2(path, constants3.X_OK);
     return true;
   } catch {
     return false;
@@ -5730,7 +7245,7 @@ function candidates(kind, platform, sys, home) {
   const dirs = (sys.PATH ?? "").split(":").filter(Boolean);
   return LINUX_NAMES[kind].flatMap((name) => dirs.map((dir) => posix.join(dir, name)));
 }
-function kindOf(path) {
+function kindOf2(path) {
   const name = (path.split(/[\\/]/).pop() ?? "").toLowerCase();
   if (name.includes("brave")) return "brave";
   if (name.includes("edge")) return "edge";
@@ -5744,13 +7259,13 @@ function detectBrowserBinary(opts = {}) {
   const home = opts.home ?? homedir();
   const explicit = opts.env ? opts.env("BROWSER_BIN") : env("BROWSER_BIN");
   if (explicit) {
-    const bare2 = !/[\\/]/.test(explicit);
+    const bare3 = !/[\\/]/.test(explicit);
     const win = platform === "win32";
     const names = win && !/\.[a-z0-9]+$/i.test(explicit) ? [explicit, `${explicit}.exe`] : [explicit];
-    const options = bare2 ? (sys.PATH ?? (win ? sys.Path : void 0) ?? "").split(win ? ";" : ":").filter(Boolean).flatMap((d) => names.map((n) => (win ? win32 : posix).join(d, n))) : [explicit];
+    const options = bare3 ? (sys.PATH ?? (win ? sys.Path : void 0) ?? "").split(win ? ";" : ":").filter(Boolean).flatMap((d) => names.map((n) => (win ? win32 : posix).join(d, n))) : [explicit];
     const found = options.find(exists);
     if (!found) throw new Error(`BROWSER_BIN points at "${explicit}", which is not an executable file`);
-    return { kind: kindOf(found), path: found };
+    return { kind: kindOf2(found), path: found };
   }
   let only = opts.kind;
   if (!only && !opts.prefer) {
@@ -5815,9 +7330,9 @@ __export(discovery_exports, {
   parseCdpEndpoint: () => parseCdpEndpoint
 });
 function assertLoopback(host) {
-  const bare2 = host.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!LOOPBACK.has(bare2)) throw new Error(`refusing non-loopback DevTools host "${host}" (only 127.0.0.1, ::1 and localhost are allowed)`);
-  return bare2;
+  const bare3 = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!LOOPBACK.has(bare3)) throw new Error(`refusing non-loopback DevTools host "${host}" (only 127.0.0.1, ::1 and localhost are allowed)`);
+  return bare3;
 }
 function loopbackSocketUrl(wsUrl) {
   let url;
@@ -5851,8 +7366,8 @@ function checkPort(port, input) {
   return port;
 }
 function dialHost(host) {
-  const bare2 = assertLoopback(host);
-  return bare2 === "localhost" ? "127.0.0.1" : bare2;
+  const bare3 = assertLoopback(host);
+  return bare3 === "localhost" ? "127.0.0.1" : bare3;
 }
 async function http(method, port, host, path, timeoutMs = REQUEST_TIMEOUT_MS) {
   const { request } = await import("http");
@@ -5916,11 +7431,11 @@ var init_discovery = __esm({
 });
 
 // src/browser/profile.ts
-import { chmodSync as chmodSync2, copyFileSync as copyFileSync2, existsSync as existsSync6, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readdirSync as readdirSync6, readFileSync as readFileSync8, realpathSync, rmSync as rmSync4, statSync as statSync4, writeFileSync as writeFileSync5 } from "fs";
+import { chmodSync as chmodSync2, copyFileSync as copyFileSync3, existsSync as existsSync6, lstatSync as lstatSync4, mkdirSync as mkdirSync5, readdirSync as readdirSync7, readFileSync as readFileSync9, realpathSync, rmSync as rmSync4, statSync as statSync4, writeFileSync as writeFileSync7 } from "fs";
 import { homedir as homedir2 } from "os";
-import { basename as basename3, join as join9, resolve as resolve4, sep } from "path";
+import { basename as basename5, join as join10, resolve as resolve4, sep } from "path";
 function browserHome() {
-  return env("BROWSER_DIR") ?? brand().browserDir ?? join9(homedir2(), `.${brand().name}`, "browser");
+  return env("BROWSER_DIR") ?? brand().browserDir ?? join10(homedir2(), `.${brand().name}`, "browser");
 }
 function checkName(name) {
   if (!PROFILE_NAME.test(name) || name === "." || name === "..") {
@@ -5929,14 +7444,14 @@ function checkName(name) {
 }
 function profileDir(name = "default") {
   checkName(name);
-  return join9(browserHome(), "profiles", name);
+  return join10(browserHome(), "profiles", name);
 }
 function profileKindFile(name = "default") {
-  return join9(profileDir(name), `.${brand().name}-kind`);
+  return join10(profileDir(name), `.${brand().name}-kind`);
 }
 function readProfileKind(name = "default") {
   try {
-    const kind = readFileSync8(profileKindFile(name), "utf8").trim();
+    const kind = readFileSync9(profileKindFile(name), "utf8").trim();
     return isBrowserKind(kind) ? kind : void 0;
   } catch {
     return void 0;
@@ -5944,17 +7459,17 @@ function readProfileKind(name = "default") {
 }
 function writeProfileKind(name, kind) {
   ensurePrivateDir(profileDir(name));
-  writeFileSync5(profileKindFile(name), `${kind}
+  writeFileSync7(profileKindFile(name), `${kind}
 `, { mode: 384 });
 }
 function profileKeychainFile(name = "default") {
-  return join9(profileDir(name), `.${brand().name}-keychain`);
+  return join10(profileDir(name), `.${brand().name}-keychain`);
 }
 function hasSystemKeyring(platform = process.platform, home = homedir2(), environment = process.env) {
-  if (platform === "darwin") return MAC_KEYCHAINS.some((parts) => existsSync6(join9(home, ...parts)));
+  if (platform === "darwin") return MAC_KEYCHAINS.some((parts) => existsSync6(join10(home, ...parts)));
   if (platform !== "linux") return true;
   if (environment.DBUS_SESSION_BUS_ADDRESS) return true;
-  return !!environment.XDG_RUNTIME_DIR && existsSync6(join9(environment.XDG_RUNTIME_DIR, "bus"));
+  return !!environment.XDG_RUNTIME_DIR && existsSync6(join10(environment.XDG_RUNTIME_DIR, "bus"));
 }
 function keyringArgs(name, platform, hasKeyring, home = homedir2()) {
   if (platform === "linux") return hasKeyring ? [] : ["--password-store=basic"];
@@ -5964,21 +7479,21 @@ function keyringArgs(name, platform, hasKeyring, home = homedir2()) {
   if (existsSync6(file)) return flag;
   if (hasKeyring) return [];
   const dir = profileDir(name);
-  if (existsSync6(join9(dir, "Local State")) && !realish(dir).startsWith(realish(home) + sep)) {
+  if (existsSync6(join10(dir, "Local State")) && !realish(dir).startsWith(realish(home) + sep)) {
     throw new UsageError(
       `the profile "${name}" (${dir}) holds logins encrypted with a macOS keychain, and HOME=${home} has none: run with the HOME it was made in, or use another profile (\`--profile\`)`
     );
   }
-  writeFileSync5(file, "mock\n", { mode: 384 });
+  writeFileSync7(file, "mock\n", { mode: 384 });
   return flag;
 }
 function ensurePrivateDir(path) {
   try {
-    mkdirSync4(path, { recursive: true, mode: 448 });
+    mkdirSync5(path, { recursive: true, mode: 448 });
   } catch (e) {
     if (e.code !== "EEXIST") throw e;
   }
-  const st = lstatSync2(path);
+  const st = lstatSync4(path);
   if (st.isSymbolicLink()) throw new Error(`${path} is a symbolic link`);
   if (!st.isDirectory()) throw new Error(`${path} is not a directory`);
   if (typeof process.getuid === "function" && st.uid !== process.getuid()) {
@@ -5994,7 +7509,7 @@ function realish(path) {
     return realpathSync(p);
   } catch {
     const parent = resolve4(p, "..");
-    return parent === p ? p : join9(realish(parent), basename3(p));
+    return parent === p ? p : join10(realish(parent), basename5(p));
   }
 }
 var PROFILE_NAME, MAC_KEYCHAINS;
@@ -6015,26 +7530,26 @@ var init_profile = __esm({
 
 // src/browser/state.ts
 import { randomUUID as randomUUID2 } from "crypto";
-import { appendFileSync, closeSync, existsSync as existsSync7, linkSync, openSync, readFileSync as readFileSync9, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, unlinkSync as unlinkSync2, writeSync } from "fs";
-import { join as join10 } from "path";
+import { appendFileSync, closeSync, existsSync as existsSync7, linkSync as linkSync2, openSync, readFileSync as readFileSync10, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync5, unlinkSync as unlinkSync2, writeSync } from "fs";
+import { join as join11 } from "path";
 function checkTargetId(id) {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(id)) throw new Error(`invalid target id: ${JSON.stringify(id)}`);
   return id;
 }
 function readJson2(path) {
   try {
-    return JSON.parse(readFileSync9(path, "utf8"));
+    return JSON.parse(readFileSync10(path, "utf8"));
   } catch {
     return null;
   }
 }
 function writeJson(dir, name, value) {
   ensurePrivateDir(dir);
-  writeFileAtomic(join10(dir, name), `${JSON.stringify(value)}
+  writeFileAtomic(join11(dir, name), `${JSON.stringify(value)}
 `, FILE_MODE);
 }
 function readSession(o) {
-  const v = readJson2(join10(homeOf(o), "session.json"));
+  const v = readJson2(join11(homeOf(o), "session.json"));
   if (!isObj(v) || v.version !== 1 || typeof v.port !== "number" || typeof v.targetId !== "string") return null;
   return v;
 }
@@ -6044,16 +7559,16 @@ function writeSession(s, o) {
 }
 function clearSession(o) {
   if (isNoWrite()) return;
-  rmSync5(join10(homeOf(o), "session.json"), { force: true });
+  rmSync5(join11(homeOf(o), "session.json"), { force: true });
 }
 function clearRefs(targetId, o) {
   const id = targetId === void 0 ? void 0 : checkTargetId(targetId);
   if (isNoWrite()) return;
-  const dir = join10(homeOf(o), "refs");
-  rmSync5(id === void 0 ? dir : join10(dir, `${id}.json`), { recursive: true, force: true });
+  const dir = join11(homeOf(o), "refs");
+  rmSync5(id === void 0 ? dir : join11(dir, `${id}.json`), { recursive: true, force: true });
 }
 function clearNetwork(targetId, o) {
-  const path = targetId === void 0 ? join10(homeOf(o), "network") : networkFile(targetId, o);
+  const path = targetId === void 0 ? join11(homeOf(o), "network") : networkFile(targetId, o);
   if (isNoWrite()) return;
   rmSync5(path, { recursive: true, force: true });
 }
@@ -6067,7 +7582,7 @@ function pidAlive(pid) {
 }
 function readOrNull(path) {
   try {
-    return readFileSync9(path, "utf8");
+    return readFileSync10(path, "utf8");
   } catch {
     return null;
   }
@@ -6108,7 +7623,7 @@ function moveAsideStale(path, judged, token) {
   try {
     if (readOrNull(aside) === judged) return;
     try {
-      linkSync(aside, path);
+      linkSync2(aside, path);
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
     }
@@ -6118,7 +7633,7 @@ function moveAsideStale(path, judged, token) {
 }
 function holds(path, token) {
   try {
-    const held = JSON.parse(readFileSync9(path, "utf8"));
+    const held = JSON.parse(readFileSync10(path, "utf8"));
     return held.pid === process.pid && held.token === token;
   } catch {
     return false;
@@ -6130,7 +7645,7 @@ async function withBrowserLock(fn, opts = {}) {
   const { now, sleep: sleep2 } = opts.deps ?? realDeps;
   const dir = homeOf(opts);
   ensurePrivateDir(dir);
-  const path = join10(dir, "lock");
+  const path = join11(dir, "lock");
   const token = randomUUID2();
   const stamp = () => JSON.stringify({ pid: process.pid, at: now(), token });
   const deadline = now() + waitMs;
@@ -6184,7 +7699,7 @@ var init_state = __esm({
     FILE_MODE = 384;
     homeOf = (o) => o?.home ?? browserHome();
     isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-    networkFile = (targetId, o) => join10(homeOf(o), "network", `${checkTargetId(targetId)}.jsonl`);
+    networkFile = (targetId, o) => join11(homeOf(o), "network", `${checkTargetId(targetId)}.jsonl`);
     realDeps = {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms))
@@ -6231,7 +7746,7 @@ var init_deps = __esm({
 
 // src/browser/extensions.ts
 import { existsSync as existsSync8, statSync as statSync6 } from "fs";
-import { isAbsolute as isAbsolute2, join as join11 } from "path";
+import { isAbsolute as isAbsolute2, join as join12 } from "path";
 function extensionDirs(raw) {
   const name = envName("BROWSER_EXTENSIONS");
   return (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean).map((dir) => {
@@ -6242,7 +7757,7 @@ function extensionDirs(raw) {
     } catch {
     }
     if (!isDir) throw new UsageError(`${name}: no such directory: ${dir}`);
-    if (!existsSync8(join11(dir, "manifest.json"))) {
+    if (!existsSync8(join12(dir, "manifest.json"))) {
       throw new UsageError(`${name}: ${dir} has no manifest.json \u2014 name the unpacked extension's own folder, the one that holds manifest.json`);
     }
     return dir;
@@ -6264,7 +7779,7 @@ var init_extensions = __esm({
 });
 
 // src/browser/launch.ts
-import { join as join12 } from "path";
+import { join as join13 } from "path";
 async function resolveEndpoint(opts = {}) {
   const deps = browserDeps(opts.deps);
   const profile = opts.profile ?? "default";
@@ -6314,7 +7829,7 @@ function wantedKind(deps, kind, profile) {
 }
 async function launch(deps, binary, profile, headless, kind, quiet) {
   const wanted = binary ? void 0 : wantedKind(deps, kind, profile);
-  const found = binary ? { kind: kindOf(binary), path: binary } : deps.detectBrowser(wanted);
+  const found = binary ? { kind: kindOf2(binary), path: binary } : deps.detectBrowser(wanted);
   if (!found && wanted) throw new UsageError(`no ${wanted} found: install it, or name its executable with ${envName("BROWSER_BIN")}`);
   if (!found) {
     throw new Error(`no Chrome, Brave, Chromium or Edge found: install one, or set ${envName("BROWSER_BIN")} to the browser's executable`);
@@ -6322,17 +7837,17 @@ async function launch(deps, binary, profile, headless, kind, quiet) {
   const bin = found.path;
   const dir = profileDir(profile);
   ensurePrivateDir(browserHome());
-  ensurePrivateDir(join12(browserHome(), "profiles"));
+  ensurePrivateDir(join13(browserHome(), "profiles"));
   ensurePrivateDir(dir);
-  const portFile = join12(dir, "DevToolsActivePort");
+  const portFile = join13(dir, "DevToolsActivePort");
   const running = await readActivePort(deps, portFile);
   if (running && await isSameBrowser(deps, running.port, "127.0.0.1", running.path)) {
     return { host: "127.0.0.1", port: running.port, launchedByUs: true, profile, headless };
   }
   const owner = readProfileKind(profile);
   if (owner && owner !== found.kind) {
-    const named = binary !== void 0 || !!deps.env("BROWSER_BIN");
-    const hint = named ? `; ${envName("BROWSER_BIN")} names a ${found.kind} binary` : `, or ${owner} (\`--browser-kind ${owner}\`)`;
+    const named2 = binary !== void 0 || !!deps.env("BROWSER_BIN");
+    const hint = named2 ? `; ${envName("BROWSER_BIN")} names a ${found.kind} binary` : `, or ${owner} (\`--browser-kind ${owner}\`)`;
     throw new UsageError(
       `the profile "${profile}" belongs to ${owner} (its logins are encrypted for that browser), not ${found.kind}: use a profile of its own (\`--profile ${found.kind}\`)${hint}`
     );
@@ -6443,7 +7958,7 @@ var init_launch = __esm({
 });
 
 // src/browser/session.ts
-import { join as join13 } from "path";
+import { join as join14 } from "path";
 function cleanTabs(v) {
   const out = {};
   if (typeof v !== "object" || v === null) return out;
@@ -6488,6 +8003,11 @@ function assertOpenableUrl(url) {
     }
   }
   if (!ok) throw new UsageError(`only http(s) URLs (and about:blank) can be opened \u2014 use \`${brand().cli} extract <path>\` for local files`);
+  assertOnline(u);
+}
+function assertOnline(url) {
+  const offline = offlineRefusal(url);
+  if (offline) throw new UsageError(offline);
 }
 async function createTarget(cdp, opts = {}) {
   const params = { url: "about:blank", ...opts.background ? { background: true } : {}, ...opts.window ? { newWindow: true, ...opts.window } : {} };
@@ -6570,6 +8090,7 @@ function forget(targetIds, all) {
   }
 }
 async function openBrowserSession(opts = {}) {
+  if (opts.url !== void 0) assertOpenableUrl(opts.url);
   const deps = browserDeps(opts.deps);
   const endpoint = await resolveEndpoint({ ...opts, deps, quiet: opts.quiet ?? opts.scratch === true });
   const saved = readSession();
@@ -6607,6 +8128,7 @@ var init_session = __esm({
   "src/browser/session.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
     init_cli_kit();
     init_cdp();
     init_deps();
@@ -6799,6 +8321,7 @@ var init_session = __esm({
         const seen = [];
         let wake;
         let closed = false;
+        let gone = false;
         let leaving = false;
         let cancelled = false;
         const push = (e) => {
@@ -6834,8 +8357,15 @@ var init_session = __esm({
           closed = true;
           wake?.();
         });
+        const onDetached = (p) => {
+          if (p?.sessionId !== page.sessionId) return;
+          gone = true;
+          wake?.();
+        };
+        this.cdp.on("Target.detachedFromTarget", onDetached);
         return {
           stop: () => {
+            this.cdp.off("Target.detachedFromTarget", onDetached);
             for (const [method, h] of handlers) page.off(method, h);
             offClose();
           },
@@ -6851,6 +8381,7 @@ var init_session = __esm({
               if (hit) resolve10(hit);
               else if (cancelled) reject(new Error(`${cancelledWhat} was cancelled: the page asked to confirm leaving it (beforeunload), and that was declined`));
               else if (closed) reject(new Error("the browser connection closed while waiting for the page to load"));
+              else if (gone) reject(new CdpError("Page.navigate", SESSION_GONE, "the tab went away while the page was loading"));
               else return;
               clearTimeout(timer);
               wake = void 0;
@@ -6934,6 +8465,7 @@ var init_session = __esm({
         const h = await this.page.send("Page.getNavigationHistory");
         const entry = h.entries[h.currentIndex + step];
         if (!entry) throw new Error(step < 0 ? "no previous page in this tab's history" : "no next page in this tab's history");
+        assertOnline(entry.url ?? "");
         return this.settle(
           step < 0 ? "going back" : "going forward",
           (t) => this.page.send("Page.navigateToHistoryEntry", { entryId: entry.id }, { timeoutMs: t }),
@@ -6946,7 +8478,8 @@ var init_session = __esm({
       forward(opts = {}) {
         return this.history(1, opts.timeoutMs);
       }
-      reload(opts = {}) {
+      async reload(opts = {}) {
+        if (cacheMode().offline) assertOnline(await this.currentUrl());
         return this.settle("reloading", (t) => this.page.send("Page.reload", void 0, { timeoutMs: t }), opts.timeoutMs);
       }
       // --- tabs --------------------------------------------------------------------
@@ -6988,6 +8521,20 @@ var init_session = __esm({
         });
         await this.deps.discovery.activateTarget(this.port, targetId, this.host);
         this.save();
+      }
+      /**
+       * Pick up a scratch tab whose session the browser dropped (isSessionGone): the
+       * same tab when it is still there, else a blank new one. Returns whether it
+       * holds a page already.
+       */
+      async reattach() {
+        const pages = await this.deps.discovery.listPages(this.port, this.host);
+        const same = pages.find((p) => p.id === this.targetId);
+        const targetId = same ? this.targetId : await createTarget(this.cdp, { background: !this.headless });
+        this.current = { ...this.current, targetId };
+        const sessionId = await attachPage(this.cdp, targetId);
+        this.current = { targetId, sessionId, page: this.cdp.session(sessionId) };
+        return same !== void 0 && same.url !== "" && same.url !== "about:blank";
       }
       async selectTab(id) {
         const tab = pick(await this.listTabs(), id);
@@ -7058,551 +8605,6 @@ var init_session = __esm({
         };
       }
     };
-  }
-});
-
-// src/mime.ts
-var AMBIGUOUS_TYPES;
-var init_mime = __esm({
-  "src/mime.ts"() {
-    "use strict";
-    AMBIGUOUS_TYPES = /* @__PURE__ */ new Set([
-      "",
-      "application/octet-stream",
-      "binary/octet-stream",
-      "application/x-download",
-      "application/force-download",
-      "application/download",
-      "application/unknown",
-      "application/zip",
-      "application/x-zip-compressed"
-    ]);
-  }
-});
-
-// src/charset.ts
-function bomEncoding(bytes) {
-  if (bytes.length >= 3 && bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return { encoding: "utf-8", skip: 3 };
-  if (bytes.length >= 2 && bytes[0] === 255 && bytes[1] === 254) return { encoding: "utf-16le", skip: 2 };
-  if (bytes.length >= 2 && bytes[0] === 254 && bytes[1] === 255) return { encoding: "utf-16be", skip: 2 };
-  return void 0;
-}
-function charsetFromContentType(contentType) {
-  return CHARSET_IN_CONTENT_TYPE.exec(contentType ?? "")?.[1]?.toLowerCase();
-}
-function prescanLabel(label) {
-  const lower = label.toLowerCase();
-  if (UTF16_LABELS.has(lower)) return "utf-8";
-  return lower === "x-user-defined" ? "windows-1252" : lower;
-}
-function metaAttributes(tag) {
-  const attrs = /* @__PURE__ */ new Map();
-  for (const m of tag.slice(5).matchAll(TAG_ATTRIBUTE)) {
-    const value = m[2] ?? m[3] ?? m[4];
-    const name = m[1].toLowerCase();
-    if (value !== void 0 && !attrs.has(name)) attrs.set(name, value);
-  }
-  return attrs;
-}
-function charsetFromHtml(head) {
-  for (const [tag] of head.slice(0, 4096).matchAll(META_TAG)) {
-    const attrs = metaAttributes(tag);
-    const direct = attrs.get("charset")?.trim();
-    if (direct) return prescanLabel(direct);
-    if (attrs.get("http-equiv")?.trim().toLowerCase() !== "content-type") continue;
-    const pragma = charsetFromContentType(attrs.get("content") ?? "");
-    if (pragma) return prescanLabel(pragma);
-  }
-  return void 0;
-}
-function charsetFromXmlDeclaration(bytes) {
-  const label = XML_DECLARATION.exec(bytes.subarray(0, 256).toString("latin1"))?.[1];
-  return label ? prescanLabel(label) : void 0;
-}
-function readsAsUtf8(text) {
-  let valid = 0;
-  let replaced = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c < 128 || c >= 56320 && c <= 57343) continue;
-    if (c === 65533) replaced++;
-    else valid++;
-  }
-  return valid > replaced;
-}
-function decodeUtf8OrCp1252(bytes) {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let text;
-  try {
-    text = decoder.decode(bytes, { stream: true });
-  } catch {
-    const lenient = new TextDecoder("utf-8").decode(bytes);
-    return readsAsUtf8(lenient) ? lenient : decodeCp1252(bytes);
-  }
-  try {
-    return text + decoder.decode();
-  } catch {
-    return /[\x80-\uffff]/.test(text) ? text : decodeCp1252(bytes);
-  }
-}
-function decodeBody(bytes, contentType = "") {
-  const bom = bomEncoding(bytes);
-  if (bom) return decodeWith(bytes.subarray(bom.skip), bom.encoding);
-  const declared = charsetFromContentType(contentType);
-  if (declared && !isUtf8Label(declared)) return decodeWith(bytes, declared);
-  if (declared) return bytes.toString("utf8");
-  const mime = contentType.split(";")[0].trim().toLowerCase();
-  const own = charsetFromXmlDeclaration(bytes) ?? (SNIFFABLE_MIME.has(mime) ? charsetFromHtml(bytes.subarray(0, 4096).toString("latin1")) : void 0);
-  if (own && !isUtf8Label(own)) return decodeWith(bytes, own);
-  return decodeUtf8OrCp1252(bytes);
-}
-function decodeLocal(bytes, opts = {}) {
-  const bom = bomEncoding(bytes);
-  if (bom) return decodeWith(bytes.subarray(bom.skip), bom.encoding);
-  const own = charsetFromXmlDeclaration(bytes) ?? (opts.sniffHtmlCharset === false ? void 0 : charsetFromHtml(bytes.subarray(0, 4096).toString("latin1")));
-  if (own && !isUtf8Label(own)) return decodeWith(bytes, own);
-  return decodeUtf8OrCp1252(bytes);
-}
-function decodeCp1252(bytes) {
-  return bytes.toString("latin1").replace(CP1252_C1_RANGE, cp1252C1);
-}
-function decodeWith(bytes, encoding) {
-  if (CP1252_LABELS.has(encoding)) return decodeCp1252(bytes);
-  try {
-    return new TextDecoder(encoding, { fatal: false }).decode(bytes);
-  } catch {
-    return bytes.toString("utf8");
-  }
-}
-var CHARSET_IN_CONTENT_TYPE, UTF16_LABELS, META_TAG, TAG_ATTRIBUTE, XML_DECLARATION, isUtf8Label, SNIFFABLE_MIME, CP1252_C1, CP1252_LABELS, CP1252_C1_RANGE, cp1252C1;
-var init_charset = __esm({
-  "src/charset.ts"() {
-    "use strict";
-    init_mime();
-    CHARSET_IN_CONTENT_TYPE = /charset\s*=\s*["']?([a-z0-9_:.+-]+)/i;
-    UTF16_LABELS = /* @__PURE__ */ new Set(["utf-16", "utf-16le", "utf-16be", "unicode", "unicodefeff", "unicodefffe", "ucs-2", "csunicode", "iso-10646-ucs-2"]);
-    META_TAG = /<meta\b(?:[^>"']|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)/gi;
-    TAG_ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s"'=<>`]+)))?/g;
-    XML_DECLARATION = /^\s*<\?xml\b[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]+)["']/;
-    isUtf8Label = (label) => label === "utf-8" || label === "utf8";
-    SNIFFABLE_MIME = /* @__PURE__ */ new Set(["text/html", "application/xhtml+xml", ...AMBIGUOUS_TYPES]);
-    CP1252_C1 = [
-      8364,
-      129,
-      8218,
-      402,
-      8222,
-      8230,
-      8224,
-      8225,
-      710,
-      8240,
-      352,
-      8249,
-      338,
-      141,
-      381,
-      143,
-      144,
-      8216,
-      8217,
-      8220,
-      8221,
-      8226,
-      8211,
-      8212,
-      732,
-      8482,
-      353,
-      8250,
-      339,
-      157,
-      382,
-      376
-    ];
-    CP1252_LABELS = /* @__PURE__ */ new Set([
-      "windows-1252",
-      "cp1252",
-      "cp-1252",
-      "x-cp1252",
-      "ansi_x3.4-1968",
-      "iso-8859-1",
-      "iso8859-1",
-      "latin1",
-      "l1",
-      "us-ascii",
-      "ascii"
-    ]);
-    CP1252_C1_RANGE = /[\x80-\x9f]/g;
-    cp1252C1 = (c) => String.fromCharCode(CP1252_C1[c.charCodeAt(0) - 128]);
-  }
-});
-
-// src/entities.ts
-function numericChar(n) {
-  if (n >= 128 && n <= 159) return String.fromCodePoint(CP1252_C1[n - 128]);
-  if (n === 0 || !(n <= 1114111) || n >= 55296 && n <= 57343) return "\uFFFD";
-  return charFor(n);
-}
-function decodeEntities(s) {
-  return s.replace(ENTITY_RE, (m, ref) => {
-    if (ref[0] !== "#") return ENTITY_BY_NAME.get(ref) ?? m;
-    return numericChar(ref[1] === "x" || ref[1] === "X" ? Number.parseInt(ref.slice(2), 16) : Number(ref.slice(1)));
-  });
-}
-var NAMED, INVISIBLE, charFor, ENTITY_BY_NAME, ENTITY_RE;
-var init_entities = __esm({
-  "src/entities.ts"() {
-    "use strict";
-    init_charset();
-    NAMED = `
-  quot 22 amp 26 apos 27 lt 3c gt 3e QUOT 22 AMP 26 LT 3c GT 3e COPY a9 REG ae
-  nbsp a0 iexcl a1 cent a2 pound a3 curren a4 yen a5 brvbar a6 sect a7 uml a8 copy a9 ordf aa laquo ab not ac shy ad reg ae macr af
-  deg b0 plusmn b1 sup2 b2 sup3 b3 acute b4 micro b5 para b6 middot b7 cedil b8 sup1 b9 ordm ba raquo bb frac14 bc frac12 bd frac34 be iquest bf
-  Agrave c0 Aacute c1 Acirc c2 Atilde c3 Auml c4 Aring c5 AElig c6 Ccedil c7 Egrave c8 Eacute c9 Ecirc ca Euml cb Igrave cc Iacute cd Icirc ce Iuml cf
-  ETH d0 Ntilde d1 Ograve d2 Oacute d3 Ocirc d4 Otilde d5 Ouml d6 times d7 Oslash d8 Ugrave d9 Uacute da Ucirc db Uuml dc Yacute dd THORN de szlig df
-  agrave e0 aacute e1 acirc e2 atilde e3 auml e4 aring e5 aelig e6 ccedil e7 egrave e8 eacute e9 ecirc ea euml eb igrave ec iacute ed icirc ee iuml ef
-  eth f0 ntilde f1 ograve f2 oacute f3 ocirc f4 otilde f5 ouml f6 divide f7 oslash f8 ugrave f9 uacute fa ucirc fb uuml fc yacute fd thorn fe yuml ff
-  OElig 152 oelig 153 Scaron 160 scaron 161 Yuml 178 fnof 192 circ 2c6 tilde 2dc
-  Alpha 391 Beta 392 Gamma 393 Delta 394 Epsilon 395 Zeta 396 Eta 397 Theta 398 Iota 399 Kappa 39a Lambda 39b Mu 39c Nu 39d Xi 39e Omicron 39f
-  Pi 3a0 Rho 3a1 Sigma 3a3 Tau 3a4 Upsilon 3a5 Phi 3a6 Chi 3a7 Psi 3a8 Omega 3a9
-  alpha 3b1 beta 3b2 gamma 3b3 delta 3b4 epsilon 3b5 zeta 3b6 eta 3b7 theta 3b8 iota 3b9 kappa 3ba lambda 3bb mu 3bc nu 3bd xi 3be omicron 3bf
-  pi 3c0 rho 3c1 sigmaf 3c2 sigma 3c3 tau 3c4 upsilon 3c5 phi 3c6 chi 3c7 psi 3c8 omega 3c9 thetasym 3d1 upsih 3d2 piv 3d6
-  ensp 2002 emsp 2003 thinsp 2009 zwnj 200c zwj 200d lrm 200e rlm 200f ndash 2013 mdash 2014 lsquo 2018 rsquo 2019 sbquo 201a
-  ldquo 201c rdquo 201d bdquo 201e dagger 2020 Dagger 2021 bull 2022 hellip 2026 permil 2030 prime 2032 Prime 2033 lsaquo 2039 rsaquo 203a
-  oline 203e frasl 2044 euro 20ac image 2111 weierp 2118 real 211c trade 2122 alefsym 2135
-  larr 2190 uarr 2191 rarr 2192 darr 2193 harr 2194 crarr 21b5 lArr 21d0 uArr 21d1 rArr 21d2 dArr 21d3 hArr 21d4
-  forall 2200 part 2202 exist 2203 empty 2205 nabla 2207 isin 2208 notin 2209 ni 220b prod 220f sum 2211 minus 2212 lowast 2217 radic 221a
-  prop 221d infin 221e ang 2220 and 2227 or 2228 cap 2229 cup 222a int 222b there4 2234 sim 223c cong 2245 asymp 2248 ne 2260 equiv 2261
-  le 2264 ge 2265 sub 2282 sup 2283 nsub 2284 sube 2286 supe 2287 oplus 2295 otimes 2297 perp 22a5 sdot 22c5
-  lceil 2308 rceil 2309 lfloor 230a rfloor 230b lang 27e8 rang 27e9 loz 25ca spades 2660 clubs 2663 hearts 2665 diams 2666
-`;
-    INVISIBLE = /* @__PURE__ */ new Set([173, 8203, 8204, 8205, 8206, 8207, 8288, 65279]);
-    charFor = (cp) => INVISIBLE.has(cp) ? "" : String.fromCodePoint(cp);
-    ENTITY_BY_NAME = /* @__PURE__ */ new Map();
-    {
-      const parts = NAMED.trim().split(/\s+/);
-      for (let i = 0; i < parts.length; i += 2) ENTITY_BY_NAME.set(parts[i], charFor(Number.parseInt(parts[i + 1], 16)));
-      ENTITY_BY_NAME.set("nbsp", " ");
-    }
-    ENTITY_RE = /&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g;
-  }
-});
-
-// src/html.ts
-function closeTagRe(name) {
-  let re = CLOSE_TAG_RE.get(name);
-  if (!re) CLOSE_TAG_RE.set(name, re = new RegExp(`</${name}\\s*>`, "gi"));
-  return re;
-}
-function htmlAttributes(tag) {
-  const attrs = /* @__PURE__ */ new Map();
-  for (const m of tag.matchAll(/(?<![^\s"'<>/=])([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
-    const name = m[1].toLowerCase();
-    if (!attrs.has(name)) attrs.set(name, m[2] ?? m[3] ?? m[4] ?? "");
-  }
-  return attrs;
-}
-function implicitHeadEnd(html, from) {
-  const re = new RegExp(TAG_RE.source, "g");
-  re.lastIndex = from;
-  let m;
-  while (m = re.exec(html)) {
-    const tag = m[0];
-    if (tag[1] === "/" || tag[1] === "!" || tag[1] === "?") continue;
-    const name = tagName(tag);
-    if (!HEAD_CONTENT.has(name)) return m.index;
-    if (!HEAD_RAW.has(name) || tag.endsWith("/>")) continue;
-    const close = closeTagRe(name);
-    close.lastIndex = re.lastIndex;
-    const c = close.exec(html);
-    if (!c) return -1;
-    re.lastIndex = c.index + c[0].length;
-  }
-  return -1;
-}
-function dropElements(html, names, toEof = /* @__PURE__ */ new Set()) {
-  if (!new RegExp(`<!--|<(?:${names.join("|")})(?=[\\s/>])`, "i").test(html)) return html;
-  const drop = new Set(names);
-  const open2 = new RegExp(`<!--|${TAG_RE.source}|<(${names.join("|")})(?=[\\s/>])`, "gi");
-  const unclosed = /* @__PURE__ */ new Set();
-  const noClose = /* @__PURE__ */ new Set();
-  let out = "";
-  let last = 0;
-  let m;
-  while (m = open2.exec(html)) {
-    const tag = m[0];
-    const name = m[1]?.toLowerCase() ?? (tag === "<!--" ? "!--" : tag[1] === "/" ? "" : tagName(tag));
-    const opaque = !drop.has(name) && RCDATA_ELEMENTS.has(name);
-    if (name !== "!--" && !drop.has(name) && !opaque || unclosed.has(name)) continue;
-    let end;
-    if (!m[1] && SELF_CLOSING_FOREIGN.has(name) && tag.endsWith("/>")) {
-      end = m.index + tag.length;
-    } else if (name === "!--") {
-      const close = html.indexOf("-->", m.index + 2);
-      end = close < 0 ? -1 : close + 3;
-    } else {
-      let c = null;
-      if (!noClose.has(name)) {
-        const close = closeTagRe(name);
-        close.lastIndex = open2.lastIndex;
-        c = close.exec(html);
-        if (!c) noClose.add(name);
-      }
-      end = c ? c.index + c[0].length : toEof.has(name) ? html.length : name === "head" ? implicitHeadEnd(html, open2.lastIndex) : -1;
-    }
-    if (end < 0) {
-      unclosed.add(name);
-      continue;
-    }
-    if (!opaque) {
-      out += html.slice(last, m.index) + " ";
-      last = end;
-    }
-    open2.lastIndex = end;
-  }
-  return last === 0 ? html : out + html.slice(last);
-}
-function balancedRegions(html, tag, isCandidate) {
-  const re = new RegExp(`<${tag}(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|</${tag}\\s*>`, "gi");
-  const stack = [];
-  const out = [];
-  let m;
-  while (m = re.exec(html)) {
-    if (m[0][1] === "/") {
-      const top = stack.pop();
-      if (top?.open) out.push({ start: top.start, end: m.index, from: top.from, to: re.lastIndex, open: top.open });
-    } else {
-      stack.push({ start: re.lastIndex, from: m.index, open: isCandidate(m[0]) ? m[0] : void 0 });
-    }
-  }
-  return out;
-}
-function dropLandmarks(html, roles) {
-  const role = `\\srole\\s*=\\s*["']?(?:${roles.join("|")})(?=["'\\s/>])`;
-  const hasRole = new RegExp(role, "i");
-  const names = /* @__PURE__ */ new Set();
-  for (const m of html.matchAll(new RegExp(`<([a-zA-Z][a-zA-Z0-9-]*)(?=[\\s/>])[^<>]*${role}`, "gi"))) names.add(m[1].toLowerCase());
-  if (!names.size) return html;
-  const regions = [...names].flatMap((name) => balancedRegions(html, name, (open2) => hasRole.test(open2))).sort((a, b) => a.from - b.from);
-  let out = "";
-  let last = 0;
-  for (const r of regions) {
-    if (r.from < last) continue;
-    out += `${html.slice(last, r.from)} `;
-    last = r.to;
-  }
-  return last === 0 ? html : out + html.slice(last);
-}
-function dropLanguageSelectors(html) {
-  let seen = 0;
-  for (let i = html.indexOf("hreflang"); i >= 0 && seen < MIN_LANGUAGE_LINKS; i = html.indexOf("hreflang", i + 8)) seen++;
-  if (seen < MIN_LANGUAGE_LINKS) return html;
-  const totals = { links: 0, lang: 0, text: 0, blocks: 0 };
-  const stack = [];
-  const open2 = /* @__PURE__ */ new Map();
-  const done = [];
-  let inLangLink = false;
-  let last = 0;
-  const re = new RegExp(TAG_RE.source, "g");
-  let m;
-  while (m = re.exec(html)) {
-    if (!inLangLink) totals.text += countVisible(html, last, m.index);
-    last = re.lastIndex;
-    const tag = m[0];
-    const closing = tag[1] === "/";
-    const name = tagName(tag);
-    if (name === "a") {
-      if (closing) inLangLink = false;
-      else {
-        totals.links++;
-        if (HREFLANG_ATTR.test(tag)) {
-          totals.lang++;
-          inLangLink = true;
-        }
-      }
-    } else if (!closing && SELECTOR_BLOCKERS.has(name)) totals.blocks++;
-    if (!SELECTOR_CONTAINERS.has(name)) continue;
-    if (!closing) {
-      if (tag.endsWith("/>")) continue;
-      stack.push({ name, node: { from: m.index, to: -1, links: 0, lang: 0, text: 0, blocks: 0, parent: stack.at(-1)?.node }, at: { ...totals } });
-      open2.set(name, (open2.get(name) ?? 0) + 1);
-      continue;
-    }
-    if (!open2.get(name)) continue;
-    let i = stack.length - 1;
-    while (stack[i].name !== name) i--;
-    for (let j = i; j < stack.length; j++) open2.set(stack[j].name, open2.get(stack[j].name) - 1);
-    const { node, at: at2 } = stack[i];
-    stack.length = i;
-    Object.assign(node, {
-      to: re.lastIndex,
-      links: totals.links - at2.links,
-      lang: totals.lang - at2.lang,
-      text: totals.text - at2.text,
-      blocks: totals.blocks - at2.blocks
-    });
-    done.push(node);
-  }
-  const isSelector = (n) => !!n && n.to >= 0 && n.lang >= MIN_LANGUAGE_LINKS && n.lang * 2 > n.links && n.blocks === 0 && n.text <= MAX_SELECTOR_TEXT;
-  const outermost = /* @__PURE__ */ new Map();
-  const targets = /* @__PURE__ */ new Set();
-  for (let k = done.length - 1; k >= 0; k--) {
-    const n = done[k];
-    if (!isSelector(n)) continue;
-    const top = isSelector(n.parent) ? outermost.get(n.parent) ?? n.parent : n;
-    outermost.set(n, top);
-    targets.add(top);
-  }
-  if (!targets.size) return html;
-  let out = "";
-  let at = 0;
-  for (const r of [...targets].sort((a, b) => a.from - b.from)) {
-    if (r.from < at) continue;
-    out += `${html.slice(at, r.from)} `;
-    at = r.to;
-  }
-  return out + html.slice(at);
-}
-function countVisible(html, from, to) {
-  let n = 0;
-  for (let i = from; i < to; i++) {
-    const c = html.charCodeAt(i);
-    if (c > 32) n++;
-  }
-  return n;
-}
-function firstElementText(html, name) {
-  const open2 = new RegExp(`<${name}(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`, "i").exec(html);
-  if (!open2) return void 0;
-  const close = closeTagRe(name);
-  close.lastIndex = open2.index + open2[0].length;
-  const c = close.exec(html);
-  if (!c) return void 0;
-  const inner = html.slice(open2.index + open2[0].length, c.index).replace(TAG_RE, (tag) => INLINE_TAGS.has(tagName(tag)) ? "" : " ");
-  return decodeEntities(inner).replace(/\s+/g, " ").trim() || void 0;
-}
-function metaContent(html, keys) {
-  const found = /* @__PURE__ */ new Map();
-  for (const m of html.matchAll(/<meta(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
-    const attrs = htmlAttributes(m[0]);
-    const key = (attrs.get("property") ?? attrs.get("name"))?.toLowerCase();
-    const value = attrs.get("content")?.trim();
-    if (key && value && keys.includes(key) && !found.has(key)) found.set(key, decodeEntities(value).replace(/\s+/g, " ").trim());
-  }
-  return keys.map((k) => found.get(k)).find(Boolean);
-}
-function canonicalHref(clean3) {
-  const end = clean3.search(/<\/head\s*>|<body(?=[\s/>])/i);
-  const head = end < 0 ? clean3 : clean3.slice(0, end);
-  let og;
-  for (const m of head.matchAll(/<(link|meta)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
-    const attrs = htmlAttributes(m[0]);
-    if (m[1].toLowerCase() === "link") {
-      const href = attrs.get("href")?.trim();
-      if (href && (attrs.get("rel") ?? "").toLowerCase().split(/\s+/).includes("canonical")) return decodeEntities(href);
-    } else if (og === void 0 && attrs.get("property")?.toLowerCase() === "og:url") {
-      og = attrs.get("content")?.trim() || void 0;
-    }
-  }
-  return og && decodeEntities(og);
-}
-var BLOCK_TAGS, INLINE_TAGS, TAG_RE, LOOSE_TAG_RE, tagName, CLOSE_TAG_RE, RCDATA_ELEMENTS, SELF_CLOSING_FOREIGN, HEAD_CONTENT, HEAD_RAW, SELECTOR_CONTAINERS, SELECTOR_BLOCKERS, HREFLANG_ATTR, MIN_LANGUAGE_LINKS, MAX_SELECTOR_TEXT, CHROME_ROLES, HIDDEN_ELEMENTS, CHROME_ELEMENTS, RAW_TEXT_ELEMENTS, METADATA_HIDDEN;
-var init_html = __esm({
-  "src/html.ts"() {
-    "use strict";
-    init_entities();
-    BLOCK_TAGS = /* @__PURE__ */ new Set([
-      "p",
-      "div",
-      "section",
-      "article",
-      "li",
-      "tr",
-      "td",
-      "th",
-      "ul",
-      "ol",
-      "pre",
-      "blockquote",
-      "table",
-      "caption",
-      "dl",
-      "dt",
-      "dd",
-      "header",
-      "footer",
-      "nav",
-      "aside",
-      "main",
-      "search",
-      "figure",
-      "figcaption",
-      "details",
-      "summary",
-      "address",
-      "form",
-      "fieldset",
-      "legend",
-      "hgroup",
-      "center",
-      "dialog",
-      "menu"
-    ]);
-    INLINE_TAGS = /* @__PURE__ */ new Set([
-      "a",
-      "abbr",
-      "acronym",
-      "b",
-      "bdi",
-      "bdo",
-      "big",
-      "cite",
-      "code",
-      "data",
-      "del",
-      "dfn",
-      "em",
-      "font",
-      "i",
-      "ins",
-      "kbd",
-      "label",
-      "mark",
-      "nobr",
-      "q",
-      "s",
-      "samp",
-      "small",
-      "span",
-      "strike",
-      "strong",
-      "sub",
-      "sup",
-      "time",
-      "tt",
-      "u",
-      "var",
-      "wbr"
-    ]);
-    TAG_RE = /<[a-zA-Z!/?][^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>/g;
-    LOOSE_TAG_RE = /<[a-zA-Z!/?][^<>]*>/g;
-    tagName = (tag) => /^<\/?([a-zA-Z][^\s/>]*)/.exec(tag)?.[1]?.toLowerCase() ?? "";
-    CLOSE_TAG_RE = /* @__PURE__ */ new Map();
-    RCDATA_ELEMENTS = /* @__PURE__ */ new Set(["title"]);
-    SELF_CLOSING_FOREIGN = /* @__PURE__ */ new Set(["svg", "math"]);
-    HEAD_CONTENT = /* @__PURE__ */ new Set(["title", "meta", "link", "base", "style", "script", "noscript", "template"]);
-    HEAD_RAW = /* @__PURE__ */ new Set(["title", "style", "script", "noscript", "template"]);
-    SELECTOR_CONTAINERS = /* @__PURE__ */ new Set(["div", "ul", "ol", "menu", "nav", "section", "aside", "details"]);
-    SELECTOR_BLOCKERS = /* @__PURE__ */ new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "table", "article", "main", "pre", "blockquote"]);
-    HREFLANG_ATTR = /\shreflang\s*=/i;
-    MIN_LANGUAGE_LINKS = 3;
-    MAX_SELECTOR_TEXT = 80;
-    CHROME_ROLES = ["navigation", "banner", "contentinfo"];
-    HIDDEN_ELEMENTS = ["script", "style", "noscript", "head", "svg", "template", "select", "datalist"];
-    CHROME_ELEMENTS = ["nav", "footer"];
-    RAW_TEXT_ELEMENTS = /* @__PURE__ */ new Set(["script", "style"]);
-    METADATA_HIDDEN = ["script", "style", "template", "svg"];
   }
 });
 
@@ -7811,7 +8813,7 @@ function markdownAgainst(html, base3, fullPage) {
   const src = withoutNul(html);
   const hidden = fullPage ? HIDDEN_ELEMENTS : [...HIDDEN_ELEMENTS, ...CHROME_ELEMENTS];
   let s = dropElements(src, hidden, RAW_TEXT_ELEMENTS);
-  if (!fullPage) s = dropLanguageSelectors(dropLandmarks(s, CHROME_ROLES));
+  if (!fullPage) s = dropInlineControls(dropLanguageSelectors(dropLandmarks(s, CHROME_ROLES)));
   const tables = /* @__PURE__ */ new Map();
   if (TABLE_OPEN.test(s)) for (const r of balancedRegions(s, "table", () => true)) tables.set(r.from, r);
   const w = new Writer();
@@ -8092,12 +9094,12 @@ var init_markdown2 = __esm({
       /** An emphasis just written that ends in punctuation, whose closing marker a letter pushed next would spoil. */
       flanked;
       text(raw) {
-        const decoded = decodeEntities(raw.includes("<") ? raw.replace(LOOSE_TAG_RE, " ") : raw).replace(HTML_SPACE, " ");
-        if (!decoded) return;
-        const core = decoded.trim();
-        if (decoded[0] === " ") this.space();
-        if (core) this.push(this.inCode() ? core : escapeText(core, { before: this.joinsBefore(decoded[0] !== " "), after: decoded[decoded.length - 1] !== " " }));
-        if (core && decoded[decoded.length - 1] === " ") this.space();
+        const decoded2 = decodeEntities(raw.includes("<") ? raw.replace(LOOSE_TAG_RE, " ") : raw).replace(HTML_SPACE, " ");
+        if (!decoded2) return;
+        const core = decoded2.trim();
+        if (decoded2[0] === " ") this.space();
+        if (core) this.push(this.inCode() ? core : escapeText(core, { before: this.joinsBefore(decoded2[0] !== " "), after: decoded2[decoded2.length - 1] !== " " }));
+        if (core && decoded2[decoded2.length - 1] === " ") this.space();
       }
       space() {
         if (this.parts.length) this.pendingSpace = true;
@@ -8482,19 +9484,871 @@ var init_locale = __esm({
   }
 });
 
+// src/browser/challenge.ts
+function add(out, cond, e) {
+  if (cond) out.push(e);
+}
+function genericEvidence(h, sig) {
+  const out = [];
+  const inTitle = GENERIC_PHRASES.find((p) => h.title.includes(p));
+  add(out, inTitle, { signal: `title mentions "${inTitle}"` });
+  if (h.text.length < PHRASE_TEXT_MAX) {
+    const inText2 = GENERIC_PHRASES.find((p) => h.text.includes(p));
+    add(out, inText2, { signal: `text mentions "${inText2}"` });
+  }
+  add(out, frameHas(h, "captcha"), { signal: "captcha frame", widget: true });
+  add(out, sig.status !== void 0 && BLOCKED_STATUS.has(sig.status) && sig.status !== 503 && h.text.trim().length < LITTLE_TEXT, {
+    signal: `status ${sig.status} with almost no text`,
+    interstitial: true
+  });
+  return out;
+}
+function classifyChallenge(sig) {
+  const text = norm((sig.text ?? "").slice(0, 4096));
+  const h = {
+    title: norm(sig.title),
+    text,
+    urls: [...sig.frameUrls ?? [], ...sig.scriptUrls ?? []].map(norm),
+    frames: (sig.frameUrls ?? []).map(norm),
+    scripts: (sig.scriptUrls ?? []).map(norm),
+    cookies: (sig.cookieNames ?? []).map(norm),
+    selectors: (sig.selectors ?? []).map(norm)
+  };
+  const statusBlocked = sig.status !== void 0 && BLOCKED_STATUS.has(sig.status);
+  const littleText = sig.text !== void 0 && sig.text.trim().length < LITTLE_TEXT;
+  const finish = (kind, ev2) => ({
+    kind,
+    // An empty page makes a block of what is not a widget or a tag; a widget or a tag needs a blocked status.
+    blocking: statusBlocked || ev2.some((e) => e.interstitial || littleText && !e.weak && !e.widget),
+    signals: ev2.map((e) => e.signal)
+  });
+  for (const [kind, rule] of VENDORS2) {
+    const ev2 = rule(h);
+    if (ev2.some((e) => !e.weak) || ev2.length > 0 && statusBlocked) return finish(kind, ev2);
+  }
+  const ev = genericEvidence(h, sig);
+  return ev.length > 0 ? finish("generic", ev) : null;
+}
+function frameUrls(node, out = []) {
+  if (!node) return out;
+  if (node.frame?.url) out.push(node.frame.url);
+  for (const c of node.childFrames ?? []) frameUrls(c, out);
+  return out;
+}
+async function probeChallenge(session) {
+  try {
+    const r = await session.page.send(
+      "Runtime.evaluate",
+      { expression: PROBE, returnByValue: true },
+      { timeoutMs: PROBE_TIMEOUT_MS2 }
+    );
+    const v = r.result?.value;
+    if (typeof v !== "object" || v === null) return { ok: false };
+    const p = v;
+    let tree = [];
+    try {
+      tree = frameUrls((await session.page.send("Page.getFrameTree")).frameTree);
+    } catch {
+    }
+    const challenge = classifyChallenge({
+      url: typeof p.url === "string" ? p.url : "",
+      title: typeof p.title === "string" ? p.title : "",
+      text: typeof p.text === "string" ? p.text : void 0,
+      frameUrls: [...strings(p.iframeSrcs), ...tree],
+      scriptUrls: strings(p.scriptUrls),
+      cookieNames: strings(p.cookieNames),
+      selectors: strings(p.selectors),
+      status: typeof p.status === "number" ? p.status : void 0
+    });
+    return { ok: true, challenge };
+  } catch (e) {
+    return isSessionGone(e) ? { ok: false, gone: e } : { ok: false };
+  }
+}
+async function detectChallenge(session) {
+  const probe = await probeChallenge(session);
+  return probe.ok ? probe.challenge : null;
+}
+var CHALLENGE_SELECTORS, LITTLE_TEXT, PHRASE_TEXT_MAX, BLOCKED_STATUS, norm, urlHas, frameHas, scriptHas, selHas, datadome, CF_TITLES, isCfTitle, CF_ORCHESTRATE, cloudflare, perimeterx, akamai, imperva, arkose, hcaptcha, recaptcha, VENDORS2, GENERIC_PHRASES, PROBE_TIMEOUT_MS2, PROBE, strings;
+var init_challenge = __esm({
+  "src/browser/challenge.ts"() {
+    "use strict";
+    init_cdp();
+    CHALLENGE_SELECTORS = [
+      "#challenge-form",
+      ".cf-turnstile",
+      ".g-recaptcha",
+      ".h-captcha",
+      "#px-captcha",
+      'iframe[src*="datadome"]',
+      "#sec-if-cpt-container"
+    ];
+    LITTLE_TEXT = 200;
+    PHRASE_TEXT_MAX = 1500;
+    BLOCKED_STATUS = /* @__PURE__ */ new Set([403, 429, 503]);
+    norm = (s) => s.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").replace(/[‘’]/g, "'").toLowerCase();
+    urlHas = (h, needle) => h.urls.find((u) => u.includes(needle));
+    frameHas = (h, needle) => h.frames.find((u) => u.includes(needle));
+    scriptHas = (h, needle) => h.scripts.find((u) => u.includes(needle));
+    selHas = (h, needle) => h.selectors.some((s) => s.includes(needle));
+    datadome = (h) => {
+      const out = [];
+      const frame = frameHas(h, "captcha-delivery.com");
+      add(out, frame, { signal: "captcha-delivery.com", interstitial: true });
+      add(out, scriptHas(h, "captcha-delivery.com"), { signal: "captcha-delivery.com script", weak: true });
+      add(out, selHas(h, "datadome"), { signal: "datadome frame" });
+      add(out, h.cookies.includes("datadome"), { signal: "datadome cookie", weak: true });
+      add(out, urlHas(h, "datadome.co"), { signal: "datadome.co script", weak: true });
+      return out;
+    };
+    CF_TITLES = new Set(
+      [
+        "just a moment",
+        "un instant",
+        "nur einen moment",
+        "einen moment",
+        "un momento",
+        "um momento",
+        "een moment geduld",
+        "ett ogonblick",
+        "\u043E\u0434\u0438\u043D \u043C\u043E\u043C\u0435\u043D\u0442",
+        "bir dakika lutfen",
+        "\u3057\u3070\u3089\u304F\u304A\u5F85\u3061\u304F\u3060\u3055\u3044",
+        "\u8BF7\u7A0D\u5019",
+        "\u8ACB\u7A0D\u5019",
+        "\uC7A0\uC2DC\uB9CC \uAE30\uB2E4\uB9AC\uC2ED\uC2DC\uC624",
+        "tunggu sebentar"
+      ].map(norm)
+    );
+    isCfTitle = (title, text) => {
+      const bare3 = title.replace(/\s*(?:\.{3}|…)$/, "");
+      return CF_TITLES.has(bare3) && (bare3 !== title || text.length < PHRASE_TEXT_MAX);
+    };
+    CF_ORCHESTRATE = /\/cdn-cgi\/challenge-platform\/(?:h\/[a-z]\/)?orchestrate\//;
+    cloudflare = (h) => {
+      const out = [];
+      const t = h.title.trim();
+      add(out, isCfTitle(t, h.text) || t.includes("attention required! | cloudflare"), {
+        signal: `title "${h.title.trim()}"`,
+        interstitial: true
+      });
+      add(out, selHas(h, "#challenge-form"), { signal: "#challenge-form", interstitial: true });
+      add(out, urlHas(h, "cf-chl") || urlHas(h, "__cf_chl"), { signal: "cf-chl", interstitial: true });
+      const platform = h.urls.filter((u) => u.includes("/cdn-cgi/challenge-platform/") && !u.includes("turnstile"));
+      add(
+        out,
+        platform.some((u) => CF_ORCHESTRATE.test(u)),
+        { signal: "/cdn-cgi/challenge-platform/ orchestrate", interstitial: true }
+      );
+      add(
+        out,
+        platform.some((u) => !CF_ORCHESTRATE.test(u)),
+        { signal: "/cdn-cgi/challenge-platform/", weak: true }
+      );
+      add(
+        out,
+        h.cookies.some((c) => c.startsWith("cf-chl") || c.startsWith("__cf_chl")),
+        { signal: "cf-chl cookie", weak: true }
+      );
+      add(out, selHas(h, ".cf-turnstile"), { signal: ".cf-turnstile", widget: true });
+      add(out, frameHas(h, "challenges.cloudflare.com"), { signal: "challenges.cloudflare.com frame", widget: true });
+      add(out, scriptHas(h, "challenges.cloudflare.com"), { signal: "challenges.cloudflare.com script", weak: true });
+      return out;
+    };
+    perimeterx = (h) => {
+      const out = [];
+      add(out, selHas(h, "px-captcha"), { signal: "#px-captcha", interstitial: true });
+      add(out, h.text.includes("press & hold") || h.text.includes("appuyez et maintenez"), { signal: "Press & Hold", interstitial: true });
+      add(out, urlHas(h, "captcha.px-cdn.net"), { signal: "captcha.px-cdn.net", widget: true });
+      const tag = urlHas(h, "px-cdn.net") ?? urlHas(h, "px-cloud.net");
+      add(out, tag, { signal: "px script", weak: true });
+      add(
+        out,
+        h.cookies.some((c) => c === "_px3" || c === "_pxvid" || c === "_pxhd"),
+        { signal: "_px cookie", weak: true }
+      );
+      return out;
+    };
+    akamai = (h) => {
+      const out = [];
+      add(out, h.title.includes("access denied") && h.text.includes("reference #"), { signal: "Access Denied + Reference #", interstitial: true });
+      add(out, urlHas(h, "sec-if-cpt") || selHas(h, "sec-if-cpt") || selHas(h, "sec-cpt"), { signal: "sec-if-cpt", interstitial: true });
+      add(out, urlHas(h, "edgesuite.net") || h.text.includes("edgesuite.net"), { signal: "edgesuite.net" });
+      add(out, h.cookies.includes("sec_cpt"), { signal: "sec_cpt cookie", weak: true });
+      return out;
+    };
+    imperva = (h) => {
+      const out = [];
+      add(out, h.text.includes("incapsula incident id"), { signal: "Incapsula incident ID", interstitial: true });
+      add(out, urlHas(h, "_incapsula_resource") || h.text.includes("_incapsula_resource"), { signal: "_Incapsula_Resource", weak: true });
+      add(
+        out,
+        h.cookies.some((c) => c.startsWith("incap_ses")),
+        { signal: "incap_ses cookie", weak: true }
+      );
+      return out;
+    };
+    arkose = (h) => {
+      const out = [];
+      const f = frameHas(h, "arkoselabs.com") ?? frameHas(h, "funcaptcha");
+      add(out, f, { signal: f?.includes("funcaptcha") ? "funcaptcha" : "arkoselabs.com", widget: true });
+      add(out, scriptHas(h, "arkoselabs.com") ?? scriptHas(h, "funcaptcha"), { signal: "arkose script", weak: true });
+      return out;
+    };
+    hcaptcha = (h) => {
+      const out = [];
+      add(out, frameHas(h, "hcaptcha.com"), { signal: "hcaptcha.com frame", widget: true });
+      add(out, scriptHas(h, "hcaptcha.com"), { signal: "hcaptcha.com script", weak: true });
+      add(out, selHas(h, ".h-captcha"), { signal: ".h-captcha", widget: true });
+      return out;
+    };
+    recaptcha = (h) => {
+      const out = [];
+      add(out, frameHas(h, "google.com/recaptcha") || frameHas(h, "recaptcha.net"), { signal: "recaptcha frame", widget: true });
+      add(out, scriptHas(h, "google.com/recaptcha") || scriptHas(h, "recaptcha.net"), { signal: "recaptcha script", weak: true });
+      add(out, selHas(h, ".g-recaptcha"), { signal: ".g-recaptcha", widget: true });
+      return out;
+    };
+    VENDORS2 = [
+      ["datadome", datadome],
+      ["cloudflare", cloudflare],
+      ["perimeterx", perimeterx],
+      ["akamai", akamai],
+      ["imperva", imperva],
+      ["arkose", arkose],
+      ["hcaptcha", hcaptcha],
+      ["recaptcha", recaptcha]
+    ];
+    GENERIC_PHRASES = [
+      "captcha",
+      "are you a robot",
+      "are you human",
+      "verify you are human",
+      "verify you're human",
+      "unusual traffic",
+      "checking your browser",
+      "verifiez que vous etes humain",
+      "je ne suis pas un robot"
+    ];
+    PROBE_TIMEOUT_MS2 = 3e3;
+    PROBE = `(() => {
+  const sel = ${JSON.stringify(CHALLENGE_SELECTORS)}.filter((s) => { try { return !!document.querySelector(s); } catch { return false; } });
+  const nav = performance.getEntriesByType("navigation")[0];
+  return {
+    url: location.href,
+    title: document.title || "",
+    text: (document.body ? document.body.innerText : "").slice(0, 4096),
+    scriptUrls: Array.from(document.scripts, (s) => s.src).filter(Boolean),
+    iframeSrcs: Array.from(document.querySelectorAll("iframe"), (f) => f.src).filter(Boolean),
+    cookieNames: (() => { try { return document.cookie.split(";").map((c) => c.split("=")[0].trim()).filter(Boolean); } catch (e) { return []; } })(),
+    selectors: sel,
+    status: nav && nav.responseStatus > 0 ? nav.responseStatus : undefined,
+  };
+})()`;
+    strings = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  }
+});
+
+// src/stand-in.ts
+function sentences(text) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    const links = line.includes("](") && ONLY_LINKS.test(line.replace(LEAD, ""));
+    const flat2 = line.replace(LINK, "$1").replace(/[*_`]{1,3}/g, "").replace(/[’ʼ]/g, "'").replace(/\s+/g, " ");
+    for (const s of flat2.split(/(?<=[.!?…])\s+|(?<=[。！？])/)) {
+      const t = s.replace(LEAD, "").replace(HOST_FIRST, "").trim();
+      if (/[\p{L}\p{N}]/u.test(t)) out.push({ text: t, links });
+    }
+  }
+  return out;
+}
+function speaks(text, voice, share = 1) {
+  const t = text.trim();
+  if (!t || t.length > MAX_CHARS) return false;
+  let said = 0;
+  let other = 0;
+  for (const s of sentences(t)) {
+    if (!TITLED.test(s.text) && tries(voice.says, s.text)) said += s.text.length;
+    else if (!s.links && !BARE_HOST.test(s.text) && !tries(voice.goesWith, s.text)) other += s.text.length;
+  }
+  return said > 0 && other <= said * share;
+}
+function standIn(text, signs = {}) {
+  const title = (signs.title ?? "").split(/\s+[|·–—-]\s+/).map((t) => t.trim());
+  const told = (voice) => speaks(text, voice, title.some((t) => t && !TITLED.test(t) && tries(voice.says, t)) ? TITLE_SHARE : 1);
+  const first = sentences(text.slice(0, MAX_CHARS));
+  if (told(SIGN_IN) && (signs.password || signs.door || ASKS_SECRET.test(text) || first.some((s) => tries(COME_IN_TO_READ, s.text))))
+    return { kind: "sign-in", status: 0, what: "a sign-in page" };
+  if (told(DEAD)) return { kind: "dead", status: statusIn(text), what: "an error page: there is no such page" };
+  const refused = told(REFUSED);
+  const toolSpeaks = speaks(text, TOOL) || text.trim().length <= TOOL_MAX_CHARS && first[0] !== void 0 && !/^\s*#/.test(text) && /[.:!)]$/.test(first[0].text) && !TITLED.test(first[0].text) && tries(TOOL.says, first[0].text);
+  if (refused || toolSpeaks) {
+    const status = statusIn(text);
+    if (status === 404 || status === 410) return { kind: "dead", status, what: "an error: there is no such page" };
+    if (status === 401) return { kind: "sign-in", status, what: "an error: it asks for an account" };
+    if (status === 402) return { kind: "paywall", status, what: "an error: it is paid for" };
+    const later = status === 408 || status === 429 || status >= 500 || /\btim(?:ed|e) ?-?out\b|unavailable|overloaded|econn|enotfound|eai_again/i.test(text.slice(0, 600));
+    return { ...later ? {} : { kind: "refused" }, status, what: refused ? "an error page" : "its own failure to read it" };
+  }
+  if (speaks(text, SHELL)) return { status: 0, what: "a page that asks for JavaScript or cookies" };
+  return void 0;
+}
+var MAX_CHARS, opens, LEAD, LINK, ONLY_LINKS, HOST_FIRST, TITLED, BARE_HOST, bare, tries, HUMAN, CHECK, isCheckSpeaking, PLACE, ACCOUNT, SECRET2, COME_IN, SIGN_IN, ASKS_SECRET, COME_IN_TO_READ, DEAD, REASON, REFUSED, REACH, TARGET, TOOL, TOOL_MAX_CHARS, SHELL, TITLE_SHARE, statusIn;
+var init_stand_in = __esm({
+  "src/stand-in.ts"() {
+    "use strict";
+    MAX_CHARS = 4e3;
+    opens = (...patterns) => new RegExp(`^(?:${patterns.join("|")})`, "i");
+    LEAD = /^[\s#*_|]+/;
+    LINK = /!?\[([^[\]]*)\]\([^()\s]*\)/g;
+    ONLY_LINKS = /^(?:[-+•·|,/\s]|\d+\.\s|!?\[[^[\]]*\]\([^()\s]*\))+$/;
+    HOST_FIRST = new RegExp("^[\\w-]+(?:\\.[\\w-]+)+ (?=\\p{Lu})", "u");
+    TITLED = /[:—–-] ?(?:how|what|why|when|who|comment|pourquoi|quand|wie|warum|como|por que)\b/i;
+    BARE_HOST = /^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+\/?$/;
+    bare = (s) => s.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "");
+    tries = (re, s) => !!re && (re.test(s) || re.test(bare(s)));
+    HUMAN = "(?:an? )?(?:human|person|robot|bot|real)";
+    CHECK = {
+      says: opens(
+        `(?:please |to continue,? |let's )*(?:verify|confirm|prove)(?: that)? (?:you are|you're|you aren't|your)(?: not)? ?(?:${HUMAN}|identity|browser)`,
+        `(?:in order to .{1,30}, )?(?:we|[\\w.-]+\\.\\w+|this (?:site|website)) (?:just |first |now )*(?:needs?|has|have|wants?|must)(?: to)? (?:verify|confirm|check|be sure|make sure|ensure|review)\\b.*(?:\\b${HUMAN}\\b|your (?:browser|connection))`,
+        "verifying (?:that )?(?:you|your|the|if)\\b",
+        "checking (?:your|if|that|whether|the)\\b",
+        `(?:making|ensuring|we're making) (?:sure )?(?:that )?you(?:'re| a?re)? not a (?:ro)?bot`,
+        `are you (?:really )?${HUMAN}\\W*$`,
+        "i(?:'m| am) (?:not a robot|a? ?human)",
+        "(?:human|security|browser|bot|robot|captcha|anti-bot) (?:check|verification|challenge)(?: (?:in progress|required|needed))?\\W*$",
+        "(?:additional )?(?:security )?(?:check|verification) (?:is )?required",
+        "(?:please )?(?:complete|solve|solving|pass|finish) (?:the|this|a|an)\\b.*(?:action|challenge|captcha|check|verification|puzzle)",
+        "press (?:&|and) hold(?: the button)?(?: to (?:confirm|verify|prove|continue).*)?\\W*$",
+        "(?:please )?(?:enter|type|retype) the (?:characters|letters|text|words|code) (?:you see|shown|displayed|below|in the image|above)",
+        "please enable js and disable any ad ?blocker",
+        "(?:our|the) (?:systems?|network) (?:has|have) detected unusual",
+        "(?:we've|we have|we) (?:detected|noticed) (?:some )?(?:unusual|suspicious|automated)",
+        "(?:unusual|suspicious|automated) (?:traffic|activity|requests?) (?:from|detected)",
+        "(?:you are|you're) seeing this (?:page )?because the administrator of this website has set up",
+        "attention required! \\| cloudflare",
+        "this (?:page|website|site|step|check|challenge) (?:checks to see|verifies|is checking|uses a security service|is displayed while)\\b",
+        "a required part of this site couldn't load",
+        "pardon our interruption",
+        // The titles its script writes for Cloudflare's own page, with their ellipsis.
+        "(?:just a moment|one moment,? please|un instant|nur einen moment|un momento|um momento)\\s?(?:\\.{3}|\u2026)$",
+        // French, German, Spanish, Italian, Portuguese.
+        "(?:veuillez )?(?:verifie[zr]|confirme[zr]|prouve[zr]) que vous (?:etes|n'etes)",
+        "(?:je ne suis pas un robot|etes-vous un (?:humain|robot)|verification (?:de securite|que vous|humaine))",
+        "(?:[\\w.-]+\\.\\w+ doit|nous devons|nous voulons) (?:verifier|nous assurer)|verification (?:de votre navigateur|en cours)",
+        "entrez les caracteres affiches",
+        "(?:bitte )?(?:bestatigen|beweisen) sie,? (?:bitte )?,?dass sie",
+        "(?:uberprufung|wir uberprufen|ihr browser wird)\\b.*(?:mensch|browser|sicherheit)",
+        "(?:por favor,? )?(?:verifi(?:que|car|ca)|confirme|demuestre) que (?:usted |voce )?(?:no )?(?:es|eres|e|nao e)\\b",
+        "verifica(?:re)? (?:di essere|che sei)",
+        // Japanese, Chinese, Korean.
+        ".{0,12}\u4EBA\u9593\u3067\u3042\u308B\u3053\u3068\u3092",
+        "\u8BF7(?:\u9A8C\u8BC1|\u786E\u8BA4|\u5B8C\u6210).{0,6}(?:\u771F\u4EBA|\u9A8C\u8BC1)",
+        "\u8ACB(?:\u9A57\u8B49|\u78BA\u8A8D|\u5B8C\u6210).{0,6}(?:\u4EBA\u985E|\u771F\u4EBA|\u9A57\u8B49)",
+        ".{0,8}(?:\uC0AC\uB78C\uC778\uC9C0|\uB85C\uBD07\uC774 \uC544\uB2D9\uB2C8\uB2E4)"
+      ),
+      goesWith: opens(
+        "(?:just a |one )?moment\\b",
+        "(?:please )?(?:wait|stand by|be patient)\\b",
+        "loading|calculating|redirecting|success\\W*$",
+        "attention required",
+        "(?:please )?(?:enable|turn on|allow|disable)\\b.*(?:javascript|js|cookies|jshelter|blocker|plugin|extension)",
+        "javascript|cookies (?:are|must)",
+        "(?:sadly, )?(?:you|your browser)\\b.*(?:javascript|cookies|redirect|requested content)",
+        "(?:in order to|to) (?:continue|proceed|regain access|access|protect|prevent|discuss|do this)",
+        "(?:cloudflare )?(?:ray|incident|request|event|block|support|reference|session|error|ref)(?: (?:id|code|number|no\\.)\\b|\\s*[:#])",
+        "(?:your |client )?ip(?: address)?\\s*[:#]",
+        "(?:performance|security|protected|powered|secured)(?: (?:&|and) security)? by\\b",
+        "ddos protection|bot (?:protection|management)|access (?:is )?(?:temporarily )?restricted",
+        "(?:the|this|your) (?:process|check|verification|request|requests|access|block|page|traffic|website|browser|computer)\\b.*(?:automatic|automated|seconds|robot|\\bbots?\\b|malicious|expire|redirect|restricted|anubis version|blocked)",
+        "why (?:did|do|am|is|have|was) (?:i|this|you)\\b|what (?:can|should) i do",
+        "if (?:you|this|the)\\b.*(?:connection|network|administrator|human|persist|problem|continue|again|robot|bot|javascript|page)",
+        "access to this (?:page|site) has been denied|this requires javascript|begin\\W*$",
+        "as you were browsing|there are a few reasons|you've disabled|you're a power user|a third-party browser plug-?in",
+        "in the meantime|completing the captcha|sometimes you may",
+        "(?:please )?(?:try again|refresh|reload|contact|go back|email|click|tap|tick|check the box|slide|drag)\\b",
+        "learn more|privacy|terms|cookies?(?: policy| settings)?\\W*$|(?:\xA9|copyright)|need help|help\\W*$|contact us\\W*$|log in|sign in|create account",
+        // Anubis explaining itself.
+        "this can and does cause downtime|anubis (?:is a compromise|uses a proof-of-work scheme)|the idea is that at individual scales",
+        "ultimately, this is a (?:placeholder|hack)|please note that anubis|mascot design|protected by anubis|this website is running anubis"
+      )
+    };
+    isCheckSpeaking = (text, beside = "nothing") => speaks(text, CHECK, beside === "nothing" ? 1 : 2);
+    PLACE = "(?:page|url|link|address|site|website|article|document|file|content|resource|request)";
+    ACCOUNT = "(?:e-?mail|user ?name|user id|login|identifiant|adresse e-?mail|benutzername|usuario|correo(?: electronico)?|phone)(?:(?: address)?(?: or (?:e-?mail|user ?name|phone)(?: address| number)?)?)?";
+    SECRET2 = "(?:password|pass ?code|mot de passe|passwort|kennwort|contrasena|senha|parola d'ordine)";
+    COME_IN = "(?:sign|log) ?(?:in|on)|se connecter|connexion|connectez-vous|identifiez-vous|anmelden|einloggen|iniciar sesion|inicia sesion|accedi|entrar";
+    SIGN_IN = {
+      says: opens(
+        `(?:please )?(?:${COME_IN})(?: (?:here|now|below|first|required|page))?\\W*$`,
+        `(?:please )?(?:${COME_IN}),? (?:to|with|using|or|a|pour|avec|um|mit|para|con)\\b`,
+        `(?:you (?:must|need to|have to)|please|members? (?:must|only)) (?:be )?(?:sign|log)(?:ged)? ?in\\b`,
+        `${ACCOUNT}\\s*[*:]*$`,
+        `(?:enter |your |votre |ihr |su |tu )*${SECRET2}\\s*[*:]*$`,
+        "(?:forgot(?:ten)?|lost|reset)\\b.*(?:password|username)|mot de passe oublie|passwort vergessen|(?:olvidaste|has olvidado|olvido)\\b"
+      ),
+      goesWith: opens(
+        "(?:remember me|keep me (?:signed|logged) in|stay signed in|show(?: password)?|rester connecte|angemeldet bleiben)",
+        "(?:new (?:here|to)|don't have an account|no account|not a member|need an account|already have|create (?:an? )?(?:new )?account|register|sign up|join)\\b",
+        "(?:continue|sign in|log in) with\\b|or\\W*$|ou\\W*$|oder\\W*$",
+        "(?:by (?:signing|logging|continuing|clicking))\\b|this site is protected by|(?:privacy|terms|help|contact|cookies?|home|welcome(?: back)?)\\b.{0,30}$|(?:\xA9|copyright)",
+        "creer un compte|s'inscrire|konto erstellen|registrieren|crear (?:una )?cuenta|registrate"
+      )
+    };
+    ASKS_SECRET = new RegExp(`(?:^|\\n)[\\s#*_]*(?:(?:enter|your|votre|ihr|su|tu) )*${SECRET2}\\s*[*:]*\\s*(?:\\n|$)`, "i");
+    COME_IN_TO_READ = opens(
+      `(?:you (?:must|need to|have to)|please|members? (?:must|only)) (?:be )?(?:sign|log)(?:ged)? ?in\\b`,
+      `(?:please )?(?:${COME_IN}),? (?:to|pour|um|para)\\b.*(?:continu|read|view|access|see|proceed|lire|acced|lesen|leer|ver)`
+    );
+    DEAD = {
+      says: opens(
+        "(?:oops|whoops|sorry|error|http|status)?[\\s!,.:-]*(?:error )?(?:code )?(?:404|410)(?: error)?(?:[\\s:.,!\u2014\u2013-]+(?:error|not found|gone|page not found|file not found|oops)[\\s\\S]{0,20})?\\W*$",
+        `(?:oops|whoops|sorry)?[\\s!,.:-]*(?:${PLACE} )?(?:not found|gone)(?: \\(?(?:404|410)\\)?)?\\W*$`,
+        `(?:oops|whoops|sorry|unfortunately)?[\\s!,.:-]*(?:but )?(?:the|this|that) (?:requested )?${PLACE}\\b.{0,80}?(?:(?:could not|couldn't|can't|cannot|can not|was not|wasn't) (?:be )?found|(?:does not|doesn't|no longer) exists?|(?:is|has been|was|may have been) (?:no longer available|removed|deleted|moved))(?: (?:on|at|or|from) .{0,60})?\\W*$`,
+        `(?:oops|whoops|sorry|unfortunately)?[\\s!,.:-]*(?:but )?we (?:can't|cannot|couldn't|could not|can not) find (?:the|that|this|a) ${PLACE}`,
+        "page (?:introuvable|non trouvee)|(?:la|cette) page\\b.{0,60}(?:n'existe pas|n'existe plus|introuvable)|erreur 404",
+        "seite (?:wurde )?nicht gefunden|die (?:angeforderte )?seite\\b.{0,60}(?:nicht gefunden|existiert nicht)|fehler 404",
+        "pagina no encontrada|la pagina\\b.{0,60}no (?:existe|se encuentra)|pagina non trovata|pagina nao encontrada"
+      ),
+      goesWith: opens(
+        "(?:oops|whoops|sorry|uh-oh)\\W*$",
+        "(?:it|the (?:page|link|url|address))\\b.*(?:moved|removed|deleted|renamed|mistyped|incorrect|broken|expired)",
+        "(?:please )?(?:check|try|go|return|back|visit|use|search|head|take me|start)\\b",
+        "(?:if you|perhaps|maybe|you (?:may|can|might))\\b.*(?:page|url|address|link|search|home|typed|mistyped)",
+        "additionally, a 404|nginx|apache|microsoft-iis|cloudflare|(?:\xA9|copyright)|home(?:page)?\\W*$|contact(?: us)?\\W*$|error\\W*$"
+      )
+    };
+    REASON = "(?:unauthorized|forbidden|access denied|blocked|payment required|too many requests|(?:internal )?server error|bad gateway|(?:service )?(?:temporarily )?unavailable|gateway time-?out|bad request|method not allowed|unavailable for legal reasons)";
+    REFUSED = {
+      says: opens(
+        `(?:error |http |status |code )*(?:4\\d\\d|5\\d\\d)?[\\s:\u2014\u2013-]*${REASON}\\W*$`,
+        "(?:error |http |status |code )+[45]\\d\\d\\W*$",
+        "(?:access|permission) (?:to this (?:page|site|resource) )?(?:is |has been |was )?denied",
+        "(?:you don't|you do not) have (?:permission|access|authorization)\\b",
+        "(?:sorry, )?you (?:have been|are|were) (?:blocked|unable to access|denied|banned)",
+        "(?:your|this|the) (?:access|request|ip(?: address)?|connection) (?:to .{1,60} )?(?:was|has been|is|could not be) (?:blocked|denied|refused|rejected|forbidden|satisfied)",
+        "(?:the|this) (?:site|server|website|service|page) (?:is (?:temporarily |currently )?(?:unavailable|down|overloaded)|(?:encountered|returned) an? .{0,20}error)",
+        "acces (?:refuse|interdit)|zugriff verweigert|acceso denegado"
+      ),
+      goesWith: opens(
+        "(?:cloudflare )?(?:ray|incident|request|event|block|support|reference|error|ref)(?: (?:id|code|number|no\\.)\\b|\\s*[:#])",
+        "(?:your |client )?ip(?: address)?\\s*[:#]|https?:\\/\\/errors\\.edgesuite\\.net",
+        "why (?:have|was|am) i\\b|what can i do|this website is using a security service|the action you just performed|there are several actions",
+        "you can (?:email|contact)|please (?:include|try|contact|check|wait|come back)|try again|(?:performance|security)\\b.* by\\b",
+        "nginx|apache|varnish|cloudflare|openresty|(?:\xA9|copyright)|generated by cloudfront|(?:if|we can't connect)\\b.*(?:server|again|later|administrator|owner)"
+      )
+    };
+    REACH = "(?:fetch|access|retrieve|open|read|load|browse|get|view|visit|reach|connect to|scrape|download|crawl)(?:ing)?";
+    TARGET = `(?:.{0,40}\\b${PLACE}s?\\b|it\\b|https?:\\/\\/)`;
+    TOOL = {
+      says: opens(
+        `(?:(?:i'm |i am |we're |we are )?(?:very |so )?sorry,?(?: but)? |unfortunately,? |i apologi[sz]e,?(?: but)? |it (?:seems|looks like|appears)(?: that)? )*(?:i|we)(?:'m| am|'re| are| was| were)? (?:currently )?(?:unable|not able|can't|cannot|couldn't|could not|can not|failed|wasn't able|weren't able|do not have|don't have)(?: to| the ability to| access to)?(?: directly| successfully)? (?:${REACH}|web|internet)?\\s?${TARGET}`,
+        `(?:error|failed|unable|failure|could not|couldn't|cannot|can't)[\\s:]+(?:to |while |when |during )?(?:${REACH})\\b`,
+        "(?:the )?(?:fetch|request|navigation|page load|tool call|webfetch|connection)(?: to .{1,80})? (?:failed|was blocked|was refused|was denied|timed out|errored|returned (?:an? )?(?:error|http|status|[45]\\d\\d)|has been blocked)",
+        "(?:the )?(?:site|page|server|website|url|link)\\b.{0,60}(?:returned|responded with|gave|answered with) (?:an? )?(?:http |error |status |code )*(?:error|[45]\\d\\d)",
+        "(?:request|error|fetch|http)\\b.{0,20}(?:failed with )?status(?: code)?:? [45]\\d\\d",
+        "(?:typeerror: )?fetch failed|(?:net::)?err_[a-z_]+|(?:error: )?(?:get|read|connect)[a-z]* e(?:notfound|connrefused|connreset|timedout|ai_again)",
+        "(?:operation|request|navigation)? ?tim(?:ed|e) ?-?out\\b"
+      ),
+      goesWith: opens(
+        "(?:this|it|that) (?:may|might|could|is likely|is probably|appears|seems|is|usually|typically)\\b",
+        "(?:would|could|can|do) you\\b|(?:you|if you)\\b.*(?:paste|copy|share|try|visit|open|provide|browser|directly|url)|let me know|please\\b|(?:i can|i could|i'd) (?:help|try|still)|alternatively",
+        "(?:the )?(?:site|page|server|website|url|link|request|error|reason|status)\\b.*(?:block|bot|robots|login|sign|denied|refus|restrict|unavailable|403|404|401|429|50\\d|captcha|paywall)"
+      )
+    };
+    TOOL_MAX_CHARS = 800;
+    SHELL = {
+      says: opens(
+        "(?:please |you need to |you must )?(?:enable|turn on|activate) (?:javascript|js|cookies)\\b",
+        "(?:sorry, )?(?:this|our|the) (?:app|application|site|website|page)\\b.{0,60}(?:requires|needs|without|doesn't work|does not work|won't work)\\b.{0,20}(?:javascript|cookies)",
+        "(?:it (?:looks|seems) like |we've detected that )?(?:javascript|cookies) (?:is|are|must be|has been) (?:disabled|required|not enabled|enabled|turned off)",
+        "(?:we're sorry but )?\\S+ doesn't work properly without javascript",
+        "your browser (?:does not|doesn't) (?:support|accept|have) (?:javascript|cookies)"
+      ),
+      goesWith: opens("(?:please )?(?:enable|reload|refresh|wait|try|continue|click)\\b|loading|to continue|(?:\xA9|copyright)|if (?:you|this)\\b")
+    };
+    TITLE_SHARE = 8;
+    statusIn = (text) => Number(/(?<![\d.])(4\d\d|5\d\d)(?![\d.,]*\d)/.exec(text.slice(0, 600))?.[1] ?? 0);
+  }
+});
+
+// src/challenge-url.ts
+function challengeUrl(url) {
+  return challengeUrlVendor(url) ? "anti-bot challenge page" : void 0;
+}
+function challengeUrlVendor(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return void 0;
+  }
+  const target = `${u.pathname}${u.search}`;
+  if (GOOGLE_GATE.test(target) && GOOGLE_HOST.test(u.hostname)) return "google";
+  return CHALLENGE_URLS.find(([re]) => re.test(target))?.[1];
+}
+var CHALLENGE_URLS, GOOGLE_HOST, GOOGLE_GATE;
+var init_challenge_url = __esm({
+  "src/challenge-url.ts"() {
+    "use strict";
+    CHALLENGE_URLS = [
+      [/\/apology_objects?\//i, "akamai"],
+      // fda.gov and other Akamai-fronted sites: abuse-detection-apology.html
+      [/\/abuse[-_]detection\b/i, "generic"],
+      [/\/verify[-_]human\//i, "generic"],
+      // developer.apple.com/forums/verify-human/verify.html
+      [/\/cdn-cgi\/challenge-platform\//i, "cloudflare"],
+      [/[?&]__cf_chl_\w*=/i, "cloudflare"],
+      [/\/\.within\.website\/x\/cmd\/anubis\//i, "anubis"],
+      [/\/\.well-known\/sgcaptcha\b/i, "generic"],
+      // SiteGround
+      [/\/_incapsula_resource\b/i, "imperva"],
+      [/\/distil_r_(?:captcha|blocked)\b/i, "generic"],
+      // Distil
+      [/\/px\/captcha(?:-v\d+)?\//i, "perimeterx"],
+      // skyscanner.fr/sttc/px/captcha-v2/index.html
+      // A gate at the site's root; anywhere deeper (/wiki/CAPTCHA) it is a topic.
+      [/^\/(?:captcha|bot[-_]?check|are[-_]you[-_](?:a[-_])?(?:human|robot))(?:\/|\.html?\b|$|\?)/i, "generic"]
+    ];
+    GOOGLE_HOST = /(?:^|\.)google\.[a-z]{2,3}(?:\.[a-z]{2})?$/i;
+    GOOGLE_GATE = /^\/(?:sorry|sgsync)(?:\/|\?|$)/i;
+  }
+});
+
+// src/human-check.ts
+function challengeHeader(headers) {
+  for (const [name, value, by] of CHALLENGE_HEADERS) {
+    const got = headers.get(name)?.trim();
+    if (got && value.test(got)) return { by, signal: `${name}: ${got}` };
+  }
+  return void 0;
+}
+function scan(res) {
+  const html = (res.body ?? "").slice(0, SCAN_CHARS);
+  const scriptUrls = [];
+  const frameUrls2 = [];
+  const selectors = /* @__PURE__ */ new Set();
+  const inline = [];
+  let form = false;
+  const next = new RegExp(`<!--|${TAG_RE.source}`, "g");
+  const scriptEnd = /<\/script(?=[\s/>])/gi;
+  let openComment = false;
+  let openScript = false;
+  for (let m = next.exec(html); m; m = next.exec(html)) {
+    const tag = m[0];
+    if (tag === "<!--") {
+      const end = openComment ? -1 : html.indexOf("-->", m.index + 2);
+      if (end < 0) openComment = true;
+      else next.lastIndex = end + 3;
+      continue;
+    }
+    if (tag[1] === "/" || tag[1] === "!" || tag[1] === "?") continue;
+    const name = tagName(tag);
+    const attrs = htmlAttributes(tag);
+    if (name === "script" && !openScript) {
+      const from = next.lastIndex;
+      scriptEnd.lastIndex = from;
+      const end = scriptEnd.exec(html)?.index;
+      const src = attrs.get("src");
+      if (src) scriptUrls.push(src);
+      else if (!/json/i.test(attrs.get("type") ?? "")) {
+        const code = html.slice(from, end);
+        for (const [re, by, signal] of INLINE) if (re.test(code)) inline.push({ by, signal });
+      }
+      if (end === void 0) openScript = true;
+      else next.lastIndex = end;
+    } else if (name === "iframe") frameUrls2.push(attrs.get("src") ?? "");
+    else if (name === "textarea" || name === "input" && TYPED_INPUT.has((attrs.get("type") ?? "").toLowerCase())) form = true;
+    const id = attrs.get("id");
+    if (name === "script" && id === "anubis_challenge") inline.push({ by: "anubis", signal: "anubis_challenge" });
+    const classes = attrs.get("class");
+    if (!id && !classes) continue;
+    for (const s of CHALLENGE_SELECTORS) {
+      if (s[0] === "#" ? id === s.slice(1) : s[0] === "." && classes?.split(/\s+/).includes(s.slice(1))) selectors.add(s);
+    }
+  }
+  const title = decodeEntities(/<title[^<>]*>([^<]*)/i.exec(html)?.[1] ?? "").trim();
+  const shown = dropElements(html, HIDDEN_ELEMENTS);
+  const text = decodeEntities(shown.replace(TAG_RE, " ")).replace(/\s+/g, " ").trim();
+  const lines = () => `${title}
+${decodeEntities(shown.replace(/\s+/g, " ").replace(TAG_RE, (tag) => INLINE_TAGS.has(tagName(tag)) ? "" : "\n"))}`;
+  return {
+    sig: { url: res.url, title, text, frameUrls: frameUrls2.filter(Boolean), scriptUrls, selectors: [...selectors], status: res.status },
+    text,
+    lines,
+    inline,
+    form
+  };
+}
+function asksForAHuman(c) {
+  return c.blocking && !c.signals.every((s) => /^status \d+ with almost no text$|^Access Denied \+ Reference #$|^edgesuite\.net$/.test(s));
+}
+function provenByMarkup(signals) {
+  return signals.some((s) => !WORDED.test(s) && !TAGGED.test(s));
+}
+function detectHumanCheck(res) {
+  const found = (by, ...signals) => ({ by, finalUrl: res.url, status: res.status, signals });
+  if (res.challengedBy) return found(res.challengedBy.by, res.challengedBy.signal);
+  const parked = challengeUrlVendor(res.url);
+  if (parked) return found(parked, "challenge address");
+  const body = res.body ?? "";
+  if (!body.trim()) return void 0;
+  if (!/\bhtml\b/i.test(res.contentType ?? "") && !/^\s*<(?:!doctype|html|head|body|title|script)\b/i.test(body)) {
+    return res.contentType && !/^text\//i.test(res.contentType) ? void 0 : inText(body, () => body, res.status, found);
+  }
+  const page = scan(res);
+  const small = page.text.length < PAGE_TEXT;
+  if (small && page.inline.length) return found(page.inline[0].by, ...page.inline.map((x) => x.signal));
+  if (DENIED.test(page.text)) return void 0;
+  const c = classifyChallenge(page.sig);
+  const succeeded = res.status >= 200 && res.status < 300;
+  if (c && small && !page.form && asksForAHuman(c) && (!succeeded || provenByMarkup(c.signals) || isCheckSpeaking(page.lines()))) {
+    const loose = c.signals.every((s) => s === "/cdn-cgi/challenge-platform/" || / mentions "captcha"$/.test(s));
+    if (!loose) return found(c.kind, ...c.signals);
+  }
+  if (c && small && !page.form && asksTheVisitor(`${page.sig.title}
+${page.text}`) && (!succeeded || isCheckSpeaking(page.lines(), "a widget")))
+    return found(c.kind, ...c.signals);
+  return inText(page.text, page.lines, res.status, found, page.sig.title, page.form);
+}
+function inText(text, lines, status, found, title = "", form = false) {
+  const itself = () => status < 200 || status >= 300 || isCheckSpeaking(lines());
+  const template = challengePage(text) ?? challengePage(title);
+  if (template) return itself() ? found(/proof-of-work/.test(template) ? "anubis" : "generic", template) : void 0;
+  if (form) return void 0;
+  const junk = looksLikeJunkExtraction(text);
+  if (junk !== "anti-bot interstitial" || DENIED.test(text) || /\baccess denied\b/i.test(text) || !itself()) return void 0;
+  return found("generic", junk);
+}
+function humanCheckNote(lead, check) {
+  const who = check.by === "generic" ? "an anti-bot challenge" : `${/^[aeiou]/.test(check.by) ? "an" : "a"} ${check.by} challenge`;
+  return `${lead}: ${who} stands in front of the page. This is not the page's text, and asking again will not change it \u2014 read the page with your own web tools, or let a person open it.`;
+}
+var CHALLENGE_HEADERS, SCAN_CHARS, PAGE_TEXT, INLINE, GATE_PHRASE, asksTheVisitor, TYPED_INPUT, WORDED, TAGGED, DENIED;
+var init_human_check = __esm({
+  "src/human-check.ts"() {
+    "use strict";
+    init_challenge();
+    init_html();
+    init_entities();
+    init_junk();
+    init_stand_in();
+    init_challenge_url();
+    CHALLENGE_HEADERS = [
+      ["cf-mitigated", /^challenge$/i, "cloudflare"],
+      ["x-vercel-mitigated", /^challenge$/i, "vercel"],
+      ["x-amzn-waf-action", /^(?:challenge|captcha)$/i, "aws-waf"]
+    ];
+    SCAN_CHARS = 262144;
+    PAGE_TEXT = 1500;
+    INLINE = [
+      [/\b_cf_chl_opt\s*=/, "cloudflare", "_cf_chl_opt"],
+      [/\/cdn-cgi\/challenge-platform\/(?:h\/[a-z]\/)?orchestrate\//, "cloudflare", "challenge-platform orchestrate"],
+      [/\bcaptcha-delivery\.com\b/, "datadome", "captcha-delivery.com"],
+      [/\bgokuProps\s*=/, "aws-waf", "gokuProps"],
+      [/\/\.well-known\/vercel\/security\//, "vercel", "vercel security checkpoint"]
+    ];
+    GATE_PHRASE = /\b(?:verify(?:ing)?|confirm|prove) (?:that )?(?:you are|you're) (?:a )?human\b|\bverifying you are human\b|\bare you (?:a )?(?:human|robot)\b|\bchecking your browser\b|\bverif(?:iez|ier|ication) que vous etes (?:un )?humain\b|\bbestatigen sie, dass sie ein mensch sind\b|\bverifi(?:que|car|ca) que (?:usted )?(?:es|eres) (?:un )?humano\b|人間であることを(?:確認|検証)|请(?:验证|确认)您是真人|請(?:驗證|確認)您是(?:人類|真人)/i;
+    asksTheVisitor = (text) => GATE_PHRASE.test(text) || GATE_PHRASE.test(text.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), ""));
+    TYPED_INPUT = /* @__PURE__ */ new Set(["", "text", "email", "password", "search", "tel", "url", "number"]);
+    WORDED = /^title "| mentions "|^Press & Hold$|^Incapsula incident ID$|^edgesuite\.net$/;
+    TAGGED = /^\/cdn-cgi\/challenge-platform\/$| (?:script|cookie)$|^_Incapsula_Resource$/;
+    DENIED = /\bsorry, you have been blocked\b|\byou are unable to access\b/i;
+  }
+});
+
+// src/obstacle.ts
+function readObstacle(read3) {
+  if (read3.obstacle) return read3.obstacle;
+  if (read3.rateLimited && !read3.humanCheck) return void 0;
+  const { status, finalUrl } = read3;
+  const found = (kind, ...signals) => ({ kind, status, finalUrl, signals });
+  if (read3.humanCheck) {
+    const { by, signals } = read3.humanCheck;
+    return { ...found("check", ...signals), by };
+  }
+  if (status === 401) return found("sign-in", "status 401");
+  if (status === 402) return found("paywall", "status 402");
+  if (status === 404 || status === 410) return found("dead", `status ${status}`);
+  if (status >= 400 && status < 500 && !TRANSIENT.has(status)) return found("refused", `status ${status}`);
+  if (read3.paywalled) return found("paywall", "isAccessibleForFree: false");
+  return void 0;
+}
+function insteadOf(asked, read3) {
+  const [from, to] = [parsed2(asked), parsed2(read3.finalUrl)];
+  const found = standIn(read3.text, { title: read3.title, password: PASSWORD_FIELD.test(read3.html ?? ""), door: !!to && isDoor(to) });
+  return found?.kind === "sign-in" && from && isDoor(from) ? void 0 : found;
+}
+function signInPage(asked, res) {
+  const from = parsed2(asked);
+  const to = parsed2(res.url);
+  if (!from || !to || isDoor(from)) return void 0;
+  const refused = res.status >= 400 && res.status < 500 && res.status !== 404 && res.status !== 410 && !TRANSIENT.has(res.status);
+  const password = PASSWORD_FIELD.test(res.body ?? "");
+  const door = isDoor(to) || password && SIGN_IN_WORD.test(to.pathname) && !readsLong(res.body) && standIn(htmlToText(res.body), { password, door: true })?.kind === "sign-in";
+  const signals = [door ? "sign-in address" : "", password ? "password field" : ""].filter(Boolean);
+  const form = () => password && !readsLong(res.body ?? "");
+  if (door ? refused || SIGN_IN_HOST.test(to.hostname) || form() : refused && password)
+    return { kind: "sign-in", status: res.status, finalUrl: res.url, signals };
+  return void 0;
+}
+function wholeDoi(url) {
+  try {
+    const m = /\/doi\/(?:(?:abs|full|pdf|epdf|e?pub|book)\/)?(10\.\d{4,9}\/[^/]+)$/i.exec(new URL(url).pathname);
+    const doi = m && decodeURIComponent(m[1]);
+    return doi && !NEVER_REGISTERED.test(doi) && !/\.(?:e?pdf|full|abstract|short|html?)$/i.test(doi) ? doi : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function unknownDoi(url, opts = {}) {
+  const doi = wholeDoi(url);
+  if (!doi || opts.signal?.aborted) return void 0;
+  let missing = answers.get(doi);
+  if (missing === void 0) {
+    const ask = `https://doi.org/api/handles/${doi.split("/").map(encodeURIComponent).join("/")}?type=URL`;
+    if (opts.authorizeUrl && !await opts.authorizeUrl(ask).catch(() => false)) return void 0;
+    const res = await httpJson("GET", ask, void 0, { timeoutMs: REGISTRY_TIMEOUT_MS, retries: 0, userAgent: contactUa(), signal: opts.signal });
+    const code = res?.data?.responseCode;
+    if (code !== 1 && code !== 100) return void 0;
+    missing = code === 100;
+    if (answers.size >= KEPT) answers.clear();
+    answers.set(doi, missing);
+  }
+  return missing ? doi : void 0;
+}
+var TRANSIENT, paidNote, DOOR, SIGN_IN_PATH, SIGN_IN_WORD, SIGN_IN_HOST, PASSWORD_FIELD, SIGN_IN_PAGE_MAX, readsLong, parsed2, isDoor, signInNote, NEVER_REGISTERED, REGISTRY_TIMEOUT_MS, KEPT, answers;
+var init_obstacle = __esm({
+  "src/obstacle.ts"() {
+    "use strict";
+    init_fetch();
+    init_html();
+    init_stand_in();
+    TRANSIENT = /* @__PURE__ */ new Set([408, 425, 429]);
+    paidNote = (url) => `${url} declares itself paid content, so this text may be only the part shown before its paywall.`;
+    DOOR = "(?:log-?in|log-?on|sign-?in|sign-?on|sso|connexion|anmelden|idp|saml2?|oauth2?|authenticate|authorize)";
+    SIGN_IN_PATH = new RegExp(`/(?:[a-z0-9]{1,12}[-_.])?${DOOR}(?:[-_.](?:page|form|required|redirect|start|gate))?(?:\\.[a-z]{2,5})?(?:/|$)`, "i");
+    SIGN_IN_WORD = new RegExp(`[/_.-]${DOOR}(?:[/_.-]|$)`, "i");
+    SIGN_IN_HOST = /^(?:accounts|auth|cas|idp|login|signin|sso)\./i;
+    PASSWORD_FIELD = /<input\b[^<>]*\btype\s*=\s*["']?password\b/i;
+    SIGN_IN_PAGE_MAX = 5e3;
+    readsLong = (html) => html.length > SIGN_IN_PAGE_MAX && collapsedLength(dropElements(html, METADATA_HIDDEN), 0, void 0, true) > SIGN_IN_PAGE_MAX;
+    parsed2 = (u) => {
+      try {
+        return new URL(u);
+      } catch {
+        return void 0;
+      }
+    };
+    isDoor = (u) => SIGN_IN_HOST.test(u.hostname) || SIGN_IN_PATH.test(u.pathname);
+    signInNote = (asked, finalUrl) => `${asked} led to a sign-in page (${finalUrl}): this is that page's text, not the one asked for.`;
+    NEVER_REGISTERED = /^10\.5555\//;
+    REGISTRY_TIMEOUT_MS = 5e3;
+    KEPT = 500;
+    answers = /* @__PURE__ */ new Map();
+  }
+});
+
+// src/host-page.ts
+function capBytes(text, max) {
+  if (text.length * 3 <= max || Buffer.byteLength(text) <= max) return { text, cut: false };
+  const bytes = Buffer.from(text).subarray(0, max);
+  return { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes, { stream: true }), cut: true };
+}
+function providedNote(url, p, finalUrl = url) {
+  const elsewhere = domainOf(finalUrl) === domainOf(url) ? "" : ` It came from another site, ${finalUrl}: check that it is the page asked for.`;
+  return `The text of ${url} was supplied by ${p.by}, not fetched by this engine${p.relayed ? "; a model relayed it, so confirm what you cite" : ""}.${elsewhere}`;
+}
+function readHostPage(page, opts = {}) {
+  const refuse2 = (note) => ({ text: "", finalUrl: page.url, status: 0, note });
+  const http2 = (u) => {
+    try {
+      return !!u && /^https?:$/.test(new URL(u).protocol);
+    } catch {
+      return false;
+    }
+  };
+  if (!http2(page.url)) return refuse2(`Not an http(s) URL: ${page.url}.`);
+  const finalUrl = http2(page.finalUrl) ? page.finalUrl : page.url;
+  const by = page.by.replace(/\s+/g, " ").trim().slice(0, 80) || "the host";
+  const provided = { by, ...page.relayed ? { relayed: true } : {}, url: page.url };
+  const max = opts.maxBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const { text: raw, cut: cut2 } = capBytes(page.text, max);
+  if (!raw.trim()) return refuse2(`${by} supplied no text for ${page.url}.`);
+  const type = page.contentType ?? (HTML_START.test(raw) ? "text/html" : "text/plain");
+  const check = detectHumanCheck({ url: finalUrl, status: 200, body: raw, contentType: type });
+  const stoppedBy = (humanCheck) => {
+    const stopped = { finalUrl, status: 200, humanCheck };
+    return { text: "", ...stopped, obstacle: readObstacle(stopped), note: humanCheckNote(`${by} was stopped too at ${finalUrl}`, humanCheck) };
+  };
+  if (check) return stoppedBy(check);
+  const door = signInPage(page.url, { url: finalUrl, status: 200, body: type === "text/html" ? raw : "" });
+  if (door) return { text: "", finalUrl, status: 200, obstacle: door, note: `${by} was led to a sign-in page (${finalUrl}), not to ${page.url}.` };
+  const clean3 = raw.split("\0").join("");
+  const read3 = type === "text/html" ? extractFromHtml(clean3, finalUrl, opts) : { text: type === "text/markdown" ? firecrawlText(clean3, opts.format) : dropTagCharacters(trimBlankLines(clean3)), consentDropped: 0 };
+  if (!read3.text.trim()) return refuse2(`What ${by} supplied for ${page.url} holds no text.`);
+  const title = dropTagCharacters(page.title ?? "").replace(/\s+/g, " ").trim() || ("title" in read3 ? read3.title : void 0);
+  if (isCheckSpeaking(read3.text)) return stoppedBy({ by: "generic", finalUrl, status: 200, signals: ["the text of a human check, and nothing else"] });
+  const other = insteadOf(page.url, { finalUrl, text: read3.text, title, ...type === "text/html" ? { html: clean3 } : {} });
+  if (other) {
+    const status = other.status || (other.kind === "sign-in" ? 200 : 0);
+    const note = `${by} did not bring ${page.url}: what it supplied is ${other.what}.`;
+    return {
+      text: "",
+      finalUrl,
+      status,
+      note,
+      ...other.kind ? { obstacle: { kind: other.kind, status, finalUrl, signals: [`supplied text is ${other.what}`] } } : {}
+    };
+  }
+  if (type === "text/html") provided.extracted = opts.fullPage ? "page" : "article";
+  const paid = "paywalled" in read3 && read3.paywalled;
+  return {
+    ...read3,
+    ...title ? { title } : {},
+    finalUrl,
+    status: 200,
+    provided,
+    ...paid ? { obstacle: readObstacle({ status: 200, finalUrl, paywalled: true }) } : {},
+    note: [
+      providedNote(page.url, provided, finalUrl),
+      cut2 ? `Only its first ${max} bytes were kept.` : "",
+      paid ? paidNote(page.url) : "",
+      hiddenNote("hiddenDropped" in read3 ? read3.hiddenDropped : void 0)
+    ].filter(Boolean).join(" "),
+    ...cut2 ? { truncated: true } : {}
+  };
+}
+var HTML_START;
+var init_host_page = __esm({
+  "src/host-page.ts"() {
+    "use strict";
+    init_fetch();
+    init_human_check();
+    init_html();
+    init_obstacle();
+    init_shared();
+    init_stand_in();
+    init_trim();
+    init_url();
+    HTML_START = /^\s*<(?:!doctype\s+html\b|html\b|head\b|body\b|article\b|main\b)/i;
+  }
+});
+
 // src/cache.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as readFileSync10, readdirSync as readdirSync7, rmSync as rmSync6, statSync as statSync7 } from "fs";
-import { createHash as createHash3 } from "crypto";
-import { join as join14 } from "path";
+import { existsSync as existsSync9, mkdirSync as mkdirSync6, readFileSync as readFileSync11, readdirSync as readdirSync8, rmSync as rmSync6, statSync as statSync7 } from "fs";
+import { createHash as createHash4 } from "crypto";
+import { join as join15 } from "path";
 function cacheDir() {
   return namedCacheDir() ?? userTmpDir("cache");
 }
 function cachePath(url, acceptLanguage = "", extractor = "native", variant = "") {
-  const canon = canonicalizeUrl(url);
+  const canon = canonicalizeUrl(url) + (extractor === "browser" ? ROUTE.exec(url.trim())?.[1] ?? "" : "");
   const domain = domainOf(url).replace(/[^a-z0-9.-]/gi, "_") || "url";
   const ns = extractor === "browser" ? "browser\0no-overlays" : extractor === "firecrawl" ? "firecrawl\0shaped" : extractor;
   const key = `${canon}\0${acceptLanguage}\0${ns}${variant ? `\0${variant}` : ""}`;
-  return join14(cacheDir(), `${domain}-${fnv1a64(key).toString(16)}.json`);
+  return join15(cacheDir(), `${domain}-${fnv1a64(key).toString(16)}.json`);
 }
 function variantOf(opts) {
   const read3 = opts.fullPage ? "full" : opts.stripConsent ? "consent" : "";
@@ -8512,14 +10366,15 @@ async function currentExtractor(opts, url) {
 }
 function variantKey(ns, variant) {
   if (ns === "native" || ns === "browser") return variant;
-  if (ns === "firecrawl") return MARKDOWN_VARIANTS.includes(variant) ? "md" : "";
+  if (ns === HOST_CACHE_NS && (variant === "full" || variant === "full-md")) return variant;
+  if (ns === "firecrawl" || ns === HOST_CACHE_NS) return MARKDOWN_VARIANTS.includes(variant) ? "md" : "";
   return "";
 }
 function namespaceFor(result, predicted) {
   if (predicted === VIDEO_CACHE_NS && result.documentType !== "video") return result.extractor ?? "native";
   return result.documentType ?? (predicted === PDF_CACHE_NS || predicted === DOC_CACHE_NS || predicted === VIDEO_CACHE_NS ? predicted : result.extractor ?? "native");
 }
-function readAnyNamespace(read3, namespaces = WRITTEN_NAMESPACES, variants = PLAIN) {
+function readAnyNamespace(read3, namespaces = WRITTEN_NAMESPACES, variants = PLAIN2) {
   const found = [];
   for (const ns of namespaces) {
     for (const variant of new Set(variants.map((v) => variantKey(ns, v)))) {
@@ -8545,15 +10400,6 @@ function ttlMs() {
     return Number.isFinite(h) ? Math.round(Math.max(0, h) * 36e5) : fallback;
   }
   return envInt("CACHE_TTL_MS", fallback);
-}
-function setCacheMode(next) {
-  mode = { ...mode, ...next };
-}
-function cacheMode() {
-  return { ...mode };
-}
-function resetCacheMode() {
-  mode = { refresh: false, offline: false };
 }
 function isCacheFresh(entry, now = Date.now()) {
   return typeof entry.cachedAt === "number" && now - entry.cachedAt < ttlMs();
@@ -8594,7 +10440,7 @@ function readCacheMeta(url, acceptLanguage, extractor, variant) {
   const { meta, body } = entryPaths(url, acceptLanguage, extractor, variant);
   if (!existsSync9(meta)) return void 0;
   try {
-    const entry = JSON.parse(readFileSync10(meta, "utf8"));
+    const entry = JSON.parse(readFileSync11(meta, "utf8"));
     return typeof entry.cachedAt === "number" ? { entry, body } : void 0;
   } catch {
     return void 0;
@@ -8602,7 +10448,7 @@ function readCacheMeta(url, acceptLanguage, extractor, variant) {
 }
 function readCacheBody({ entry, body }) {
   try {
-    const text = existsSync9(body) ? readFileSync10(body, "utf8") : entry.text;
+    const text = existsSync9(body) ? readFileSync11(body, "utf8") : entry.text;
     if (!text?.trim()) return void 0;
     const { bodyHash, ...rest } = entry;
     if (bodyHash !== void 0 && bodyHash !== hashBody(text)) return void 0;
@@ -8618,7 +10464,7 @@ function writeCache(url, res, now, acceptLanguage = "", extractor = "native", va
   const write = () => {
     if (!entryDir(true)) return;
     writeFileAtomic(body, text ?? "");
-    writeFileAtomic(meta, JSON.stringify({ ...rest, cachedAt: now, bodyHash: hashBody(text ?? "") }));
+    writeFileAtomic(meta, JSON.stringify({ ...shownRead(rest), cachedAt: now, bodyHash: hashBody(text ?? "") }));
   };
   try {
     write();
@@ -8632,7 +10478,7 @@ function writeCache(url, res, now, acceptLanguage = "", extractor = "native", va
 }
 function ensureDir2(dir) {
   if (ensured.has(dir)) return;
-  mkdirSync5(dir, { recursive: true });
+  mkdirSync6(dir, { recursive: true });
   ensured.add(dir);
 }
 function openCacheDir(create) {
@@ -8655,14 +10501,22 @@ function touchCache(url, entry, now, acceptLanguage = "", extractor = "native", 
   writeCache(url, entry, now, acceptLanguage, extractor, variant);
 }
 async function cachedFetchAndExtract(url, opts = {}, enabled = false, now = Date.now()) {
-  const { refresh, offline } = mode;
+  const { refresh, offline } = cacheMode();
   if (!enabled && !offline) return fetchAndExtract(url, opts);
   const lang = opts.acceptLanguage ?? "";
   const variant = variantOf(opts);
-  const served = (entry, note) => {
+  const served = (stored, note) => {
+    const entry = readFrom(url, stored);
     countFetch(Buffer.byteLength(entry.text), true);
     const { note: _stored, browserTried: _tried, firecrawlTried: _rescued, ...rest } = entry;
-    const about = note ?? (entry.truncated ? `The cached text of ${url} is a prefix: the page overran the response size cap.` : void 0);
+    const about = [
+      note,
+      entry.provided && providedNote(url, entry.provided, entry.finalUrl),
+      opts.fullPage && entry.provided?.extracted === "article" && "It is the article alone, not the whole page asked for.",
+      entry.truncated && `The cached text of ${url} is a prefix: the page overran the response size cap.`,
+      entry.paywalled && paidNote(url),
+      hiddenNote(entry.hiddenDropped)
+    ].filter(Boolean).join(" ");
     return { ...rest, cached: true, ...about ? { note: about } : {} };
   };
   if (offline) {
@@ -8683,7 +10537,10 @@ async function cachedFetchAndExtract(url, opts = {}, enabled = false, now = Date
   };
   const hit = refresh ? void 0 : lookup(url, lang, ns, variant, fallback, rescue);
   if (hit && isCacheFresh(hit, now)) return served(hit);
+  const given = refresh ? void 0 : cacheReader(url, lang).entry(HOST_CACHE_NS, variant);
+  if (given && isCacheFresh(given, now) && given.cachedAt > (hit?.cachedAt ?? 0)) return served(given);
   let res;
+  const isPage = (r) => !!r.text?.trim() && r.obstacle?.kind !== "sign-in";
   const revalidate = hit ? revalidationHeaders(hit) : {};
   if (hit && Object.keys(revalidate).length) {
     const probe = await fetchAndExtract(url, { ...opts, headers: revalidate });
@@ -8692,21 +10549,35 @@ async function cachedFetchAndExtract(url, opts = {}, enabled = false, now = Date
       touchCache(url, renewed, now, lang, namespaceFor(hit, ns), variant);
       return served(renewed);
     }
-    if (probe.text?.trim()) {
+    if (isPage(probe)) {
       store(probe);
       return probe;
     }
-    if (probe.status !== 412 && !(probe.status >= 200 && probe.status < 300)) res = probe;
+    if (probe.humanCheck || probe.text?.trim() || probe.status !== 412 && !(probe.status >= 200 && probe.status < 300)) res = probe;
   }
   const unconditional = res === void 0;
   res ??= await fetchAndExtract(url, opts);
-  if (res.text?.trim()) {
+  if (isPage(res)) {
     store(res, unconditional);
     return res;
   }
   const stale = hit ?? readAnyCopy(url, lang, variant);
-  if (stale) return served(stale, `${url} returned ${res.status || "no response"}; served the cached copy from ${new Date(stale.cachedAt).toISOString()}.`);
+  const got = res.text?.trim() ? "led to a sign-in page" : `returned ${res.status || "no response"}`;
+  if (stale) return served(stale, `${url} ${got}; served the cached copy from ${new Date(stale.cachedAt).toISOString()}.`);
   return res;
+}
+function storeHostPage(url, read3, opts = {}) {
+  if (!read3.text.trim() || !read3.provided || isNoWrite()) return false;
+  const page = (u) => canonicalizeUrl(u).replace(/^http:/, "https:");
+  if (![read3.provided.url, read3.finalUrl].some((u) => u && page(u) === page(url))) return false;
+  if (isCheckSpeaking(read3.text) || insteadOf(url, read3)) return false;
+  const lang = opts.acceptLanguage ?? "";
+  const { extracted } = read3.provided;
+  const [article, whole2] = [false, true].map((fullPage) => variantOf({ fullPage, format: opts.format }));
+  const stored = (variant) => cacheReader(url, lang).entry(HOST_CACHE_NS, variant)?.provided;
+  const variants = extracted ? [extracted === "page" ? whole2 : article] : stored(whole2)?.extracted === "page" ? [article] : [article, whole2];
+  for (const variant of variants) writeCache(url, read3, opts.now ?? Date.now(), lang, HOST_CACHE_NS, variant);
+  return stored(variants[0]) !== void 0;
 }
 function lookup(url, acceptLanguage, ns, variant, browserFallback = false, rescue = false) {
   const read3 = cacheReader(url, acceptLanguage);
@@ -8739,7 +10610,7 @@ function ownFile(name) {
 }
 function readEntryMeta(abs) {
   try {
-    const entry = JSON.parse(readFileSync10(abs, "utf8"));
+    const entry = JSON.parse(readFileSync11(abs, "utf8"));
     return entry && typeof entry.cachedAt === "number" && typeof entry.finalUrl === "string" ? entry : void 0;
   } catch {
     return void 0;
@@ -8760,10 +10631,10 @@ function cacheStats(now = Date.now()) {
   if (!existsSync9(dir)) return out;
   let oldest = Number.POSITIVE_INFINITY;
   let newest = 0;
-  for (const name of readdirSync7(dir)) {
+  for (const name of readdirSync8(dir)) {
     const own = ownFile(name);
     if (!own) continue;
-    const abs = join14(dir, name);
+    const abs = join15(dir, name);
     if (own.kind !== "json") {
       out.bytes += sizeOf(abs);
       continue;
@@ -8786,11 +10657,11 @@ function cacheStats(now = Date.now()) {
 function cacheClean(all = false, now = Date.now()) {
   const dir = cacheDir();
   if (isNoWrite() || !openCacheDir(false).dir || !existsSync9(dir)) return 0;
-  const names = readdirSync7(dir);
+  const names = readdirSync8(dir);
   const present = new Set(names);
   const remove = (name) => {
     try {
-      rmSync6(join14(dir, name), { force: true });
+      rmSync6(join15(dir, name), { force: true });
       return true;
     } catch {
       return false;
@@ -8798,7 +10669,7 @@ function cacheClean(all = false, now = Date.now()) {
   };
   const abandoned = (name) => {
     try {
-      return all || now - statSync7(join14(dir, name)).mtimeMs > ORPHAN_GRACE_MS;
+      return all || now - statSync7(join15(dir, name)).mtimeMs > ORPHAN_GRACE_MS;
     } catch {
       return false;
     }
@@ -8808,7 +10679,7 @@ function cacheClean(all = false, now = Date.now()) {
     const own = ownFile(name);
     if (!own) continue;
     if (own.kind === "json") {
-      const entry = readEntryMeta(join14(dir, name));
+      const entry = readEntryMeta(join15(dir, name));
       if (!entry || !all && isCacheFresh(entry, now) || !remove(name)) continue;
       remove(`${own.stem}.body`);
       removed++;
@@ -8818,33 +10689,41 @@ function cacheClean(all = false, now = Date.now()) {
   }
   return removed;
 }
-var DEFAULT_TTL_MS, namedCacheDir, TEXT_VARIANTS, MARKDOWN_VARIANTS, PLAIN, sameFormat, PDF_CACHE_NS, DOC_CACHE_NS, VIDEO_CACHE_NS, DOCUMENT_NAMESPACES, WRITTEN_NAMESPACES, mode, hashBody, ensured, announced, wouldRescue, wouldRender, WRITER_TMP, ORPHAN_GRACE_MS;
+var DEFAULT_TTL_MS, namedCacheDir, ROUTE, TEXT_VARIANTS, MARKDOWN_VARIANTS, PLAIN2, sameFormat, PDF_CACHE_NS, DOC_CACHE_NS, VIDEO_CACHE_NS, HOST_CACHE_NS, DOCUMENT_NAMESPACES, WRITTEN_NAMESPACES, hashBody, ensured, announced, wouldRescue, wouldRender, WRITER_TMP, ORPHAN_GRACE_MS;
 var init_cache = __esm({
   "src/cache.ts"() {
     "use strict";
+    init_cache_mode();
     init_fetch();
     init_doc();
     init_video();
     init_firecrawl();
+    init_host_page();
+    init_html();
+    init_obstacle();
+    init_stand_in();
     init_url();
     init_no_write();
     init_private_dir();
+    init_redact();
     init_brand();
     init_mode();
     init_junk();
+    init_cache_mode();
     DEFAULT_TTL_MS = 24 * 60 * 60 * 1e3;
     namedCacheDir = () => env("CACHE_DIR") ?? brand().cacheDir;
+    ROUTE = /^[^#]*(#(?:[!/]|(?!:~:)[^=&#]+=).*)$/s;
     TEXT_VARIANTS = ["", "consent", "full"];
     MARKDOWN_VARIANTS = ["md", "consent-md", "full-md"];
-    PLAIN = [""];
+    PLAIN2 = [""];
     sameFormat = (variant) => MARKDOWN_VARIANTS.includes(variant) ? MARKDOWN_VARIANTS : TEXT_VARIANTS;
     PDF_CACHE_NS = "pdf";
     DOC_CACHE_NS = "doc";
     VIDEO_CACHE_NS = "video";
+    HOST_CACHE_NS = "host";
     DOCUMENT_NAMESPACES = [PDF_CACHE_NS, DOC_CACHE_NS, VIDEO_CACHE_NS, "pdf-inspector", "pdftotext", "anydoc", "ocr"];
-    WRITTEN_NAMESPACES = ["native", "firecrawl", "browser", ...DOCUMENT_NAMESPACES];
-    mode = { refresh: false, offline: false };
-    hashBody = (text) => createHash3("sha256").update(text).digest("hex").slice(0, 16);
+    WRITTEN_NAMESPACES = ["native", "firecrawl", "browser", ...DOCUMENT_NAMESPACES, HOST_CACHE_NS];
+    hashBody = (text) => createHash4("sha256").update(text).digest("hex").slice(0, 16);
     ensured = /* @__PURE__ */ new Set();
     announced = /* @__PURE__ */ new Set();
     wouldRescue = (entry) => !entry.firecrawlTried && !entry.documentType && (entry.extractor ?? "native") === "native" && readFellShort(entry) !== void 0;
@@ -8870,30 +10749,30 @@ var init_firecrawl_pins = __esm({
 // src/stack.ts
 import { spawn as spawn4, spawnSync as spawnSync3 } from "child_process";
 import {
-  accessSync as accessSync2,
+  accessSync as accessSync3,
   closeSync as closeSync2,
-  constants as constants2,
+  constants as constants4,
   existsSync as existsSync10,
-  lstatSync as lstatSync3,
-  mkdirSync as mkdirSync6,
+  lstatSync as lstatSync5,
+  mkdirSync as mkdirSync7,
   openSync as openSync2,
-  readFileSync as readFileSync11,
+  readFileSync as readFileSync12,
   realpathSync as realpathSync2,
   rmSync as rmSync7,
   statSync as statSync8,
-  writeFileSync as writeFileSync6
+  writeFileSync as writeFileSync8
 } from "fs";
 import { homedir as homedir3 } from "os";
-import { delimiter, dirname as dirname3, join as join15, resolve as resolve5, sep as sep2 } from "path";
+import { delimiter, dirname as dirname3, join as join16, resolve as resolve5, sep as sep2 } from "path";
 function renderAsset(template) {
   return template.replaceAll("{{CLI}}", brand().cli);
 }
 function composeAssets() {
-  const base3 = join15(cacheDir(), "compose");
+  const base3 = join16(cacheDir(), "compose");
   return [
-    { path: join15(base3, "docker-compose.yml"), content: renderAsset(COMPOSE_YAML) },
-    { path: join15(base3, "docker", "searxng", "settings.yml"), content: renderAsset(SEARXNG_SETTINGS_YAML) },
-    { path: join15(base3, "docker", "firecrawl", "firecrawl.env"), content: renderAsset(FIRECRAWL_ENV) }
+    { path: join16(base3, "docker-compose.yml"), content: renderAsset(COMPOSE_YAML) },
+    { path: join16(base3, "docker", "searxng", "settings.yml"), content: renderAsset(SEARXNG_SETTINGS_YAML) },
+    { path: join16(base3, "docker", "firecrawl", "firecrawl.env"), content: renderAsset(FIRECRAWL_ENV) }
   ];
 }
 function ensureComposeMaterialized() {
@@ -8909,7 +10788,7 @@ function untrustedStack() {
     let body;
     let unreadable = false;
     try {
-      body = readFileSync11(a.path, "utf8");
+      body = readFileSync12(a.path, "utf8");
     } catch (e) {
       unreadable = e.code === "EACCES";
     }
@@ -8929,7 +10808,7 @@ function untrustedStack() {
   }
   for (const p of [top, ...paths]) {
     try {
-      const st = p === top && chosen ? statSync8(p) : lstatSync3(p);
+      const st = p === top && chosen ? statSync8(p) : lstatSync5(p);
       if (st.isSymbolicLink()) return `${p} is a symbolic link`;
       if (st.uid !== uid) return hint(p, `${p} belongs to another user`);
       if (st.mode & 2 && !(st.isDirectory() && st.mode & 512)) return `${p} is writable by anyone`;
@@ -8941,9 +10820,9 @@ function untrustedStack() {
 }
 function writeIfChanged(path, content) {
   try {
-    if (existsSync10(path) && readFileSync11(path, "utf8") === content) return;
-    mkdirSync6(dirname3(path), { recursive: true, mode: 448 });
-    writeFileSync6(path, content);
+    if (existsSync10(path) && readFileSync12(path, "utf8") === content) return;
+    mkdirSync7(dirname3(path), { recursive: true, mode: 448 });
+    writeFileSync8(path, content);
   } catch {
   }
 }
@@ -8998,6 +10877,9 @@ function stackControl(service, action, deps = {}) {
   if (action !== "up" && action !== "down" && action !== "status") {
     return { message: `${tag}: unknown action "${action}" (use: up | down | status)`, code: 1 };
   }
+  if (action === "up" && cacheMode().offline) {
+    return { message: `${tag}: not started: offline. \`up\` pulls images and models, and what it starts answers from the web.`, code: 1 };
+  }
   if (names.length === 1 && names[0] === "firecrawl") {
     const engine = firecrawlStackEngine({ ...deps, has });
     if (typeof engine !== "string") return { message: `${tag}: ${engine.error}`, code: 1 };
@@ -9024,18 +10906,28 @@ ${why}` : ""}`,
     };
   }
   const profiles = spec.profiles.flatMap((p) => ["--profile", p]);
+  const pluginMissing = () => run("docker", ["compose", "version"], { timeoutMs: DAEMON_PROBE_TIMEOUT_MS, capture: true }).ok ? void 0 : {
+    message: `${tag}: docker is running but its Compose plugin is not installed (\`docker compose version\` fails) \u2014 install Docker Compose v2 (https://docs.docker.com/compose/install/) and retry. The stack is optional \u2014 everything it provides degrades to a note.`,
+    code: 1
+  };
   if (action === "down") {
     const r = run("docker", ["compose", "-f", file, ...profiles, "down"], { timeoutMs: DOWN_TIMEOUT_MS, capture: true });
+    const missing = r.ok ? void 0 : pluginMissing();
+    if (missing) return missing;
     return { message: r.ok ? `${tag}: stopped.` : `${tag}: down failed.
 ${r.stderr}`, code: r.ok ? 0 : 1 };
   }
   if (action === "status") {
     const r = run("docker", ["compose", "-f", file, ...profiles, "ps"], { timeoutMs: PS_TIMEOUT_MS, capture: true });
+    const missing = r.ok ? void 0 : pluginMissing();
+    if (missing) return missing;
     return { message: r.ok ? r.stdout.trim() || `${tag}: no services running.` : `${tag}: status failed.
 ${r.stderr}`, code: r.ok ? 0 : 1 };
   }
   const pulled = run("docker", ["compose", "-f", file, ...profiles, "pull"], { timeoutMs: pullTimeoutMs() });
   if (!pulled.ok) {
+    const missing = pulled.timedOut ? void 0 : pluginMissing();
+    if (missing) return missing;
     const why = pulled.timedOut ? ` after ${pullTimeoutMs()}ms (the images are large \u2014 raise ${envName("DOCKER_PULL_TIMEOUT_MS")})` : " \u2014 docker's output above says why";
     return { message: `${tag}: pulling the images failed${why}.${pulled.stderr ? `
 ${pulled.stderr}` : ""}`, code: 1 };
@@ -9051,14 +10943,14 @@ ${up.stderr}` : ""}`, code: 1 };
   return { message: [`${tag}: ${spec.summary}`, ...spec.postUp?.(file, run) ?? []].join("\n"), code: 0 };
 }
 function localFiles() {
-  const dir = join15(cacheDir(), "firecrawl-local");
+  const dir = join16(cacheDir(), "firecrawl-local");
   return {
     dir,
-    pid: join15(dir, "serve.pid"),
-    log: join15(dir, "serve.log"),
-    updateLock: join15(dir, "update.lock"),
-    updateState: join15(dir, "update.json"),
-    updateLog: join15(dir, "update.log")
+    pid: join16(dir, "serve.pid"),
+    log: join16(dir, "serve.log"),
+    updateLock: join16(dir, "update.lock"),
+    updateState: join16(dir, "update.json"),
+    updateLog: join16(dir, "update.log")
   };
 }
 function firecrawlStackEngine(deps = {}) {
@@ -9077,7 +10969,7 @@ function firecrawlLocalAutoStarted(deps = {}) {
 function readPidFile(path) {
   let raw;
   try {
-    raw = readFileSync11(path, "utf8");
+    raw = readFileSync12(path, "utf8");
   } catch {
     return void 0;
   }
@@ -9152,7 +11044,7 @@ function localControl(action, tag, deps) {
   const before = probe(`${LOCAL_BASE}/health`, 0);
   if (before) return heldBy(before) ?? { message: `${tag}: already up \u2014 ${localLine(versionOf(before))}.`, code: 0 };
   try {
-    mkdirSync6(files.dir, { recursive: true, mode: 448 });
+    mkdirSync7(files.dir, { recursive: true, mode: 448 });
   } catch {
   }
   const started = (deps.spawnDetached ?? defaultSpawnDetached)(LOCAL_BIN, ["serve", "--port", String(LOCAL_PORT)], {
@@ -9161,7 +11053,7 @@ function localControl(action, tag, deps) {
   });
   if (!started.pid) return { message: `${tag}: could not start firecrawl-local${started.error ? ` \u2014 ${started.error}` : ""}.`, code: 1 };
   try {
-    writeFileSync6(files.pid, `${started.pid}
+    writeFileSync8(files.pid, `${started.pid}
 `, { mode: 384 });
   } catch {
   }
@@ -9236,7 +11128,7 @@ async function startLocalOnce(deps, opts) {
   if (!has(LOCAL_BIN)) return { answered: false, why: `${LOCAL_BIN} is not on PATH` };
   if (await health(url)) return { answered: true };
   try {
-    mkdirSync6(files.dir, { recursive: true, mode: 448 });
+    mkdirSync7(files.dir, { recursive: true, mode: 448 });
   } catch {
   }
   const claim = claimStart(files.pid, commandOf);
@@ -9259,7 +11151,7 @@ async function startLocalOnce(deps, opts) {
   const pid = started.pid;
   if (claim === "ours") {
     try {
-      writeFileSync6(files.pid, `${pid}
+      writeFileSync8(files.pid, `${pid}
 ${opts.auto ? "auto\n" : ""}`, { mode: 384 });
     } catch {
     }
@@ -9290,7 +11182,7 @@ function claimStart(path, commandOf) {
 }
 function isEmptyFile(path) {
   try {
-    return readFileSync11(path, "utf8").trim() === "";
+    return readFileSync12(path, "utf8").trim() === "";
   } catch {
     return false;
   }
@@ -9334,7 +11226,7 @@ function installCommand() {
   return `cargo install ${LOCAL_BIN} --version ${FIRECRAWL_LOCAL_VERSION} --locked`;
 }
 function cargoBinDir() {
-  const root = process.env.CARGO_INSTALL_ROOT?.trim() || process.env.CARGO_HOME?.trim() || join15(homedir3(), ".cargo");
+  const root = process.env.CARGO_INSTALL_ROOT?.trim() || process.env.CARGO_HOME?.trim() || join16(homedir3(), ".cargo");
   return resolve5(root, "bin");
 }
 function updateFacts(deps) {
@@ -9364,7 +11256,7 @@ function updateFacts(deps) {
 }
 function readUpdateAttempt(path) {
   try {
-    const o = JSON.parse(readFileSync11(path, "utf8"));
+    const o = JSON.parse(readFileSync12(path, "utf8"));
     if (typeof o.version !== "string" || typeof o.at !== "number") return void 0;
     return { version: o.version, at: o.at, ...typeof o.ok === "boolean" ? { ok: o.ok } : {} };
   } catch {
@@ -9373,7 +11265,7 @@ function readUpdateAttempt(path) {
 }
 function writeUpdateAttempt(path, attempt) {
   try {
-    writeFileSync6(path, `${JSON.stringify(attempt)}
+    writeFileSync8(path, `${JSON.stringify(attempt)}
 `, { mode: 384 });
   } catch {
   }
@@ -9402,7 +11294,7 @@ function updateLocalInBackground(deps) {
   const recent = (a) => a?.version === facts.validated && Date.now() - a.at < UPDATE_RETRY_MS;
   if (recent(readUpdateAttempt(files.updateState))) return { started: false, why: `${facts.validated} was tried in the last 24 h` };
   try {
-    mkdirSync6(files.dir, { recursive: true, mode: 448 });
+    mkdirSync7(files.dir, { recursive: true, mode: 448 });
   } catch {
   }
   if (!claimUpdate(files.updateLock)) return { started: false, why: "another install holds the claim" };
@@ -9425,6 +11317,7 @@ function updateLocalInBackground(deps) {
   return { started: true, why: `${installCommand()} (pid ${started.pid}), log ${files.updateLog}` };
 }
 function keepFirecrawlLocalCurrent(deps = {}) {
+  if (cacheMode().offline) return Promise.resolve({ why: "offline" });
   const setting = firecrawlAutoupdateSetting();
   if (!setting.enabled) return Promise.resolve({ why: `auto-update is off (${setting.why})` });
   if (upkeepAttempt && Date.now() - upkeepAttempt.at < UPKEEP_RETRY_MS) return upkeepAttempt.result;
@@ -9527,10 +11420,10 @@ function defaultWhich(cmd) {
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!dir) continue;
     for (const ext of exts) {
-      const p = join15(dir, cmd + ext);
+      const p = join16(dir, cmd + ext);
       try {
         if (!statSync8(p).isFile()) continue;
-        if (!win) accessSync2(p, constants2.X_OK);
+        if (!win) accessSync3(p, constants4.X_OK);
         return p;
       } catch {
       }
@@ -9569,7 +11462,7 @@ function defaultAlive(pid) {
 }
 function logTail(path, lines = 5) {
   try {
-    return readFileSync11(path, "utf8").trimEnd().split("\n").slice(-lines).map((l) => `  ${l}`).join("\n");
+    return readFileSync12(path, "utf8").trimEnd().split("\n").slice(-lines).map((l) => `  ${l}`).join("\n");
   } catch {
     return "";
   }
@@ -9625,6 +11518,7 @@ var init_stack = __esm({
     "use strict";
     init_brand();
     init_cache();
+    init_cache_mode();
     init_firecrawl();
     init_firecrawl_pins();
     COMPOSE_YAML = `# Optional, fully-local, no-API-key stack for a semantic mode, web
@@ -10039,13 +11933,14 @@ function engineFromHealth(body) {
   return { kind: "firecrawl-local", ...typeof o.version === "string" && o.version ? { version: o.version } : {} };
 }
 function firecrawlEngine(base3) {
+  if (offlineRefusal(base3)) return Promise.resolve({ kind: "self-hosted" });
   const hit = engineCache.get(base3);
   if (hit && (hit.failedAt === void 0 || Date.now() - hit.failedAt < PROBE_DOWN_TTL_MS)) return hit.verdict;
   const entry = {};
   engineCache.set(base3, entry);
   entry.verdict = (async () => {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS2);
+    const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS3);
     try {
       const res = await fetch(`${base3}/health`, { signal: ctrl.signal, headers: authHeaders() });
       const body = await readCappedBytes(res, PROBE_BODY_BYTES).then(
@@ -10065,6 +11960,7 @@ function firecrawlEngine(base3) {
 async function runFirecrawlCrawl(base3, body, opts) {
   const headers = authHeaders();
   const errors = [];
+  if (cacheMode().offline) return { started: false, status: 0, docs: 0, errors, why: "offline" };
   const started = await httpJson("POST", `${base3}/v2/crawl`, body, { timeoutMs: CRAWL_START_TIMEOUT_MS, retries: 0, headers, signal: opts.signal });
   const id = typeof started.data?.id === "string" ? started.data.id : "";
   if (!started.ok || !id || started.data?.success === false) {
@@ -10142,9 +12038,10 @@ function looksLikeFirecrawl(contentType, body) {
   return !/^\s*text\/html/i.test(contentType ?? "");
 }
 function probeFirecrawl(base3, explicit = false) {
+  if (offlineRefusal(base3)) return Promise.resolve(false);
   return probeCache.get(`${base3}|${explicit}`, async () => {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS2);
+    const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS3);
     try {
       const res = await fetch(`${base3}/`, { signal: ctrl.signal });
       const body = await readCappedBytes(res, PROBE_BODY_BYTES).then(
@@ -10160,6 +12057,7 @@ function probeFirecrawl(base3, explicit = false) {
   });
 }
 async function firecrawlReady(base3, opts = {}, start = () => autostartFirecrawlLocal(), upkeep = () => keepFirecrawlLocalCurrent()) {
+  if (cacheMode().offline) return false;
   const explicit = firecrawlIsExplicit(opts);
   const mayStart = !explicit && opts.autostart !== false && base3 === FIRECRAWL_DEFAULT_BASE;
   if (await probeFirecrawl(base3, explicit)) {
@@ -10263,6 +12161,7 @@ function mapSearchResponse(json2) {
 async function scrapeViaFirecrawl(url, opts = {}) {
   const base3 = firecrawlBase(opts);
   if (!base3) return {};
+  if (cacheMode().offline) return { why: "Firecrawl was not asked: offline." };
   if (!await firecrawlReady(base3, opts)) {
     return firecrawlIsExplicit(opts) ? { why: `Firecrawl not reachable at ${base3} \u2014 used the built-in extractor.` } : {};
   }
@@ -10313,6 +12212,7 @@ async function scrapeViaFirecrawl(url, opts = {}) {
 async function searchViaFirecrawl(query, limit, opts = {}) {
   const base3 = firecrawlBase(opts);
   if (!base3) return { why: `Firecrawl disabled (--firecrawl off / ${envName("FIRECRAWL")}=off). Skipping.` };
+  if (cacheMode().offline) return { why: "Firecrawl was not asked: offline." };
   if (!await probeFirecrawl(base3, firecrawlIsExplicit(opts))) {
     return { why: `Firecrawl not reachable at ${base3} (bring it up with \`${brand().cli} firecrawl up\`). Skipping.`, status: 0 };
   }
@@ -10360,17 +12260,18 @@ async function searchViaFirecrawl(query, limit, opts = {}) {
   }
   return { hits: mapSearchResponse(r.data) };
 }
-var FIRECRAWL_DEFAULT_BASE, PROBE_TIMEOUT_MS2, PROBE_BODY_BYTES, SCRAPE_TIMEOUT_MS, SEARCH_TIMEOUT_MS, SERVER_MARGIN_MS, SCRAPE_MAX_AGE_MS, PROBE_DOWN_TTL_MS, ProbeMemo, probeCache, engineCache, CRAWL_POLL_MS, CRAWL_STATUS_MAX_BYTES, CRAWL_START_TIMEOUT_MS, CRAWL_CANCEL_TIMEOUT_MS, prefixCache, OPTIONAL_SCRAPE_KEYS, refusedScrapeKeys;
+var FIRECRAWL_DEFAULT_BASE, PROBE_TIMEOUT_MS3, PROBE_BODY_BYTES, SCRAPE_TIMEOUT_MS, SEARCH_TIMEOUT_MS, SERVER_MARGIN_MS, SCRAPE_MAX_AGE_MS, PROBE_DOWN_TTL_MS, ProbeMemo, probeCache, engineCache, CRAWL_POLL_MS, CRAWL_STATUS_MAX_BYTES, CRAWL_START_TIMEOUT_MS, CRAWL_CANCEL_TIMEOUT_MS, prefixCache, OPTIONAL_SCRAPE_KEYS, refusedScrapeKeys;
 var init_firecrawl = __esm({
   "src/firecrawl.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
     init_fetch();
     init_locale();
     init_stack();
     init_trim();
     FIRECRAWL_DEFAULT_BASE = "http://localhost:3002";
-    PROBE_TIMEOUT_MS2 = 2e3;
+    PROBE_TIMEOUT_MS3 = 2e3;
     PROBE_BODY_BYTES = 4096;
     SCRAPE_TIMEOUT_MS = 45e3;
     SEARCH_TIMEOUT_MS = 3e4;
@@ -10700,13 +12601,13 @@ function linksOf(line) {
   return labels.length ? { labels, rest } : void 0;
 }
 function isSkipLine(line) {
-  const t = bare(line);
+  const t = bare2(line);
   const links = linksOf(t);
   if (links) return NAV_FILLER.test(links.rest) && links.labels.every((l) => SKIP_LABEL.test(l));
   return t.length <= 48 && SKIP_LABEL.test(inlineText(t));
 }
 function isNavLine(line) {
-  const t = bare(line);
+  const t = bare2(line);
   if (!t) return true;
   const links = linksOf(t);
   if (links) return NAV_FILLER.test(links.rest) || inlineText(links.rest).length <= NAV_WORD_MAX;
@@ -10726,7 +12627,7 @@ function dropSkipChrome(md) {
       let j = i + 1;
       let links = 0;
       while (j < lines.length && !ATX.test(lines[j]) && isNavLine(lines[j])) {
-        if (linksOf(bare(lines[j]))) links++;
+        if (linksOf(bare2(lines[j]))) links++;
         j++;
       }
       if (links > 0 && j < lines.length && ATX.test(lines[j])) {
@@ -10738,7 +12639,7 @@ function dropSkipChrome(md) {
   }
   return i === 0 ? md : lines.slice(i).join("\n");
 }
-var LABEL_MAX, DESTINATION_MAX, LITERAL_OPEN, LITERAL_CLOSE, AUTOLINK, INLINE_HTML, HTML_COMMENT_END, ASCII_PUNCT, STAR_EMPHASIS, UNDERSCORE_EMPHASIS, STRIKE2, LITERALS, FENCE, ATX, ATX_CLOSE2, SETEXT, THEMATIC_BREAK, REFERENCE_DEFINITION, BLOCKQUOTE, LIST_MARKER, TASK_BOX, TABLE_DELIMITER, FRONT_MATTER_LINE, SKIP_LABEL, NAV_HEADING, NAV_FILLER, NAV_WORD_MAX, bare;
+var LABEL_MAX, DESTINATION_MAX, LITERAL_OPEN, LITERAL_CLOSE, AUTOLINK, INLINE_HTML, HTML_COMMENT_END, ASCII_PUNCT, STAR_EMPHASIS, UNDERSCORE_EMPHASIS, STRIKE2, LITERALS, FENCE, ATX, ATX_CLOSE2, SETEXT, THEMATIC_BREAK, REFERENCE_DEFINITION, BLOCKQUOTE, LIST_MARKER, TASK_BOX, TABLE_DELIMITER, FRONT_MATTER_LINE, SKIP_LABEL, NAV_HEADING, NAV_FILLER, NAV_WORD_MAX, bare2;
 var init_markdown_text = __esm({
   "src/markdown-text.ts"() {
     "use strict";
@@ -10770,15 +12671,15 @@ var init_markdown_text = __esm({
     NAV_HEADING = /^ {0,3}#{1,6}[ \t]+(?:site |main |primary )?navigation(?: menu)?[ \t]*#*[ \t]*$/i;
     NAV_FILLER = /^[\s|·•»›/>–—-]*$/;
     NAV_WORD_MAX = 24;
-    bare = (line) => line.replace(LIST_MARKER, "").trim();
+    bare2 = (line) => line.replace(LIST_MARKER, "").trim();
   }
 });
 
 // src/forge-host.ts
 function normalizeForgeHost(host) {
   const h = host.trim().toLowerCase();
-  const bare2 = h.replace(/^www\./, "");
-  return WWW_ALIASED.has(bare2) ? bare2 : h;
+  const bare3 = h.replace(/^www\./, "");
+  return WWW_ALIASED.has(bare3) ? bare3 : h;
 }
 function configuredForgeHosts() {
   const out = /* @__PURE__ */ new Map();
@@ -10852,21 +12753,12 @@ function looksLikeWall(text) {
 function isWordedWall(reason) {
   return !!reason && !reason.startsWith("near-empty page");
 }
-function challengeUrl(url) {
-  let target;
-  try {
-    const u = new URL(url);
-    target = `${u.pathname}${u.search}`;
-  } catch {
-    return void 0;
-  }
-  return CHALLENGE_URLS.some((re) => re.test(target)) ? "anti-bot challenge page" : void 0;
-}
-var MIN_USEFUL_CHARS, LOCAL_WALLS, WALL_MAX_CHARS, ADDRESSES_READER, ADDRESSES_READER_DE, IMPERATIVE, CHALLENGE_URLS;
+var MIN_USEFUL_CHARS, LOCAL_WALLS, WALL_MAX_CHARS, ADDRESSES_READER, ADDRESSES_READER_DE, IMPERATIVE;
 var init_walls = __esm({
   "src/walls.ts"() {
     "use strict";
     init_junk();
+    init_challenge_url();
     MIN_USEFUL_CHARS = 300;
     LOCAL_WALLS = [
       [/\bcookies? (must|need to|have to|should) be (enabled|turned on|allowed)\b/i, "cookie wall"],
@@ -10882,26 +12774,275 @@ var init_walls = __esm({
     ADDRESSES_READER = /\b(you|your|yours|vous|votre|vos)\b/i;
     ADDRESSES_READER_DE = /\b(Sie|Ihr|Ihre|Ihnen)\b/;
     IMPERATIVE = /^\W*(please\s+)?(accept|allow|agree|enable|turn on|reload|refresh|click|tap|continue|manage|reject|decline|sign in|log in|subscribe|veuillez|acceptez|activez|cliquez|continuer)\b/i;
-    CHALLENGE_URLS = [
-      /\/apology_objects?\//i,
-      // fda.gov and other Akamai-fronted sites: abuse-detection-apology.html
-      /\/abuse[-_]detection\b/i,
-      /\/verify[-_]human\//i,
-      // developer.apple.com/forums/verify-human/verify.html
-      /\/cdn-cgi\/challenge-platform\//i,
-      // Cloudflare
-      /[?&]__cf_chl_\w*=/i,
-      /\/\.within\.website\/x\/cmd\/anubis\//i,
-      // Anubis
-      /\/\.well-known\/sgcaptcha\b/i,
-      // SiteGround
-      /\/_incapsula_resource\b/i,
-      // Imperva
-      /\/distil_r_(?:captcha|blocked)\b/i,
-      // Distil
-      // A gate at the site's root; anywhere deeper (/wiki/CAPTCHA) it is a topic.
-      /^\/(?:captcha|bot[-_]?check|are[-_]you[-_](?:a[-_])?(?:human|robot))(?:\/|\.html?\b|$|\?)/i
-    ];
+  }
+});
+
+// src/structured.ts
+function parseJsonLd(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+  }
+  const lenient = raw.replace(/^\s*(?:\/\*\s*<!\[CDATA\[\s*\*\/|\/\/\s*<!\[CDATA\[|<!\[CDATA\[)/, "").replace(/(?:\/\*\s*\]\]>\s*\*\/|\/\/\s*\]\]>|\]\]>)\s*$/, "").replace(/\s+/g, " ").replace(/,(\s*[}\]])/g, "$1");
+  try {
+    return JSON.parse(lenient);
+  } catch {
+    return void 0;
+  }
+}
+function nestsDeeper(v, max) {
+  const stack = [[v, 0]];
+  while (stack.length) {
+    const [x, depth] = stack.pop();
+    if (!x || typeof x !== "object") continue;
+    if (depth >= max) return true;
+    for (const y of Array.isArray(x) ? x : Object.values(x)) if (y && typeof y === "object") stack.push([y, depth + 1]);
+  }
+  return false;
+}
+function flattenJsonLd(v, out) {
+  if (Array.isArray(v)) for (const x of v) flattenJsonLd(x, out);
+  else if (v && typeof v === "object" && Array.isArray(v["@graph"])) {
+    for (const x of v["@graph"]) out.push(x);
+  } else out.push(v);
+}
+function extractJsonLd(html) {
+  const out = [];
+  const open2 = new RegExp(`<!--|${openTag("script").source}`, "gi");
+  const close = closeTagRe("script");
+  let commentsClose = true;
+  let m;
+  while (m = open2.exec(html)) {
+    if (m[0] === "<!--") {
+      const end = commentsClose ? html.indexOf("-->", m.index + 2) : -1;
+      if (end < 0) commentsClose = false;
+      else open2.lastIndex = end + 3;
+      continue;
+    }
+    close.lastIndex = open2.lastIndex;
+    const c = close.exec(html);
+    if (!c) break;
+    const type = (htmlAttributes(m[0]).get("type") ?? "").split(";")[0].trim().toLowerCase();
+    if (type === "application/ld+json") {
+      const raw = html.slice(open2.lastIndex, c.index).replace(/^\s*<!--/, "").replace(/-->\s*$/, "").trim();
+      const parsed3 = raw ? parseJsonLd(raw) : void 0;
+      if (parsed3 !== void 0 && !nestsDeeper(parsed3, MAX_JSONLD_DEPTH)) flattenJsonLd(parsed3, out);
+    }
+    open2.lastIndex = c.index + c[0].length;
+  }
+  return out;
+}
+function declaresPaidContent(html) {
+  if (!html.includes("isAccessibleForFree")) return false;
+  return extractJsonLd(html).some((node) => {
+    if (!isNode(node)) return false;
+    const { "@type": type, isAccessibleForFree: free } = node;
+    if (free !== false && !/^(?:https?:\/\/schema\.org\/)?false$/i.test(typeof free === "string" ? free.trim() : "")) return false;
+    return (Array.isArray(type) ? type : [type]).some((t) => typeof t === "string" && PAGE_TYPE.test(t));
+  });
+}
+function metaEntries(html) {
+  return metaEntriesIn(dropElements(html, ["script", "style", "template"]));
+}
+function metaEntriesIn(clean3) {
+  const out = [];
+  for (const m of clean3.matchAll(openTag("meta"))) {
+    const attrs = htmlAttributes(m[0]);
+    const key = (attrs.get("property") ?? attrs.get("name") ?? attrs.get("itemprop"))?.trim().toLowerCase();
+    const content = attrs.has("content") ? decodeEntities(attrs.get("content")).trim() : "";
+    if (key && content) out.push([key, content]);
+  }
+  return out;
+}
+function extractMetaTags(html) {
+  const out = /* @__PURE__ */ new Map();
+  for (const [key, content] of metaEntries(html)) if (!out.has(key)) out.set(key, content);
+  return out;
+}
+function rank(n) {
+  const types = typesOf(n);
+  if (!types.length) return 1;
+  if (types.some(isWork)) return 4;
+  if (types.some((t) => !CHROME_TYPES.has(t) && !PAGE_TYPES.has(t))) return 3;
+  return types.some((t) => PAGE_TYPES.has(t)) ? 2 : 0;
+}
+function indexById(nodes) {
+  const byId = /* @__PURE__ */ new Map();
+  const visit = (v, depth) => {
+    if (depth > 6) return;
+    if (Array.isArray(v)) {
+      for (const x of v) visit(x, depth + 1);
+      return;
+    }
+    if (!isNode(v)) return;
+    const id = v["@id"];
+    if (typeof id === "string" && Object.keys(v).length > 1 && !byId.has(id)) byId.set(id, v);
+    for (const x of Object.values(v)) if (typeof x === "object") visit(x, depth + 1);
+  };
+  visit(nodes, 0);
+  return byId;
+}
+function allStrings(v) {
+  if (typeof v === "string") return v.trim() ? [v.trim()] : [];
+  if (Array.isArray(v)) return v.flatMap(allStrings);
+  return [];
+}
+function firstString(v) {
+  return allStrings(v)[0];
+}
+function pageMetadata(html, opts = {}) {
+  const clean3 = dropElements(html, METADATA_HIDDEN);
+  const entries = metaEntriesIn(clean3);
+  const meta = /* @__PURE__ */ new Map();
+  for (const [key, content] of entries) if (!meta.has(key)) meta.set(key, content);
+  const jsonLd = extractJsonLd(html);
+  const out = { authors: [], jsonLd };
+  const set = (k, v) => {
+    if (v !== void 0 && out[k] === void 0) out[k] = v;
+  };
+  const authorSeen = /* @__PURE__ */ new Set();
+  const addAuthor = (a) => {
+    if (out.authors.length >= MAX_AUTHORS || authorSeen.has(a)) return;
+    authorSeen.add(a);
+    out.authors.push(a);
+  };
+  const nodes = jsonLd.filter(isNode);
+  const byId = indexById(jsonLd);
+  const deref = (v) => {
+    if (!isNode(v) || typeof v["@id"] !== "string" || "name" in v || "url" in v) return v;
+    return byId.get(v["@id"]) ?? v;
+  };
+  const names = (v) => {
+    if (Array.isArray(v)) return v.flatMap(names);
+    const d = deref(v);
+    return isNode(d) ? allStrings(d.name) : allStrings(d);
+  };
+  const image = (v) => {
+    if (Array.isArray(v)) return v.map(image).find(Boolean);
+    const d = deref(v);
+    return isNode(d) ? firstString(d.url) ?? firstString(d.contentUrl) : firstString(d);
+  };
+  let primary;
+  for (const n of nodes) if (rank(n) > (primary ? rank(primary) : 0)) primary = n;
+  const sources = primary ? [primary, ...nodes.filter((n) => n !== primary && rank(n) === 2)] : [];
+  for (const n of sources) {
+    set("type", firstString(n["@type"]));
+    set("title", firstString(n.headline) ?? names(n.name)[0]);
+    set("description", firstString(n.description));
+    set("publishedAt", firstString(n.datePublished));
+    set("modifiedAt", firstString(n.dateModified));
+    set("imageUrl", image(n.image));
+    set("siteName", names(n.publisher)[0]);
+    if (!out.authors.length) for (const a of names(n.author)) addAuthor(a);
+  }
+  const nameOfA = (...types) => nodes.filter((n) => typesOf(n).some((t) => types.includes(t))).flatMap((n) => names(n.name))[0];
+  set("siteName", nameOfA("WebSite"));
+  set("title", meta.get("og:title") ?? meta.get("twitter:title"));
+  set("description", meta.get("og:description") ?? meta.get("description") ?? meta.get("twitter:description"));
+  set("type", meta.get("og:type"));
+  set("siteName", meta.get("og:site_name"));
+  set("siteName", nameOfA("Organization", "NewsMediaOrganization", "Corporation"));
+  set("publishedAt", meta.get("article:published_time") ?? meta.get("datepublished") ?? meta.get("citation_publication_date"));
+  set("modifiedAt", meta.get("article:modified_time") ?? meta.get("datemodified"));
+  set("imageUrl", meta.get("og:image") ?? meta.get("twitter:image"));
+  set("canonicalUrl", canonicalHref(clean3) ?? sources.map((n) => firstString(n.url)).find(Boolean));
+  const authorKeys = /* @__PURE__ */ new Set(["article:author", "author", "citation_author", "dc.creator"]);
+  for (const [key, v] of entries) if (authorKeys.has(key)) addAuthor(v);
+  if (!primary || rank(primary) < 4) {
+    const read3 = new Set(sources);
+    const rest = nodes.filter((n) => !read3.has(n) && rank(n) > 0);
+    for (const n of rest) {
+      if (out.authors.length) break;
+      for (const a of names(n.author)) addAuthor(a);
+    }
+    set("publishedAt", rest.map((n) => firstString(n.datePublished)).find(Boolean));
+  }
+  set("title", firstElementText(clean3, "title"));
+  if (opts.baseUrl) {
+    for (const k of ["canonicalUrl", "imageUrl"]) {
+      if (out[k] === void 0) continue;
+      const abs = resolveUrl(out[k], opts.baseUrl);
+      if (abs) out[k] = abs;
+      else delete out[k];
+    }
+  }
+  return out;
+}
+function resolveUrl(url, base3) {
+  try {
+    const abs = new URL(url, base3);
+    return abs.protocol === "http:" || abs.protocol === "https:" ? abs.href : void 0;
+  } catch {
+    return void 0;
+  }
+}
+var openTag, MAX_JSONLD_DEPTH, PAGE_TYPE, isNode, CHROME_TYPES, PAGE_TYPES, WORK_TYPES, WORK_SUFFIX, isWork, typesOf, MAX_AUTHORS;
+var init_structured = __esm({
+  "src/structured.ts"() {
+    "use strict";
+    init_entities();
+    init_html();
+    openTag = (name) => new RegExp(`<${name}(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`, "gi");
+    MAX_JSONLD_DEPTH = 32;
+    PAGE_TYPE = /(?:Article|Posting|Report|Page|CreativeWork|Review|Recipe)$/;
+    isNode = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    CHROME_TYPES = /* @__PURE__ */ new Set([
+      "Organization",
+      "Corporation",
+      "NewsMediaOrganization",
+      "WebSite",
+      "BreadcrumbList",
+      "ListItem",
+      "SiteNavigationElement",
+      "WPHeader",
+      "WPFooter",
+      "WPSideBar",
+      "WPAdBlock",
+      "Person",
+      "ImageObject",
+      "SearchAction",
+      "ContactPoint",
+      "PostalAddress"
+    ]);
+    PAGE_TYPES = /* @__PURE__ */ new Set([
+      "WebPage",
+      "ItemPage",
+      "AboutPage",
+      "CollectionPage",
+      "ContactPage",
+      "ProfilePage",
+      "SearchResultsPage",
+      "CheckoutPage",
+      "QAPage",
+      "FAQPage",
+      "MedicalWebPage"
+    ]);
+    WORK_TYPES = /* @__PURE__ */ new Set([
+      "CreativeWork",
+      "Blog",
+      "Book",
+      "Chapter",
+      "Course",
+      "Dataset",
+      "Game",
+      "Guide",
+      "HowTo",
+      "Legislation",
+      "Movie",
+      "MusicAlbum",
+      "Question",
+      "Recipe",
+      "Report",
+      "SoftwareSourceCode",
+      "Thesis",
+      "VideoGame",
+      "VideoObject",
+      "AudioObject"
+    ]);
+    WORK_SUFFIX = /(?:Article|Posting|Event|Review|Product|Application|Episode|Series|Recording)$/;
+    isWork = (t) => WORK_TYPES.has(t) || WORK_SUFFIX.test(t);
+    typesOf = (n) => allStrings(n["@type"]).map((t) => t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf(":")) + 1));
+    MAX_AUTHORS = 1e4;
   }
 });
 
@@ -10915,6 +13056,14 @@ function contactUa() {
 }
 function defaultUa() {
   return brand().defaultUa === "contact" ? contactUa() : browserUa();
+}
+function uaFor(url) {
+  if (env("UA")) return defaultUa();
+  try {
+    return WIKIMEDIA_HOST.test(new URL(url).hostname) ? contactUa() : defaultUa();
+  } catch {
+    return defaultUa();
+  }
 }
 function pageDelayMs() {
   return envInt("PAGE_DELAY_MS", 350, 0, 5e3);
@@ -11020,7 +13169,7 @@ async function authorizedGet(url, init, authorize) {
   let body = init.body;
   for (let redirects = 0; ; redirects++) {
     try {
-      if (!await authorize(target)) return fail(`URL not authorized: ${target}`);
+      if (!await authorize(target)) return fail(offlineRefusal(target) ?? `URL not authorized: ${target}`);
     } catch (e) {
       return fail(`URL authorization failed for ${target}: ${e.message}`);
     }
@@ -11046,6 +13195,8 @@ async function authorizedGet(url, init, authorize) {
   }
 }
 async function httpGet(url, opts = {}) {
+  const offline = offlineRefusal(url);
+  if (offline) return { ok: false, status: 0, body: "", contentType: "", url, error: offline };
   const attempts = attemptsFor(opts.retries);
   let last = { ok: false, status: 0, body: "", contentType: "", url };
   const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs2();
@@ -11075,7 +13226,7 @@ async function httpGet(url, opts = {}) {
       else t = setTimeout(expire, remainingMs);
     };
     try {
-      const headers = { "user-agent": opts.userAgent ?? defaultUa(), accept: opts.accept ?? "*/*" };
+      const headers = { "user-agent": opts.userAgent ?? uaFor(url), accept: opts.accept ?? "*/*" };
       if (opts.acceptLanguage) headers["accept-language"] = opts.acceptLanguage;
       for (const [k, v] of Object.entries(opts.headers ?? {})) headers[k.toLowerCase()] = v;
       const init = {
@@ -11085,20 +13236,23 @@ async function httpGet(url, opts = {}) {
       };
       if (!opts.authorizeUrl) resumeTimeout();
       const requested = opts.authorizeUrl ? await authorizedGet(url, init, async (target) => {
+        if (offlineRefusal(target)) return false;
         pauseTimeout();
         const allowed = await opts.authorizeUrl(target);
         if (allowed) resumeTimeout();
         return allowed;
-      }) : carriesCredential(headers) ? await authorizedGet(url, init, anyUrl) : { response: await fetch(url, init) };
+      }) : carriesCredential(headers) || cacheMode().offline ? await authorizedGet(url, init, notOffline) : { response: await fetch(url, init) };
       if ("failure" in requested) return requested.failure;
       const res = requested.response;
+      const challengedBy = challengeHeader(res.headers);
       const meta = {
         contentType: res.headers.get("content-type") ?? "",
         url: res.url || url,
         etag: res.headers.get("etag") ?? void 0,
         lastModified: res.headers.get("last-modified") ?? void 0,
         rateLimited: detectRateLimited(res.status, res.headers),
-        retryAfterMs: parseRetryAfter(res.headers, Number.POSITIVE_INFINITY)
+        retryAfterMs: parseRetryAfter(res.headers, Number.POSITIVE_INFINITY),
+        ...challengedBy ? { challengedBy } : {}
       };
       const mime = mimeOf(meta.contentType);
       const filename = dispositionFilename(res.headers.get("content-disposition"));
@@ -11113,7 +13267,7 @@ async function httpGet(url, opts = {}) {
         ctrl.abort();
         return { ok: false, status: res.status, body: "", bytesRead: 0, truncated: true, ...meta, error: `response too large: ${declared} bytes > ${max} cap` };
       }
-      const wait = RETRY_STATUS.has(res.status) && attempt < attempts - 1 ? retryDelayMs(meta.retryAfterMs) : void 0;
+      const wait = RETRY_STATUS.has(res.status) && attempt < attempts - 1 && !challengedBy ? retryDelayMs(meta.retryAfterMs) : void 0;
       if (wait !== void 0) {
         await res.body?.cancel();
         last = { ok: false, status: res.status, body: "", bytesRead: 0, truncated: false, ...meta };
@@ -11167,6 +13321,8 @@ async function httpGet(url, opts = {}) {
   return last;
 }
 async function httpJson(method, url, body, opts = {}) {
+  const offline = offlineRefusal(url);
+  if (offline) return { ok: false, status: 0, data: void 0, error: offline };
   const attempts = attemptsFor(opts.retries);
   let last = { ok: false, status: 0, data: void 0 };
   const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs2();
@@ -11185,12 +13341,12 @@ async function httpJson(method, url, body, opts = {}) {
       const headers = {
         "content-type": "application/json",
         accept: opts.accept ?? "application/json",
-        "user-agent": opts.userAgent ?? defaultUa()
+        "user-agent": opts.userAgent ?? uaFor(url)
       };
       if (opts.acceptLanguage) headers["accept-language"] = opts.acceptLanguage;
       for (const [k, v] of Object.entries(opts.headers ?? {})) headers[k.toLowerCase()] = v;
       const init = { method, signal: ctrl.signal, headers, body: body === void 0 ? void 0 : JSON.stringify(body) };
-      const requested = carriesCredential(headers) ? await authorizedGet(url, init, anyUrl) : { response: await fetch(url, init) };
+      const requested = carriesCredential(headers) || cacheMode().offline ? await authorizedGet(url, init, notOffline) : { response: await fetch(url, init) };
       if ("failure" in requested) {
         last = { ok: false, status: 0, data: void 0, error: requested.failure.error };
         break;
@@ -11297,7 +13453,7 @@ ${"#".repeat(Number(m[1]))} ${text}
 function htmlToText(html, opts = {}) {
   const hidden = opts.fullPage ? HIDDEN_ELEMENTS : [...HIDDEN_ELEMENTS, ...CHROME_ELEMENTS];
   let s = dropElements(html.includes(NUL2) ? html.split(NUL2).join("\uFFFD") : html, hidden, RAW_TEXT_ELEMENTS);
-  if (!opts.fullPage) s = dropLanguageSelectors(dropLandmarks(s, CHROME_ROLES));
+  if (!opts.fullPage) s = dropInlineControls(dropLanguageSelectors(dropLandmarks(s, CHROME_ROLES)));
   const pre = [];
   s = setAsidePre(s, pre).replace(/[\r\n]+/g, " ").replace(PRE_SLOT_INLINE, (slot) => `
 ${slot}
@@ -11370,7 +13526,7 @@ function textProfile(html) {
   let para = 0;
   let last = 0;
   for (const m of html.matchAll(LOOSE_TAG_RE)) {
-    const n = html.slice(last, m.index).replace(/\s+/g, " ").trim().length;
+    const n = collapsedLength(html, last, m.index);
     total += n;
     if (inA) linked += n;
     else if (inP) para += n;
@@ -11430,8 +13586,8 @@ function headlineProse(clean3, stats, lists, minProse) {
     const i2 = firstAtOrAfter(r.start);
     const j2 = Math.max(i2, firstAtOrAfter(r.end));
     const s = stats(r.start, r.end);
-    const cut = { len: cum[j2].len - cum[i2].len, link: cum[j2].link - cum[i2].link, prose: cum[j2].prose - cum[i2].prose };
-    return { region: r, i: i2, j: j2, cut: cut.len, len: s.len - cut.len, link: s.link - cut.link, prose: s.prose - cut.prose };
+    const cut2 = { len: cum[j2].len - cum[i2].len, link: cum[j2].link - cum[i2].link, prose: cum[j2].prose - cum[i2].prose };
+    return { region: r, i: i2, j: j2, cut: cut2.len, len: s.len - cut2.len, link: s.link - cut2.link, prose: s.prose - cut2.prose };
   };
   let best;
   for (const r of ancestors) {
@@ -11447,17 +13603,55 @@ function headlineProse(clean3, stats, lists, minProse) {
     out += `${clean3.slice(last, r.from)} `;
     last = r.to;
   }
-  return out + clean3.slice(last, region.end);
+  return { html: out + clean3.slice(last, region.end), region };
+}
+function leavesMostOut(clean3, kept, stats, factor) {
+  let own = 0;
+  let outside = stats(0, clean3.length).prose;
+  for (const r of kept) {
+    const s = stats(r.start, r.end);
+    own += s.len - s.link;
+    outside -= s.prose;
+  }
+  const limit = Math.max(MIN_PROSE, own * factor);
+  if (outside <= limit) return false;
+  const named2 = (open2) => {
+    const attrs = htmlAttributes(open2);
+    return SIDE_WORDS.test(`${attrs.get("id") ?? ""} ${attrs.get("class") ?? ""}`);
+  };
+  const side = [
+    ...SIDE_TAGS.flatMap((tag) => balancedRegions(clean3, tag, () => true)),
+    ...["div", "section", "ol", "ul"].flatMap((tag) => balancedRegions(clean3, tag, named2))
+  ].sort((a, b) => a.start - b.start);
+  let reach = -1;
+  let next = 0;
+  for (const r of side) {
+    if (r.start < reach) continue;
+    while (next < kept.length && kept[next].end <= r.start) next++;
+    if (next < kept.length && kept[next].start < r.end) continue;
+    reach = r.end;
+    outside -= stats(r.start, r.end).prose;
+    if (outside <= limit) return false;
+  }
+  return true;
 }
 function extractMainHtml(html) {
-  const clean3 = dropElements(html, ["script", "style", "template", "svg"]);
-  const roleMainTags = /* @__PURE__ */ new Set(["main"]);
-  for (const m of clean3.matchAll(ROLE_MAIN_TAG)) roleMainTags.add(m[1].toLowerCase());
+  return mainContent(html).html;
+}
+function mainContent(html) {
+  const rendered = dropElements(html, ["script", "style", "template", "svg"]);
+  const { html: clean3, leftOut } = dropHidden(rendered);
+  const from = (html2, ...regions) => {
+    const held = leftOut.filter((x) => regions.some((r) => x.at >= r.start && x.at <= r.end));
+    return { html: html2, hidden: { parts: held.length, chars: held.reduce((n, x) => n + x.chars, 0) } };
+  };
+  const whole2 = from(clean3 === rendered ? html : clean3, { start: 0, end: clean3.length });
+  const roleMainTags = /* @__PURE__ */ new Set(["main", ...elementsWith(clean3, ROLE_MAIN_ANY)]);
   const stats = textProfile(clean3);
   const tiers = [
-    { tags: [...roleMainTags], isCandidate: (open2) => /^<main[\s/>]/i.test(open2) || ROLE_MAIN.test(open2) },
-    { tags: ["article"], isCandidate: () => true },
-    { tags: ["div", "section"], isCandidate: isContentContainer }
+    { tags: [...roleMainTags], isCandidate: (open2) => /^<main[\s/>]/i.test(open2) || ROLE_MAIN.test(open2), most: Number.POSITIVE_INFINITY },
+    { tags: ["article"], isCandidate: () => true, most: 3 },
+    { tags: ["div", "section"], isCandidate: isContentContainer, most: 1 }
   ];
   for (const tier of tiers) {
     const regions = tier.tags.flatMap((tag) => balancedRegions(clean3, tag, tier.isCandidate)).sort((a, b) => a.start - b.start);
@@ -11478,14 +13672,15 @@ function extractMainHtml(html) {
     if (bestIsList) {
       const listProse = kept.reduce((n, r) => n + stats(r.start, r.end).prose, 0);
       const prose = headlineProse(clean3, stats, outer.filter(linkList), Math.max(MIN_PROSE, listProse + 1));
-      if (prose !== void 0) return prose;
+      if (prose !== void 0) return from(prose.html, prose.region);
     }
     const keptLen = kept.reduce((n, r) => n + r.len, 0);
-    if (keptLen < 500 && keptLen < visibleLength(clean3) * 0.3) return html;
-    if (kept.length === 1) return clean3.slice(best.start, best.end);
-    return kept.map((r) => `<div>${clean3.slice(r.start, r.end)}</div>`).join("\n");
+    if (keptLen < 500 && keptLen < visibleLength(clean3) * 0.3) return whole2;
+    if (Number.isFinite(tier.most) && leavesMostOut(clean3, kept, stats, tier.most)) return whole2;
+    if (kept.length === 1) return from(clean3.slice(best.start, best.end), best);
+    return from(kept.map((r) => `<div>${clean3.slice(r.start, r.end)}</div>`).join("\n"), ...kept);
   }
-  return html;
+  return whole2;
 }
 function looksLikePdfUrl(url) {
   if (PDF_URL_RE.test(url)) return true;
@@ -11494,6 +13689,7 @@ function looksLikePdfUrl(url) {
 async function fetchAndExtract(url, opts = {}) {
   const cancelled = () => ({ text: "", finalUrl: url, status: 0, note: `Fetching ${url} was cancelled.` });
   if (opts.signal?.aborted) return cancelled();
+  if (offlineRefusal(url)) return { text: "", finalUrl: url, status: 0, note: `Offline: ${url} was not fetched.` };
   const video = opts.video === false ? void 0 : knownVideo(url);
   if (video) {
     if (opts.authorizeUrl) {
@@ -11511,19 +13707,19 @@ async function fetchAndExtract(url, opts = {}) {
       knownHostsOnly: true
     });
     if (opts.signal?.aborted) return cancelled();
-    const text = transcriptMarkdown(t);
+    const text = dropTagCharacters(transcriptMarkdown(t));
     if (!text && !PURE_VIDEO_HOSTS.has(video.site)) {
       const page = await fetchAndExtract(url, { ...opts, video: false });
-      return { ...page, note: [`No video read at ${url} (${t.reason ?? "no transcript"}); read as a page.`, page.note].filter(Boolean).join(" ") };
+      return { ...page, note: [`No video read at ${redactUrls(url)} (${t.reason ?? "no transcript"}); read as a page.`, page.note].filter(Boolean).join(" ") };
     }
     return {
       text,
       title: t.meta?.title,
-      finalUrl: t.meta?.webpageUrl ?? url,
+      finalUrl: t.meta?.webpageUrl ?? redactUrls(url),
       status: text ? 200 : 0,
       documentType: "video",
       ...t.via ? { extractor: t.via } : {},
-      ...t.reason ? { note: `No transcript for ${url}: ${t.reason}.` } : {}
+      ...t.reason ? { note: `No transcript for ${redactUrls(url)}: ${t.reason}.` } : {}
     };
   }
   const raw = opts.fullPage ? void 0 : githubRawUrl(url);
@@ -11538,23 +13734,55 @@ async function fetchAndExtract(url, opts = {}) {
   const handoff = (got2) => got2.handoff ? { handoff: got2.handoff } : {};
   if (browser === "always") {
     const got2 = await renderInBrowser(url, opts);
-    if (got2.result) return got2.result;
-    const res2 = await readWithoutBrowser(url, opts, wantsPdf, wantsDoc, { page: false });
-    return { ...res2, note: [`${got2.note}; read without it.`, got2.detail, res2.note].filter(Boolean).join(" "), ...handoff(got2) };
+    if (got2.result) return named(url, got2.result, opts);
+    const res2 = await named(url, await readWithoutBrowser(url, opts, wantsPdf, wantsDoc, { page: false }), opts);
+    return { ...res2, ...stoppedInBrowser(res2, got2), note: [`${got2.note}; read without it.`, got2.detail, res2.note].filter(Boolean).join(" "), ...handoff(got2) };
   }
   const seen = { page: false };
-  const res = await readWithoutBrowser(url, opts, wantsPdf, wantsDoc, seen);
+  const res = await named(url, await readWithoutBrowser(url, opts, wantsPdf, wantsDoc, seen), opts);
+  if (res.obstacle?.kind === "dead") return res;
   const walled = opts.human && res.status >= 200 && res.status < 300 ? humanWall(res.text) : void 0;
   const why = browser === "fallback" && seen.page && !opts.signal?.aborted ? worthRendering(res) ?? (walled ? `read a ${walled}` : void 0) : void 0;
   if (!why) return res;
   const got = await renderInBrowser(url, opts);
-  if (got.result?.text.trim())
-    return { ...got.result, note: [`Read ${url} in the browser: the built-in fetch ${why}.`, got.result.note].filter(Boolean).join(" ") };
+  if (got.result?.text.trim() && !(got.result.obstacle?.kind === "sign-in" && res.text.trim()))
+    return {
+      ...await named(url, got.result, opts),
+      note: [`Read ${url} in the browser: the built-in fetch ${why}.`, got.result.note].filter(Boolean).join(" ")
+    };
   return {
     ...res,
+    ...stoppedInBrowser(res, got),
     note: [res.note, got.result ? got.result.note : `${got.note}.`, got.detail].filter(Boolean).join(" ") || void 0,
     ...handoff(got.result ?? got)
   };
+}
+async function named(url, res, opts) {
+  const obstacle = readObstacle(res);
+  if (!obstacle) return res;
+  if ((obstacle.kind === "check" || obstacle.kind === "refused") && !res.text.trim()) {
+    const doi = await unknownDoi(url, opts);
+    if (doi && obstacle.kind === "check")
+      return {
+        ...res,
+        note: [res.note, `The DOI registry knows no ${doi}: the link may be wrong, so check it before anybody is asked to pass this check.`].filter(Boolean).join(" "),
+        obstacle: { ...obstacle, signals: [...obstacle.signals, "DOI not registered"] }
+      };
+    if (doi) {
+      const { humanCheck: _check, ...read3 } = res;
+      return {
+        ...read3,
+        note: `${url} is a dead link: no such DOI is registered (${doi}). Its site answered with status ${res.status}, as it does for every address.`,
+        obstacle: { ...obstacle, kind: "dead", signals: [...obstacle.signals, "DOI not registered"] }
+      };
+    }
+  }
+  return { ...res, obstacle };
+}
+function stoppedInBrowser(res, got) {
+  const { humanCheck } = got;
+  if (!humanCheck || res.text.trim() || res.obstacle?.kind === "check" || res.obstacle?.kind === "dead") return {};
+  return { humanCheck, obstacle: readObstacle({ status: humanCheck.status, finalUrl: humanCheck.finalUrl, humanCheck }) };
 }
 async function renderInBrowser(url, opts) {
   try {
@@ -11562,21 +13790,27 @@ async function renderInBrowser(url, opts) {
     const { format, fullPage, stripConsent, keepHtml, signal, timeoutMs, human } = opts;
     const result = await readRenderedPage2(url, { format, fullPage, stripConsent, keepHtml, signal, timeoutMs, ...human ? { human } : {} });
     if (result.status >= 400)
-      return { note: `The browser got HTTP ${result.status} for ${url}`, detail: result.note, ...result.handoff ? { handoff: result.handoff } : {} };
+      return {
+        note: `The browser got HTTP ${result.status} for ${url}`,
+        detail: result.note,
+        ...result.handoff ? { handoff: result.handoff } : {},
+        ...result.humanCheck ? { humanCheck: result.humanCheck } : {}
+      };
     return { result };
   } catch (e) {
     return { note: `The browser could not read ${url} (${e instanceof Error ? e.message : String(e)})` };
   }
 }
 function firecrawlText(markdown, format) {
-  const md = dropSkipChrome(markdown);
+  const md = dropSkipChrome(dropTagCharacters(markdown));
   return format === "markdown" ? md : markdownToText(md);
 }
 function firecrawlPage(url, data, format) {
   if ((data.statusCode ?? 200) >= 400) return void 0;
   const text = firecrawlText(data.markdown, format);
   if (!text.trim()) return void 0;
-  return { text, title: data.title, finalUrl: data.finalUrl || url, status: data.statusCode ?? 200, extractor: "firecrawl" };
+  if (detectHumanCheck({ url: data.finalUrl || url, status: 200, body: text, contentType: "text/markdown" })) return void 0;
+  return { text, title: data.title && dropTagCharacters(data.title), finalUrl: data.finalUrl || url, status: data.statusCode ?? 200, extractor: "firecrawl" };
 }
 async function readWithoutBrowser(url, opts, wantsPdf, wantsDoc, seen) {
   const role = !wantsPdf && !wantsDoc && !opts.authorizeUrl && !opts.fullPage && !opts.headers ? await firecrawlRole(opts) : "off";
@@ -11612,6 +13846,10 @@ async function rescueWithFirecrawl(url, opts, res) {
     note: `Read ${url} through Firecrawl Local: the built-in fetch ${why}.`
   };
 }
+function readable(res) {
+  if (res.body || !res.bytes?.length || !HTML_TYPE_RE.test(mimeOf(res.contentType))) return res;
+  return { ...res, body: decodeBody(res.bytes.subarray(0, DEFAULT_MAX_RESPONSE_BYTES), res.contentType) };
+}
 async function readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote) {
   const cancelled = () => ({ text: "", finalUrl: url, status: 0, note: `Fetching ${url} was cancelled.` });
   const base3 = wantsPdf ? PDF_FETCH_OPTS : wantsDoc ? DOC_FETCH_OPTS : { accept: "text/html,text/plain,*/*", acceptLanguage: opts.acceptLanguage };
@@ -11629,11 +13867,12 @@ async function readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote) 
   if (opts.signal?.aborted) return cancelled();
   const toldToWait = (res.retryAfterMs ?? 0) > RETRY_AFTER_CAP_MS;
   let asBrowser = brand().defaultUa !== "contact";
-  if (!res.ok && !toldToWait && !asBrowser && (res.status === 403 || res.status === 429)) {
+  if (!res.ok && !toldToWait && !asBrowser && (res.status === 403 || res.status === 429) && !detectHumanCheck(readable(res))) {
     res = await httpGet(url, { ...fetchOpts, userAgent: browserUa(), acceptLanguage: opts.acceptLanguage ?? "en-US,en;q=0.9" });
     asBrowser = true;
   }
-  if (!toldToWait && challengeUrl(res.url) && !challengeUrl(url)) {
+  const parked = challengeUrlVendor(res.url);
+  if (!toldToWait && parked && parked !== "google" && !challengeUrl(url)) {
     const again = await httpGet(
       url,
       asBrowser ? { ...fetchOpts, userAgent: contactUa() } : { ...fetchOpts, userAgent: browserUa(), acceptLanguage: opts.acceptLanguage ?? "en-US,en;q=0.9" }
@@ -11641,13 +13880,24 @@ async function readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote) 
     if (opts.signal?.aborted) return cancelled();
     if (again.status !== 0 && !challengeUrl(again.url)) res = again;
   }
-  if (challengeUrl(res.url)) {
+  const check = detectHumanCheck(readable(res));
+  if (check) {
     seen.page = true;
-    return { text: "", finalUrl: res.url, status: res.status, note: `Could not read ${url}: it was redirected to an anti-bot challenge (${res.url}).` };
+    const lead = challengeUrl(res.url) ? `Could not read ${url}: it was redirected to an anti-bot challenge (${res.url})` : res.ok ? `Could not read ${url} (status ${res.status})` : `Could not fetch ${url} (status ${res.status})`;
+    return {
+      text: "",
+      finalUrl: res.url,
+      status: res.status,
+      note: humanCheckNote(lead, check),
+      humanCheck: check,
+      ...res.rateLimited ? { rateLimited: true } : {},
+      ...res.retryAfterMs !== void 0 ? { retryAfterMs: res.retryAfterMs } : {}
+    };
   }
   if (res.status === 304) {
     return { text: "", finalUrl: res.url, status: 304, etag: res.etag ?? opts.headers?.["if-none-match"], lastModified: res.lastModified };
   }
+  const door = signInPage(url, readable(res));
   if (!res.ok) {
     seen.page = !(res.truncated && res.status >= 200 && res.status < 300);
     const wait = res.retryAfterMs !== void 0 ? `, retry after ${Math.ceil(res.retryAfterMs / 1e3)} s` : "";
@@ -11656,7 +13906,8 @@ async function readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote) 
       text: "",
       finalUrl: res.url,
       status: res.status,
-      note: `Could not fetch ${url} (${why}).`,
+      note: `Could not fetch ${url} (${why}).${door ? " It asks for an account." : ""}`,
+      ...door ? { obstacle: door } : {},
       ...res.rateLimited ? { rateLimited: true } : {},
       ...res.retryAfterMs !== void 0 ? { retryAfterMs: res.retryAfterMs } : {}
     };
@@ -11706,7 +13957,14 @@ async function readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote) 
       }
     }) : { text: "", reason: "empty response body" };
     if (!got.text && docFmt.textFallback && bytes?.length) {
-      return { text: decodeBody(bytes, res.contentType), documentType: "doc", finalUrl: res.url, status: res.status, note: firecrawlNote, ...validators };
+      return {
+        text: dropTagCharacters(decodeBody(bytes, res.contentType)),
+        documentType: "doc",
+        finalUrl: res.url,
+        status: res.status,
+        note: firecrawlNote,
+        ...validators
+      };
     }
     return {
       text: got.text,
@@ -11731,47 +13989,51 @@ async function readNatively(url, opts, wantsPdf, wantsDoc, seen, firecrawlNote) 
   const body = !res.body && res.bytes ? decodeBody(res.bytes, res.contentType) : res.body;
   const isHtml = HTML_TYPE_RE.test(mime) || ambiguousType && /^\s*<(?:!doctype\s+html\b|html\b|head\b|body\b|article\b|main\b|p\b|h[1-6]\b)/i.test(body);
   seen.page = isHtml;
-  const extracted = isHtml ? extractFromHtml(body, res.url, opts) : { text: trimBlankLines(body), consentDropped: 0, title: void 0, canonical: void 0, metaDescription: void 0 };
+  const extracted = isHtml ? extractFromHtml(body, res.url, opts) : {
+    text: dropTagCharacters(trimBlankLines(body)),
+    consentDropped: 0,
+    hiddenDropped: void 0,
+    title: void 0,
+    canonical: void 0,
+    metaDescription: void 0,
+    paywalled: void 0
+  };
   const notDocument = answeredHtml ? `${url} looked like ${claimsPdf ? "a PDF" : "an office document"} but the server returned HTML (a login wall or landing page?), so it was read as a web page.` : void 0;
-  const cut = res.truncated ? `Read only the first ${res.bytesRead} bytes of ${url} (the response size cap), so this text is a prefix.` : void 0;
+  const cut2 = res.truncated ? `Read only the first ${res.bytesRead} bytes of ${url} (the response size cap), so this text is a prefix.` : void 0;
+  const blank = isHtml && !extracted.text.trim() ? `Read ${url} but its HTML holds no text${/<script[\s>]/i.test(body) ? ": its scripts draw the page, and only a browser runs them" : ""}.` : void 0;
+  const paid = extracted.paywalled && extracted.text ? paidNote(url) : void 0;
+  const led = isHtml && door ? signInNote(url, res.url) : void 0;
+  const { paywalled, hiddenDropped, ...read3 } = extracted;
   return {
-    ...extracted,
+    ...read3,
+    ...paywalled ? { paywalled } : {},
+    ...hiddenDropped ? { hiddenDropped } : {},
     finalUrl: res.url,
     status: res.status,
-    note: [firecrawlNote, notDocument, cut].filter(Boolean).join(" ") || void 0,
+    note: [firecrawlNote, notDocument, cut2, blank, led, paid, hiddenNote(hiddenDropped)].filter(Boolean).join(" ") || void 0,
+    ...led ? { obstacle: door } : {},
     ...res.truncated ? { truncated: true } : {},
     ...validators
   };
 }
 function extractFromHtml(html, finalUrl, opts = {}) {
   const markdown = opts.format === "markdown";
-  const main = opts.fullPage ? html : extractMainHtml(html);
+  const { html: main, hidden } = opts.fullPage ? { html, hidden: void 0 } : mainContent(html);
   const stripped = markdown ? markdownAgainst(main, documentBaseUrl(html, finalUrl), opts.fullPage) : htmlToText(main, opts);
   const consent = opts.stripConsent && !opts.fullPage ? stripConsentBoilerplate(stripped, { markdown }) : { text: stripped, dropped: 0 };
   const clean3 = dropElements(html, METADATA_HIDDEN);
+  const title = pageTitleIn(clean3);
+  const description = metaDescriptionOf(clean3);
   return {
-    text: consent.text,
+    text: dropTagCharacters(consent.text),
     consentDropped: consent.dropped,
-    title: pageTitleIn(clean3),
+    ...hidden?.parts ? { hiddenDropped: hidden } : {},
+    title: title && dropTagCharacters(title),
     canonical: absoluteCanonical(canonicalHref(clean3), finalUrl),
-    metaDescription: metaDescriptionOf(clean3),
+    metaDescription: description && dropTagCharacters(description),
+    ...declaresPaidContent(html) ? { paywalled: true } : {},
     ...opts.keepHtml ? { html } : {}
   };
-}
-function trimBlankLines(s) {
-  let start = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c === 10) start = i + 1;
-    else if (c !== 32 && c !== 9 && c !== 13) break;
-  }
-  let end = s.length;
-  for (let i = s.length - 1; i >= start; i--) {
-    const c = s.charCodeAt(i);
-    if (c === 10) end = i + 1;
-    else if (c !== 32 && c !== 9 && c !== 13) break;
-  }
-  return start === 0 && end === s.length ? s : s.slice(start, end);
 }
 async function rescueViaWayback(url, opts = {}) {
   if (opts.authorizeUrl || envFlag("NO_WAYBACK")) return void 0;
@@ -11840,7 +14102,7 @@ function focusedSnippet(text, question, opts = {}) {
   const maxSentences = Math.max(1, opts.maxSentences ?? 3);
   const lines = text.split("\n");
   const matcher = buildMatcher(question);
-  const sentences = [];
+  const sentences2 = [];
   const headingTerms = [/* @__PURE__ */ new Set()];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -11851,23 +14113,23 @@ function focusedSnippet(text, question, opts = {}) {
     for (const raw of line.split(/(?<=[.!?])\s+/)) {
       const t = raw.trim();
       if (t.length < 20) continue;
-      sentences.push({ text: t, line: i, section: headingTerms.length - 1, terms: matcher.matchLine(t), prose: PROSE_END.test(t) });
+      sentences2.push({ text: t, line: i, section: headingTerms.length - 1, terms: matcher.matchLine(t), prose: PROSE_END.test(t) });
     }
   }
-  if (!sentences.length) return lines.slice(0, 4).join(" ").slice(0, maxChars).trim();
+  if (!sentences2.length) return lines.slice(0, 4).join(" ").slice(0, maxChars).trim();
   const df = /* @__PURE__ */ new Map();
-  for (const s of sentences) for (const t of s.terms) df.set(t, (df.get(t) ?? 0) + 1);
-  const weight = (t) => Math.log(1 + sentences.length / (df.get(t) ?? 0.5));
+  for (const s of sentences2) for (const t of s.terms) df.set(t, (df.get(t) ?? 0) + 1);
+  const weight = (t) => Math.log(1 + sentences2.length / (df.get(t) ?? 0.5));
   let best;
-  for (let start2 = 0; start2 < sentences.length; start2++) {
-    if (!sentences[start2].terms.size) continue;
-    const section = sentences[start2].section;
+  for (let start2 = 0; start2 < sentences2.length; start2++) {
+    if (!sentences2[start2].terms.size) continue;
+    const section = sentences2[start2].section;
     const held = /* @__PURE__ */ new Set();
     const inProse = /* @__PURE__ */ new Set();
     let prose = 0;
     let chars = 0;
-    for (let end2 = start2; end2 < sentences.length && end2 - start2 < maxSentences; end2++) {
-      const s = sentences[end2];
+    for (let end2 = start2; end2 < sentences2.length && end2 - start2 < maxSentences; end2++) {
+      const s = sentences2[end2];
       if (s.section !== section || end2 > start2 && chars + s.text.length > maxChars) break;
       chars += s.text.length + 1;
       for (const t of s.terms) {
@@ -11881,9 +14143,9 @@ function focusedSnippet(text, question, opts = {}) {
       if (!best || score > best.score + 1e-9 || Math.abs(score - best.score) <= 1e-9 && prose > best.prose) best = { start: start2, end: end2, score, prose };
     }
   }
-  const { start, end } = best ?? { start: 0, end: Math.min(sentences.length, maxSentences) - 1 };
+  const { start, end } = best ?? { start: 0, end: Math.min(sentences2.length, maxSentences) - 1 };
   const seen = /* @__PURE__ */ new Set();
-  const chosen = sentences.slice(start, end + 1).filter((s) => !seen.has(s.text) && seen.add(s.text));
+  const chosen = sentences2.slice(start, end + 1).filter((s) => !seen.has(s.text) && seen.add(s.text));
   const heading = nearestHeading(lines, chosen[0].line);
   let out = chosen.map((s) => s.text).join(" ");
   if (heading && !out.startsWith(heading)) out = `${heading} \u2014 ${out}`;
@@ -11899,11 +14161,12 @@ function capExtract(text, depth) {
   const lastNl = slice.lastIndexOf("\n");
   return (lastNl > cap * 0.6 ? slice.slice(0, lastNl) : slice) + "\n\n\u2026 [truncated]";
 }
-var DEFAULT_BROWSER_UA, RETRY_STATUS, defaultTimeoutMs2, DEFAULT_MAX_RESPONSE_BYTES, mimeOf, namesDocument, CREDENTIAL_HEADERS, carriesCredential, anyUrl, INLINE_FORMAT, INLINE_FORMAT_TAG, NUL2, PRE_SLOT, PRE_SLOT_INLINE, HEADING_OPEN, HEADING_BOUNDARY, PERMALINK, visibleLength, ROLE_MAIN, ROLE_MAIN_TAG, CONTENT_WORDS, CHROME_WORDS, CLOSES_P, isLinkList, MIN_PROSE, PDF_URL_RE, PDF_ROUTE_RE, NON_PDF_TAIL_RE, PDF_FETCH_OPTS, DOC_FETCH_OPTS, PURE_VIDEO_HOSTS, HTML_TYPE_RE, NON_TEXT_TYPE_RE, DEAD_LINK_STATUS, CONSENT_PATTERNS, CONSENT_ACTIONS, BANNER_VOICE, BUTTON_LABEL, BUTTON_LENGTH, NOTICE_LENGTH, MD_FENCE, MD_LINE_START, MD_DESTINATION, MD_MARKUP, PROSE_END;
+var DEFAULT_BROWSER_UA, WIKIMEDIA_HOST, RETRY_STATUS, defaultTimeoutMs2, mimeOf, namesDocument, CREDENTIAL_HEADERS, carriesCredential, notOffline, INLINE_FORMAT, INLINE_FORMAT_TAG, NUL2, PRE_SLOT, PRE_SLOT_INLINE, HEADING_OPEN, HEADING_BOUNDARY, PERMALINK, visibleLength, ROLE_MAIN, ROLE_MAIN_ANY, CONTENT_WORDS, CHROME_WORDS, CLOSES_P, isLinkList, MIN_PROSE, SIDE_TAGS, SIDE_WORDS, PDF_URL_RE, PDF_ROUTE_RE, NON_PDF_TAIL_RE, PDF_FETCH_OPTS, DOC_FETCH_OPTS, PURE_VIDEO_HOSTS, HTML_TYPE_RE, NON_TEXT_TYPE_RE, DEAD_LINK_STATUS, CONSENT_PATTERNS, CONSENT_ACTIONS, BANNER_VOICE, BUTTON_LABEL, BUTTON_LENGTH, NOTICE_LENGTH, MD_FENCE, MD_LINE_START, MD_DESTINATION, MD_MARKUP, PROSE_END;
 var init_fetch = __esm({
   "src/fetch.ts"() {
     "use strict";
     init_brand();
+    init_cache_mode();
     init_charset();
     init_entities();
     init_html();
@@ -11916,20 +14179,26 @@ var init_fetch = __esm({
     init_firecrawl();
     init_markdown_text();
     init_forge_host();
+    init_human_check();
     init_video();
     init_mode();
     init_junk();
+    init_challenge_url();
     init_walls();
+    init_obstacle();
     init_shared();
+    init_redact();
+    init_structured();
+    init_trim();
     DEFAULT_BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+    WIKIMEDIA_HOST = /(?:^|\.)(?:wikipedia|wikimedia|wiktionary|wikidata|wikibooks|wikinews|wikiquote|wikisource|wikiversity|wikivoyage|mediawiki|wikifunctions)\.org$/i;
     RETRY_STATUS = /* @__PURE__ */ new Set([429, 503, 502, 504]);
     defaultTimeoutMs2 = () => envInt("TIMEOUT_MS", 2e4, 1e3, 3e5);
-    DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
     mimeOf = (contentType) => contentType.split(";")[0].trim().toLowerCase();
     namesDocument = (filename) => filename !== void 0 && (PDF_URL_RE.test(filename) || docFormatForUrl(filename) !== void 0);
     CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization", "x-api-key", "api-key", "private-token", "x-auth-token"];
     carriesCredential = (headers) => CREDENTIAL_HEADERS.some((h) => headers[h] !== void 0);
-    anyUrl = async () => true;
+    notOffline = async (url) => offlineRefusal(url) === void 0;
     INLINE_FORMAT = /* @__PURE__ */ new Set([...INLINE_TAGS, "br", "scp"]);
     INLINE_FORMAT_TAG = /<(\/?)([a-zA-Z][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^<>]*)>/g;
     NUL2 = "\0";
@@ -11940,9 +14209,9 @@ ${NUL2}${i}${NUL2}
     HEADING_OPEN = /<h([1-6])(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
     HEADING_BOUNDARY = /<\/h[1-6]\s*>|<h[1-6](?=[\s/>])/gi;
     PERMALINK = /<a\b[^<>]*>\s*(?:(?:¶|#|§|🔗|&para;|&#182;|&#x[bB]6;|&sect;)\s*)?<\/a\s*>/gi;
-    visibleLength = (h) => h.replace(/<[^<>]*>/g, " ").replace(/\s+/g, " ").trim().length;
+    visibleLength = (h) => collapsedLength(h, 0, h.length, true);
     ROLE_MAIN = /\srole\s*=\s*["']?main(?=["'\s/>])/i;
-    ROLE_MAIN_TAG = /<([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])[^<>]*\srole\s*=\s*["']?main(?=["'\s/>])/gi;
+    ROLE_MAIN_ANY = new RegExp(ROLE_MAIN.source, "gi");
     CONTENT_WORDS = /* @__PURE__ */ new Set(["content", "article", "post", "entry", "story", "main", "prose"]);
     CHROME_WORDS = /* @__PURE__ */ new Set([
       "nav",
@@ -11959,6 +14228,9 @@ ${NUL2}${i}${NUL2}
       "consent",
       "comment",
       "comments",
+      // The plurals only: they name the block that holds them. One "post reply" is a post of a thread.
+      "replies",
+      "responses",
       "related",
       "share",
       "social",
@@ -11998,6 +14270,8 @@ ${NUL2}${i}${NUL2}
     ]);
     isLinkList = (s) => s.len > 0 && s.link > s.len * 0.5;
     MIN_PROSE = 200;
+    SIDE_TAGS = ["aside", "nav", "header", "footer", "form", "dialog"];
+    SIDE_WORDS = /comment|repl(?:y|ies)|respon[ds]|discuss|review|related|sidebar|footer|cookie|consent|banner|promo|newsletter/i;
     PDF_URL_RE = /\.pdf($|[?#])/i;
     PDF_ROUTE_RE = /\/pdf\/[^/?#]+($|[?#])/i;
     NON_PDF_TAIL_RE = /\.(html?|php|aspx?|jsp|json|xml|txt|md|csv)($|[?#])/i;
@@ -12040,247 +14314,6 @@ ${NUL2}${i}${NUL2}
     MD_DESTINATION = /\]\((?:[^()\s\\]|\\.|\([^()\s]*\))*\)/g;
     MD_MARKUP = /\\(?=[!-/:-@[-`{-~])|!?\[|\]|\*+|`+/g;
     PROSE_END = /[.!?…:;]["'”’»)\]]*(?:\[[^\]\s]{1,12}\])*$/;
-  }
-});
-
-// src/browser/challenge.ts
-function add(out, cond, e) {
-  if (cond) out.push(e);
-}
-function genericEvidence(h, sig) {
-  const out = [];
-  const inTitle = GENERIC_PHRASES.find((p) => h.title.includes(p));
-  add(out, inTitle, { signal: `title mentions "${inTitle}"` });
-  if (h.text.length < PHRASE_TEXT_MAX) {
-    const inText = GENERIC_PHRASES.find((p) => h.text.includes(p));
-    add(out, inText, { signal: `text mentions "${inText}"` });
-  }
-  add(out, frameHas(h, "captcha"), { signal: "captcha frame", widget: true });
-  add(out, sig.status !== void 0 && BLOCKED_STATUS.has(sig.status) && sig.status !== 503 && h.text.trim().length < LITTLE_TEXT, {
-    signal: `status ${sig.status} with almost no text`,
-    interstitial: true
-  });
-  return out;
-}
-function classifyChallenge(sig) {
-  const text = norm((sig.text ?? "").slice(0, 4096));
-  const h = {
-    title: norm(sig.title),
-    text,
-    urls: [...sig.frameUrls ?? [], ...sig.scriptUrls ?? []].map(norm),
-    frames: (sig.frameUrls ?? []).map(norm),
-    scripts: (sig.scriptUrls ?? []).map(norm),
-    cookies: (sig.cookieNames ?? []).map(norm),
-    selectors: (sig.selectors ?? []).map(norm)
-  };
-  const statusBlocked = sig.status !== void 0 && BLOCKED_STATUS.has(sig.status);
-  const littleText = sig.text !== void 0 && sig.text.trim().length < LITTLE_TEXT;
-  const finish = (kind, ev2) => ({
-    kind,
-    // An empty page makes a block of what is not a widget or a tag; a widget or a tag needs a blocked status.
-    blocking: statusBlocked || ev2.some((e) => e.interstitial || littleText && !e.weak && !e.widget),
-    signals: ev2.map((e) => e.signal)
-  });
-  for (const [kind, rule] of VENDORS2) {
-    const ev2 = rule(h);
-    if (ev2.some((e) => !e.weak) || ev2.length > 0 && statusBlocked) return finish(kind, ev2);
-  }
-  const ev = genericEvidence(h, sig);
-  return ev.length > 0 ? finish("generic", ev) : null;
-}
-function frameUrls(node, out = []) {
-  if (!node) return out;
-  if (node.frame?.url) out.push(node.frame.url);
-  for (const c of node.childFrames ?? []) frameUrls(c, out);
-  return out;
-}
-async function probeChallenge(session) {
-  try {
-    const r = await session.page.send(
-      "Runtime.evaluate",
-      { expression: PROBE, returnByValue: true },
-      { timeoutMs: PROBE_TIMEOUT_MS3 }
-    );
-    const v = r.result?.value;
-    if (typeof v !== "object" || v === null) return { ok: false };
-    const p = v;
-    let tree = [];
-    try {
-      tree = frameUrls((await session.page.send("Page.getFrameTree")).frameTree);
-    } catch {
-    }
-    const challenge = classifyChallenge({
-      url: typeof p.url === "string" ? p.url : "",
-      title: typeof p.title === "string" ? p.title : "",
-      text: typeof p.text === "string" ? p.text : void 0,
-      frameUrls: [...strings(p.iframeSrcs), ...tree],
-      scriptUrls: strings(p.scriptUrls),
-      cookieNames: strings(p.cookieNames),
-      selectors: strings(p.selectors),
-      status: typeof p.status === "number" ? p.status : void 0
-    });
-    return { ok: true, challenge };
-  } catch {
-    return { ok: false };
-  }
-}
-async function detectChallenge(session) {
-  const probe = await probeChallenge(session);
-  return probe.ok ? probe.challenge : null;
-}
-var CHALLENGE_SELECTORS, LITTLE_TEXT, PHRASE_TEXT_MAX, BLOCKED_STATUS, norm, urlHas, frameHas, scriptHas, selHas, datadome, CF_ORCHESTRATE, cloudflare, perimeterx, akamai, imperva, arkose, hcaptcha, recaptcha, VENDORS2, GENERIC_PHRASES, PROBE_TIMEOUT_MS3, PROBE, strings;
-var init_challenge = __esm({
-  "src/browser/challenge.ts"() {
-    "use strict";
-    CHALLENGE_SELECTORS = [
-      "#challenge-form",
-      ".cf-turnstile",
-      ".g-recaptcha",
-      ".h-captcha",
-      "#px-captcha",
-      'iframe[src*="datadome"]',
-      "#sec-if-cpt-container"
-    ];
-    LITTLE_TEXT = 200;
-    PHRASE_TEXT_MAX = 1500;
-    BLOCKED_STATUS = /* @__PURE__ */ new Set([403, 429, 503]);
-    norm = (s) => s.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").replace(/[‘’]/g, "'").toLowerCase();
-    urlHas = (h, needle) => h.urls.find((u) => u.includes(needle));
-    frameHas = (h, needle) => h.frames.find((u) => u.includes(needle));
-    scriptHas = (h, needle) => h.scripts.find((u) => u.includes(needle));
-    selHas = (h, needle) => h.selectors.some((s) => s.includes(needle));
-    datadome = (h) => {
-      const out = [];
-      const frame = frameHas(h, "captcha-delivery.com");
-      add(out, frame, { signal: "captcha-delivery.com", interstitial: true });
-      add(out, scriptHas(h, "captcha-delivery.com"), { signal: "captcha-delivery.com script", weak: true });
-      add(out, selHas(h, "datadome"), { signal: "datadome frame" });
-      add(out, h.cookies.includes("datadome"), { signal: "datadome cookie", weak: true });
-      add(out, urlHas(h, "datadome.co"), { signal: "datadome.co script", weak: true });
-      return out;
-    };
-    CF_ORCHESTRATE = /\/cdn-cgi\/challenge-platform\/(?:h\/[a-z]\/)?orchestrate\//;
-    cloudflare = (h) => {
-      const out = [];
-      const t = h.title.trim();
-      add(out, t.includes("just a moment") || t.startsWith("un instant") || t.includes("attention required! | cloudflare"), {
-        signal: `title "${h.title.trim()}"`,
-        interstitial: true
-      });
-      add(out, selHas(h, "#challenge-form"), { signal: "#challenge-form", interstitial: true });
-      add(out, urlHas(h, "cf-chl") || urlHas(h, "__cf_chl"), { signal: "cf-chl", interstitial: true });
-      const platform = h.urls.filter((u) => u.includes("/cdn-cgi/challenge-platform/") && !u.includes("turnstile"));
-      add(
-        out,
-        platform.some((u) => CF_ORCHESTRATE.test(u)),
-        { signal: "/cdn-cgi/challenge-platform/ orchestrate", interstitial: true }
-      );
-      add(
-        out,
-        platform.some((u) => !CF_ORCHESTRATE.test(u)),
-        { signal: "/cdn-cgi/challenge-platform/", weak: true }
-      );
-      add(
-        out,
-        h.cookies.some((c) => c.startsWith("cf-chl") || c.startsWith("__cf_chl")),
-        { signal: "cf-chl cookie", weak: true }
-      );
-      add(out, selHas(h, ".cf-turnstile"), { signal: ".cf-turnstile", widget: true });
-      add(out, frameHas(h, "challenges.cloudflare.com"), { signal: "challenges.cloudflare.com frame", widget: true });
-      add(out, scriptHas(h, "challenges.cloudflare.com"), { signal: "challenges.cloudflare.com script", weak: true });
-      return out;
-    };
-    perimeterx = (h) => {
-      const out = [];
-      add(out, selHas(h, "px-captcha"), { signal: "#px-captcha", interstitial: true });
-      add(out, h.text.includes("press & hold") || h.text.includes("appuyez et maintenez"), { signal: "Press & Hold", interstitial: true });
-      add(out, urlHas(h, "captcha.px-cdn.net"), { signal: "captcha.px-cdn.net", widget: true });
-      const tag = urlHas(h, "px-cdn.net") ?? urlHas(h, "px-cloud.net");
-      add(out, tag, { signal: "px script", weak: true });
-      add(
-        out,
-        h.cookies.some((c) => c === "_px3" || c === "_pxvid" || c === "_pxhd"),
-        { signal: "_px cookie", weak: true }
-      );
-      return out;
-    };
-    akamai = (h) => {
-      const out = [];
-      add(out, h.title.includes("access denied") && h.text.includes("reference #"), { signal: "Access Denied + Reference #", interstitial: true });
-      add(out, urlHas(h, "sec-if-cpt") || selHas(h, "sec-if-cpt") || selHas(h, "sec-cpt"), { signal: "sec-if-cpt", interstitial: true });
-      add(out, urlHas(h, "edgesuite.net") || h.text.includes("edgesuite.net"), { signal: "edgesuite.net" });
-      add(out, h.cookies.includes("sec_cpt"), { signal: "sec_cpt cookie", weak: true });
-      return out;
-    };
-    imperva = (h) => {
-      const out = [];
-      add(out, h.text.includes("incapsula incident id"), { signal: "Incapsula incident ID", interstitial: true });
-      add(out, urlHas(h, "_incapsula_resource") || h.text.includes("_incapsula_resource"), { signal: "_Incapsula_Resource", weak: true });
-      add(
-        out,
-        h.cookies.some((c) => c.startsWith("incap_ses")),
-        { signal: "incap_ses cookie", weak: true }
-      );
-      return out;
-    };
-    arkose = (h) => {
-      const out = [];
-      const f = frameHas(h, "arkoselabs.com") ?? frameHas(h, "funcaptcha");
-      add(out, f, { signal: f?.includes("funcaptcha") ? "funcaptcha" : "arkoselabs.com", widget: true });
-      add(out, scriptHas(h, "arkoselabs.com") ?? scriptHas(h, "funcaptcha"), { signal: "arkose script", weak: true });
-      return out;
-    };
-    hcaptcha = (h) => {
-      const out = [];
-      add(out, frameHas(h, "hcaptcha.com"), { signal: "hcaptcha.com frame", widget: true });
-      add(out, scriptHas(h, "hcaptcha.com"), { signal: "hcaptcha.com script", weak: true });
-      add(out, selHas(h, ".h-captcha"), { signal: ".h-captcha", widget: true });
-      return out;
-    };
-    recaptcha = (h) => {
-      const out = [];
-      add(out, frameHas(h, "google.com/recaptcha") || frameHas(h, "recaptcha.net"), { signal: "recaptcha frame", widget: true });
-      add(out, scriptHas(h, "google.com/recaptcha") || scriptHas(h, "recaptcha.net"), { signal: "recaptcha script", weak: true });
-      add(out, selHas(h, ".g-recaptcha"), { signal: ".g-recaptcha", widget: true });
-      return out;
-    };
-    VENDORS2 = [
-      ["datadome", datadome],
-      ["cloudflare", cloudflare],
-      ["perimeterx", perimeterx],
-      ["akamai", akamai],
-      ["imperva", imperva],
-      ["arkose", arkose],
-      ["hcaptcha", hcaptcha],
-      ["recaptcha", recaptcha]
-    ];
-    GENERIC_PHRASES = [
-      "captcha",
-      "are you a robot",
-      "are you human",
-      "verify you are human",
-      "verify you're human",
-      "unusual traffic",
-      "checking your browser",
-      "verifiez que vous etes humain",
-      "je ne suis pas un robot"
-    ];
-    PROBE_TIMEOUT_MS3 = 3e3;
-    PROBE = `(() => {
-  const sel = ${JSON.stringify(CHALLENGE_SELECTORS)}.filter((s) => { try { return !!document.querySelector(s); } catch { return false; } });
-  const nav = performance.getEntriesByType("navigation")[0];
-  return {
-    url: location.href,
-    title: document.title || "",
-    text: (document.body ? document.body.innerText : "").slice(0, 4096),
-    scriptUrls: Array.from(document.scripts, (s) => s.src).filter(Boolean),
-    iframeSrcs: Array.from(document.querySelectorAll("iframe"), (f) => f.src).filter(Boolean),
-    cookieNames: (() => { try { return document.cookie.split(";").map((c) => c.split("=")[0].trim()).filter(Boolean); } catch (e) { return []; } })(),
-    selectors: sel,
-    status: nav && nav.responseStatus > 0 ? nav.responseStatus : undefined,
-  };
-})()`;
-    strings = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
   }
 });
 
@@ -12555,7 +14588,8 @@ var init_overlay = __esm({
     } catch (e) {}
     for (const el of els) if (!keep(el)) el.remove();
   }
-  return { html: parsed.documentElement.outerHTML, url: location.href };
+  // Told apart from the markup: the form of a sign-in page may be one of the dialogs taken out.
+  return { html: parsed.documentElement.outerHTML, url: location.href, password: !!document.querySelector('input[type="password" i]') };
 })()`;
   }
 });
@@ -12594,7 +14628,8 @@ async function evaluate(page, expression) {
   try {
     const r = await page.send("Runtime.evaluate", { expression, returnByValue: true }, { timeoutMs: EVAL_TIMEOUT_MS });
     return r.result?.value;
-  } catch {
+  } catch (e) {
+    if (isSessionGone(e)) throw e;
     return void 0;
   }
 }
@@ -12658,6 +14693,7 @@ function checker(page, cond, now, net) {
   let streak = 0;
   return async () => {
     const probe = await probeChallenge({ page });
+    if (!probe.ok && probe.gone) throw probe.gone;
     streak = probe.ok && !probe.challenge?.blocking ? streak + 1 : 0;
     return streak >= 2;
   };
@@ -12698,6 +14734,7 @@ var init_wait = __esm({
   "src/browser/wait.ts"() {
     "use strict";
     init_brand();
+    init_cdp();
     init_challenge();
     init_deps();
     WaitTimeoutError = class extends Error {
@@ -12820,7 +14857,6 @@ async function render(url, opts, deps, timeoutMs, run) {
     const { host, port, pid, browserSocket } = session;
     launched = { host, port, wsBrowserUrl: browserSocket, ...pid !== void 0 ? { pid } : {}, deps };
   }
-  const page = session.page;
   let status;
   let mime;
   let mainFrame;
@@ -12829,7 +14865,9 @@ async function render(url, opts, deps, timeoutMs, run) {
     status = p.response.status;
     mime = typeof p.response.mimeType === "string" ? p.response.mimeType : void 0;
   };
-  try {
+  let handed = false;
+  const attempt = async (loaded) => {
+    const page = session.page;
     if (run.stopped) throw new Error("stopped");
     mainFrame = (await page.send("Page.getFrameTree")).frameTree.frame.id;
     page.on("Network.responseReceived", onResponse);
@@ -12837,7 +14875,12 @@ async function render(url, opts, deps, timeoutMs, run) {
     await page.send("Page.setDownloadBehavior", { behavior: "deny" }).catch((e) => {
       throw new Error(`could not refuse downloads in the reading tab (${e.message}), so ${url} was not loaded`);
     });
-    const nav = await session.navigate(url, { waitUntil: "load", timeoutMs });
+    let nav = { url };
+    if (loaded)
+      await waitFor(session, { load: true }, { timeoutMs: Math.min(AFTER_WALL_LOAD_MS, timeoutMs / 3), deps }).catch((e) => {
+        if (isSessionGone(e)) throw e;
+      });
+    else nav = await session.navigate(url, { waitUntil: "load", timeoutMs });
     if (mime && !WEB_PAGE.test(mime)) throw new Error(`${url} is not a web page but ${mime}`);
     if (opts.waitUntil !== "load") {
       const idleMs = opts.waitUntil === "idle" ? timeoutMs / 2 : Math.min(IDLE_CAP_MS, timeoutMs);
@@ -12854,21 +14897,37 @@ async function render(url, opts, deps, timeoutMs, run) {
       );
       const finalUrl = typeof got.result?.value?.url === "string" ? got.result.value.url : nav.url;
       const html = typeof got.result?.value?.html === "string" ? got.result.value.html : "";
-      return { ...extractFromHtml(html, finalUrl, opts), finalUrl, status: statusNow(), extractor: "browser" };
+      const read3 = extractFromHtml(html, finalUrl, opts);
+      const field = got.result?.value?.password === true ? '<input type="password">' : "";
+      const door2 = signInPage(url, { url: finalUrl, status: statusNow(), body: html + field });
+      const note = [door2 && signInNote(url, finalUrl), hiddenNote(read3.hiddenDropped)].filter(Boolean).join(" ");
+      return { ...read3, finalUrl, status: statusNow(), extractor: "browser", ...door2 ? { obstacle: door2 } : {}, ...note ? { note } : {} };
     };
-    const challenge = await detectChallenge(session);
+    const seen = await detectChallenge(session);
     const first = await take();
+    const quoted = !!seen && code < 400 && !provenByMarkup(seen.signals) && !!first.text.trim() && !isCheckSpeaking(`${first.title ?? ""}
+${first.text}`);
+    const challenge = quoted ? null : seen;
     const blocked = (c) => ({
       text: "",
       finalUrl: first.finalUrl,
       status: code >= 400 ? code : 403,
       extractor: "browser",
+      ...asksForAHuman(c) ? { humanCheck: { by: c.kind, finalUrl: first.finalUrl, status: code >= 400 ? code : 403, signals: c.signals } } : {},
       note: `${c.kind} challenge \u2014 open it with \`${brand().cli} browser open ${url}\` and let the human solve it`
     });
     const asIs = challenge?.blocking ? blocked(challenge) : first;
     if (!opts.human) return asIs;
-    const found = challenge?.blocking ? `${challenge.kind} challenge` : humanWall(first.text);
-    if (!found) return first;
+    const door = first.obstacle?.kind === "sign-in" ? "sign-in page" : void 0;
+    const found = challenge?.blocking ? `${challenge.kind} challenge` : humanWall(first.text) ?? door;
+    const past = (r, note) => ({
+      ...r,
+      status: r.status >= 400 ? 200 : r.status,
+      ...note ? { note } : {},
+      handoff: "cleared"
+    });
+    if (!found) return handed ? past(first) : first;
+    if (handed && !loaded) return { ...asIs, note: [asIs.note, "Its tab was closed before anyone got past it."].filter(Boolean).join(" "), handoff: "timeout" };
     const wall = `${/^[aeiou]/i.test(found) ? "an" : "a"} ${found}`;
     const nobody = session.headless ? "the browser runs headless" : canShowWindow(deps.platform) ? void 0 : "no window can be shown here";
     if (nobody) return { ...asIs, note: [asIs.note, `It needs a human, and ${nobody}.`].filter(Boolean).join(" "), handoff: "no-window" };
@@ -12879,20 +14938,27 @@ async function render(url, opts, deps, timeoutMs, run) {
       const why = answer === "never" ? `It needs a human, and handoffs are off (${envName("HUMAN_ASK")}=never).` : answer === "later" ? "It needs a human, who chose to get past it later." : "It needs a human, and nobody answered the question whether to bring it forward.";
       return { ...asIs, note: [asIs.note, why].filter(Boolean).join(" "), handoff: "declined" };
     }
+    handed = true;
     const cleared = await handOff(session, url, wall, !!challenge?.blocking, human, deps, take, opts.signal);
     if (answer === "solve" && !cleared) answered = { answer: "no-answer", at: deps.now() };
     if (answer === "solve" && cleared) await deps.notifyHuman(1, 1).catch(() => false);
-    if (cleared)
-      return {
-        ...cleared,
-        status: cleared.status >= 400 ? 200 : cleared.status,
-        note: [cleared.note, `Read after a human got past ${wall}.`].filter(Boolean).join(" "),
-        handoff: "cleared"
-      };
+    if (cleared) return past(cleared, [cleared.note, `Read after a human got past ${wall}.`].filter(Boolean).join(" "));
     const secs = Math.round((human.timeoutMs ?? humanTimeoutMs()) / 1e3);
     return { ...asIs, note: [asIs.note, `Nobody got past it within ${secs} s.`].filter(Boolean).join(" "), handoff: "timeout" };
+  };
+  try {
+    try {
+      return await attempt(false);
+    } catch (e) {
+      if (!isSessionGone(e) || run.stopped) throw e;
+    }
+    try {
+      return await attempt(await session.reattach());
+    } catch (e) {
+      if (!isSessionGone(e)) throw e;
+      throw new Error("the page closed or replaced its own tab while it loaded, twice");
+    }
   } finally {
-    page.off("Network.responseReceived", onResponse);
     await deps.discovery.closeTarget(session.port, session.targetId, session.host).catch(() => {
     });
     await session.detach();
@@ -12936,7 +15002,7 @@ async function handOff(session, url, wall, challenged, human, deps, take, signal
       const challenge = await detectChallenge(session);
       if (!challenge?.blocking) {
         const r = await take();
-        if (!humanWall(r.text)) {
+        if (!humanWall(r.text) && r.obstacle?.kind !== "sign-in") {
           tell(`${cli}: got past it \u2014 read ${url}.`);
           return r;
         }
@@ -12960,6 +15026,8 @@ async function read(url, opts) {
   const cancelled = () => new Error(`reading ${url} in the browser was cancelled`);
   const { signal } = opts;
   if (signal?.aborted) throw cancelled();
+  const offline = offlineRefusal(url);
+  if (offline) throw new Error(offline);
   const deps = browserDeps(opts.deps);
   const timeoutMs = opts.timeoutMs ?? envInt("BROWSER_TIMEOUT_MS", 3e4, 5e3, 3e5);
   const human = opts.human === true ? {} : opts.human || void 0;
@@ -12973,7 +15041,7 @@ async function read(url, opts) {
   const work = track(render(url, opts, deps, timeoutMs, run));
   work.then(release, release);
   let stop;
-  const cut = new Promise((_, reject) => {
+  const cut2 = new Promise((_, reject) => {
     stop = reject;
   });
   const budgetMs = humanMs ? 2 * timeoutMs + humanMs : timeoutMs;
@@ -12981,7 +15049,7 @@ async function read(url, opts) {
   const onAbort = () => stop(cancelled());
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    return await Promise.race([work, cut]);
+    return await Promise.race([work, cut2]);
   } catch (e) {
     run.stopped = true;
     work.catch(() => {
@@ -12999,8 +15067,14 @@ var init_read = __esm({
     "use strict";
     init_ask();
     init_brand();
+    init_cache_mode();
     init_fetch();
+    init_html();
+    init_cdp();
     init_challenge();
+    init_human_check();
+    init_obstacle();
+    init_stand_in();
     init_deps();
     init_launch();
     init_discovery();
@@ -13026,13 +15100,14 @@ var init_read = __esm({
 });
 
 // src/version.ts
-var ENGINE_VERSION = "1.42.6";
+var ENGINE_VERSION = "1.43.0";
 
 // src/index.ts
 init_brand();
 init_pdf();
 init_doc();
 init_video();
+init_redact();
 
 // src/browser.ts
 init_session();
@@ -13339,12 +15414,14 @@ init_ask();
 
 // src/harness.ts
 init_brand();
+init_cache_mode();
 init_fetch();
+init_html();
 init_exec();
 init_walls();
-import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync12, rmSync as rmSync8, writeFileSync as writeFileSync7 } from "fs";
+import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync13, rmSync as rmSync8, writeFileSync as writeFileSync9 } from "fs";
 import { tmpdir as tmpdir4 } from "os";
-import { join as join16 } from "path";
+import { join as join17 } from "path";
 var ALL_HARNESSES = ["claude", "codex", "opencode"];
 var runner = runWithInput;
 function setHarnessRunner(run) {
@@ -13425,9 +15502,9 @@ function invocation(h, schema, work) {
       ]
     };
   if (h === "codex") {
-    const schemaFile = join16(work, "schema.json");
-    const outFile = join16(work, "out.json");
-    writeFileSync7(schemaFile, JSON.stringify(schema));
+    const schemaFile = join17(work, "schema.json");
+    const outFile = join17(work, "out.json");
+    writeFileSync9(schemaFile, JSON.stringify(schema));
     return {
       args: [
         "--search",
@@ -13483,7 +15560,7 @@ function readOpencodeEvents(stdout) {
   return { answer, fetched, ...error ? { error } : {} };
 }
 async function call(h, prompt, schema, timeoutMs) {
-  const work = mkdtempSync3(join16(tmpdir4(), "harness-"));
+  const work = mkdtempSync3(join17(tmpdir4(), "harness-"));
   try {
     const inv = invocation(h, schema, work);
     const args = h === "opencode" ? [...inv.args, prompt] : inv.args;
@@ -13497,7 +15574,7 @@ async function call(h, prompt, schema, timeoutMs) {
     if (h === "codex") {
       let answer = "";
       try {
-        answer = readFileSync12(inv.outFile, "utf8");
+        answer = readFileSync13(inv.outFile, "utf8");
       } catch {
         answer = r.stdout;
       }
@@ -13559,6 +15636,7 @@ function httpUrl2(raw) {
   }
 }
 async function searchVia(h, queries, opts = {}) {
+  if (cacheMode().offline) return { harness: h, hits: [], notes: [`${h} was not asked to search: offline.`] };
   const r = await call(h, searchPrompt(queries, opts.perQuery ?? 8), SEARCH_SCHEMA, opts.timeoutMs ?? harnessTimeoutMs());
   if (!r.ok) return { harness: h, hits: [], notes: [`Harness search via ${r.error}.`] };
   const obj = firstJsonObject(r.answer);
@@ -13585,21 +15663,26 @@ function readPrompt(url) {
   ].join("\n");
 }
 function asText(raw) {
-  return /^\s*<(?:!doctype|html|head|body)\b/i.test(raw) ? htmlToText(extractMainHtml(raw)) : raw;
+  if (!/^\s*<(?:!doctype|html|head|body)\b/i.test(raw)) return { text: raw };
+  const { html, hidden } = mainContent(raw);
+  const note = hiddenNote(hidden);
+  return { text: htmlToText(html), ...note ? { note } : {} };
 }
 async function readVia(h, url, opts = {}) {
+  if (cacheMode().offline) return { harness: h, status: "failed", relayed: true, note: `${h} was not asked to read ${url}: offline.` };
   const r = await call(h, readPrompt(url), READ_SCHEMA, opts.timeoutMs ?? harnessTimeoutMs());
   if (!r.ok) return { harness: h, status: "failed", relayed: true, note: `Harness read of ${url} via ${r.error}.` };
   const raw = r.fetched.get(url) ?? [...r.fetched.values()][0];
   const obj = firstJsonObject(r.answer);
   if (raw?.trim()) {
+    const page = asText(raw);
     return {
       harness: h,
       status: "read",
       ...obj?.title ? { title: obj.title } : {},
-      text: asText(raw),
+      text: page.text,
       relayed: false,
-      note: `Read ${url} via ${h}'s own fetch tool.`
+      note: [`Read ${url} via ${h}'s own fetch tool.`, page.note].filter(Boolean).join(" ")
     };
   }
   if (obj?.status !== "read" || !obj.text?.trim()) return { harness: h, status: "blocked", relayed: true, note: `${h} could not read ${url} either.` };
@@ -13622,6 +15705,7 @@ function harnessWorthReading(read3) {
 }
 async function rescueViaHarnesses(url, read3, use, opts = {}) {
   if (!use.length || !harnessWorthReading(read3)) return { notes: [] };
+  if (cacheMode().offline) return { notes: ["No other agent was asked: offline."] };
   const notes = [];
   for (const h of use) {
     const got = await readVia(h, url, opts);
@@ -13639,9 +15723,13 @@ init_markdown2();
 init_markdown_text();
 init_firecrawl();
 init_text();
+init_qualified();
 init_url();
 init_rank();
 init_walls();
+init_human_check();
+init_obstacle();
+init_host_page();
 
 // src/citable.ts
 var API_HOSTS = /* @__PURE__ */ new Set([
@@ -13776,14 +15864,15 @@ init_exec2();
 
 // src/repo.ts
 init_brand();
+init_cache_mode();
 init_exec2();
 init_forge_host();
 init_private_dir();
 init_text();
 init_shared();
-import { createHash as createHash4, randomBytes as randomBytes2 } from "crypto";
-import { existsSync as existsSync11, mkdirSync as mkdirSync7, readdirSync as readdirSync8, renameSync as renameSync4, rmSync as rmSync9, statSync as statSync9 } from "fs";
-import { basename as basename4, join as join17, resolve as resolve6 } from "path";
+import { createHash as createHash5, randomBytes as randomBytes2 } from "crypto";
+import { existsSync as existsSync11, mkdirSync as mkdirSync8, readdirSync as readdirSync9, realpathSync as realpathSync3, renameSync as renameSync4, rmSync as rmSync9, rmdirSync as rmdirSync2, statSync as statSync9 } from "fs";
+import { basename as basename6, dirname as dirname4, isAbsolute as isAbsolute3, join as join18, resolve as resolve6 } from "path";
 function repoCacheRoot() {
   return env("REPO_DIR") ?? brand().repoDir ?? userTmpDir("repos");
 }
@@ -13802,7 +15891,7 @@ function resolveRepo(raw, opts = {}) {
   if (trimmed && opts.local !== false) {
     const asPath = resolve6(trimmed);
     if (existsSync11(asPath) && statSync9(asPath).isDirectory()) {
-      return { raw: trimmed, host: "local", isLocal: true, slug: `local-${slugify(`${basename4(asPath)}-${asPath}`)}` };
+      return { raw: trimmed, host: "local", isLocal: true, slug: `local-${slugify(`${basename6(asPath)}-${asPath}`)}` };
     }
   }
   const p = filePath(trimmed);
@@ -13810,7 +15899,7 @@ function resolveRepo(raw, opts = {}) {
     return {
       raw: trimmed,
       host: "file",
-      ...basename4(p) ? { repo: basename4(p) } : {},
+      ...basename6(p) ? { repo: basename6(p) } : {},
       cloneUrl: trimmed,
       isLocal: false,
       slug: `file-${repoSlug(p)}`
@@ -13879,7 +15968,7 @@ function trimRuns(s, ch, start = true) {
   return s.slice(a, b);
 }
 var fold = (k) => trimRuns(k.replace(/[^a-z0-9._-]+/g, "-"), "-");
-var sha256Hex = (k) => createHash4("sha256").update(k).digest("hex");
+var sha256Hex = (k) => createHash5("sha256").update(k).digest("hex");
 function repoSlug(key) {
   const k = key.toLowerCase();
   const folded = fold(k);
@@ -13915,7 +16004,7 @@ async function ensureClone(ref, opts = {}) {
   const branch = opts.branch?.trim() || void 0;
   if (branch?.startsWith("-")) throw new Error(`"${branch}" is not a branch name`);
   if (!ref.slug || ref.slug === "." || ref.slug === ".." || /[/\\\0]/.test(ref.slug)) throw new Error(`"${ref.slug}" is not a repository slug`);
-  const dir = join17(openRepoCache(), branch ? `${ref.slug}@${branchSlug(branch)}` : ref.slug);
+  const dir = join18(openRepoCache(), branch ? `${ref.slug}@${branchSlug(branch)}` : ref.slug);
   const pending = inflight2.get(dir);
   if (pending && !opts.refresh) {
     return pending.catch((e) => {
@@ -13931,44 +16020,120 @@ async function ensureClone(ref, opts = {}) {
   return work;
 }
 var inflight2 = /* @__PURE__ */ new Map();
+function offlineRemote(remote) {
+  if (!cacheMode().offline || !remote || isAbsolute3(remote) || /^file:/i.test(remote)) return false;
+  return !/^[a-z][a-z0-9+.-]*:\/\//i.test(remote) || offlineRefusal(remote) !== void 0;
+}
 function branchSlug(branch) {
-  return `${slugify(branch, { max: 40, fallback: "branch" })}-${createHash4("sha256").update(branch).digest("hex").slice(0, 8)}`;
+  return `${slugify(branch, { max: 40, fallback: "branch" })}-${createHash5("sha256").update(branch).digest("hex").slice(0, 8)}`;
 }
 async function obtainClone(ref, dir, opts) {
   let target = dir;
-  if (!existsSync11(join17(dir, ".git")) && !opts.branch) {
+  if (!existsSync11(join18(dir, ".git")) && !opts.branch) {
     for (const old of legacySlugs(ref)) {
-      const legacy = join17(repoCacheRoot(), old);
-      const origin = existsSync11(join17(legacy, ".git")) ? originUrl(legacy) : void 0;
+      const legacy = join18(repoCacheRoot(), old);
+      const origin = existsSync11(join18(legacy, ".git")) ? originUrl(legacy) : void 0;
       if (origin && resolveRepo(origin).slug === ref.slug) {
         target = legacy;
         break;
       }
     }
   }
-  if (existsSync11(join17(target, ".git"))) return opts.refresh ? refreshClone(ref, target, opts.branch) : target;
+  if (existsSync11(join18(target, ".git"))) {
+    if (opts.refresh) return refreshClone(ref, target, opts.branch);
+    remember(target, splitLogin(ref.cloneUrl));
+    return target;
+  }
   return freshClone(ref, dir, opts.branch);
 }
 function shownUrl(cloneUrl) {
-  return (cloneUrl ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, "$1");
+  return (cloneUrl ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
+}
+function splitLogin(remote) {
+  const m = /^(https?:\/\/)([^/?#]*)@(.*)$/is.exec(remote);
+  if (!m) return { url: remote };
+  const url = `${m[1]}${m[3]}`;
+  const colon = m[2].indexOf(":");
+  const decoded2 = (s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  const user = decoded2(colon < 0 ? m[2] : m[2].slice(0, colon));
+  const password = colon < 0 ? void 0 : decoded2(m[2].slice(colon + 1));
+  if (/[\r\n\0]/.test(`${user}${password ?? ""}`)) throw new Error(`the login in the address of ${shownUrl(remote)} holds a line break, which git refuses`);
+  if (!user && !password) return { url };
+  return { url, login: { user, ...password !== void 0 ? { password } : {} } };
+}
+var LOGIN_HELPER = `!f() { if test "$1" = get; then printf 'username=%s\\npassword=%s\\n' "$GIT_REMOTE_LOGIN_USER" "$GIT_REMOTE_LOGIN_PASSWORD"; fi; }; f`;
+var siteOf2 = (url) => /^https?:\/\/[^/?#]+/i.exec(url)?.[0].toLowerCase() ?? "";
+function loginEnv({ url, login }) {
+  if (!login) return {};
+  const settings = login.password === void 0 ? [[`credential.${siteOf2(url)}.username`, login.user]] : [
+    [`credential.${siteOf2(url)}.helper`, ""],
+    [`credential.${siteOf2(url)}.helper`, LOGIN_HELPER]
+  ];
+  const from = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  return {
+    ...login.password === void 0 ? {} : { GIT_REMOTE_LOGIN_USER: login.user, GIT_REMOTE_LOGIN_PASSWORD: login.password },
+    GIT_CONFIG_COUNT: String(from + settings.length),
+    ...Object.fromEntries(
+      settings.flatMap(([k, v], i) => [
+        [`GIT_CONFIG_KEY_${from + i}`, k],
+        [`GIT_CONFIG_VALUE_${from + i}`, v]
+      ])
+    )
+  };
+}
+var logins = /* @__PURE__ */ new Map();
+function remember(dir, remote) {
+  if (remote.login) logins.set(dir, remote);
+}
+function isOurClone(dir) {
+  try {
+    return dirname4(realpathSync3(dir)) === realpathSync3(repoCacheRoot());
+  } catch {
+    return false;
+  }
+}
+async function originEnv(dir, asked) {
+  const read3 = await shAsync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { timeoutMs: 1e4 });
+  const origin = splitLogin(read3.stdout.trim());
+  if (origin.login) await shAsync("git", ["-C", dir, "config", "remote.origin.url", origin.url], { timeoutMs: 1e4 });
+  const use = [asked, origin, logins.get(dir)].find((r) => r?.login && siteOf2(r.url) === siteOf2(origin.url));
+  if (!use) return remoteEnv();
+  remember(dir, use);
+  return { ...remoteEnv(), ...loginEnv(use) };
 }
 function gitSaid(ref, r) {
   const said = r.stderr.trim() || `exit ${r.status}`;
-  return ref.cloneUrl ? said.split(ref.cloneUrl).join(shownUrl(ref.cloneUrl)) : said;
+  const shown = (ref.cloneUrl ? said.split(ref.cloneUrl).join(shownUrl(ref.cloneUrl)) : said).replace(/(https?:\/\/)[^\s/?#]*@/gi, "$1");
+  return askedToSignIn(r) ? `repository not found, or private and git has no credentials for it (git said: ${shown})` : shown;
 }
+function askedToSignIn(r) {
+  return /could not read (?:Username|Password) for|terminal prompts disabled|Authentication failed for/i.test(r.stderr);
+}
+var remoteEnv = () => ({ GIT_TERMINAL_PROMPT: "0", ...process.env, LC_ALL: "C" });
 async function refreshClone(ref, dir, branch) {
+  if (offlineRemote(ref.cloneUrl)) {
+    throw Object.assign(new Error(`offline: ${shownUrl(ref.cloneUrl)} was not refreshed (the cached tree at ${dir} is unchanged)`), { cachedTree: dir });
+  }
   deepened.delete(dir);
   const probe = await shAsync("git", ["-C", dir, "rev-parse", "--is-shallow-repository"], { timeoutMs: 1e4 });
   const shallow = probe.stdout.trim() !== "false";
+  const gitEnv = await originEnv(dir, splitLogin(ref.cloneUrl));
   const fetched = await shAsync("git", ["-C", dir, "fetch", "--quiet", ...shallow ? ["--depth", "1"] : [], "origin", branch ?? "HEAD"], {
-    timeoutMs: fetchTimeoutMs()
+    timeoutMs: fetchTimeoutMs(),
+    env: gitEnv
   });
   if (!fetched.ok) {
     throw Object.assign(new Error(`refresh failed for ${shownUrl(ref.cloneUrl)}: ${gitSaid(ref, fetched)} (the cached tree at ${dir} is unchanged)`), {
       cachedTree: dir
     });
   }
-  const reset = await shAsync("git", ["-C", dir, "reset", "--quiet", "--hard", "FETCH_HEAD"], { timeoutMs: fetchTimeoutMs() });
+  const reset = await shAsync("git", ["-C", dir, "reset", "--quiet", "--hard", "FETCH_HEAD"], { timeoutMs: fetchTimeoutMs(), env: gitEnv });
   if (!reset.ok) throw new Error(`refresh of ${dir} fetched ${shownUrl(ref.cloneUrl)} but could not check it out: ${gitSaid(ref, reset)}`);
   return dir;
 }
@@ -13981,27 +16146,37 @@ function discard(path) {
 }
 function sweepStaging(staging) {
   try {
-    for (const name of readdirSync8(staging)) {
-      const at = join17(staging, name);
+    for (const name of readdirSync9(staging)) {
+      const at = join18(staging, name);
       if (Date.now() - statSync9(at).mtimeMs > STALE_STAGING_MS) rmSync9(at, { recursive: true, force: true });
     }
   } catch {
   }
 }
+function setAside(dir) {
+  if (!existsSync11(dir) || existsSync11(join18(dir, ".git"))) return;
+  if (readdirSync9(dir).length === 0) rmdirSync2(dir);
+  else renameSync4(dir, `${dir}.not-a-clone-${randomBytes2(4).toString("hex")}`);
+}
 async function freshClone(ref, dir, branch) {
-  const staging = join17(repoCacheRoot(), ".partial");
-  mkdirSync7(staging, { recursive: true });
+  if (offlineRemote(ref.cloneUrl)) throw new Error(`offline: ${shownUrl(ref.cloneUrl)} is not in the clone cache, and was not cloned`);
+  const staging = join18(repoCacheRoot(), ".partial");
+  mkdirSync8(staging, { recursive: true });
   sweepStaging(staging);
+  const remote = splitLogin(ref.cloneUrl);
+  const gitEnv = { ...remoteEnv(), ...loginEnv(remote) };
   const attempt = async (filter) => {
-    const tmp = join17(staging, `${basename4(dir)}-${process.pid}-${randomBytes2(4).toString("hex")}`);
-    const args = ["clone", "--depth", "1", ...filter ? ["--filter=blob:none"] : [], ...branch ? ["--branch", branch] : [], "--", ref.cloneUrl, tmp];
-    const r = await shAsync("git", args, { timeoutMs: cloneTimeoutMs() });
+    const tmp = join18(staging, `${basename6(dir)}-${process.pid}-${randomBytes2(4).toString("hex")}`);
+    const args = ["clone", "--depth", "1", ...filter ? ["--filter=blob:none"] : [], ...branch ? ["--branch", branch] : [], "--", remote.url, tmp];
+    const r = await shAsync("git", args, { timeoutMs: cloneTimeoutMs(), env: gitEnv });
     if (!r.ok) discard(tmp);
     return { r, tmp };
   };
   let done = await attempt(true);
   if (!done.r.ok) {
     const first = done.r;
+    if (askedToSignIn(first) || /^fatal: repository '.*' not found$/m.test(first.stderr))
+      throw new Error(`git clone failed for ${shownUrl(ref.cloneUrl)}: ${gitSaid(ref, first)}`);
     done = await attempt(false);
     if (!done.r.ok) {
       throw new Error(
@@ -14013,14 +16188,15 @@ async function freshClone(ref, dir, branch) {
       );
     }
   }
-  if (!existsSync11(done.tmp) || readdirSync8(done.tmp).length === 0) throw new Error(`clone produced an empty tree for ${shownUrl(ref.cloneUrl)}`);
-  if (existsSync11(dir) && !existsSync11(join17(dir, ".git"))) rmSync9(dir, { recursive: true, force: true });
+  if (!existsSync11(done.tmp) || readdirSync9(done.tmp).length === 0) throw new Error(`clone produced an empty tree for ${shownUrl(ref.cloneUrl)}`);
   try {
+    setAside(dir);
     renameSync4(done.tmp, dir);
   } catch (e) {
     discard(done.tmp);
-    if (!existsSync11(join17(dir, ".git"))) throw new Error(`could not move the clone of ${shownUrl(ref.cloneUrl)} into ${dir}: ${e.message}`);
+    if (!existsSync11(join18(dir, ".git"))) throw new Error(`could not move the clone of ${shownUrl(ref.cloneUrl)} into ${dir}: ${e.message}`);
   }
+  remember(dir, remote);
   return dir;
 }
 var deepened = /* @__PURE__ */ new Map();
@@ -14042,13 +16218,24 @@ async function computeHistoryDepth(dir, opts) {
   const shallow = probe.stdout.trim() === "true";
   const partial = filter.ok && filter.stdout.trim() !== "";
   if (!shallow && !partial) return { ok: true };
-  if (partial) await shAsync("git", ["-C", dir, "config", "remote.origin.partialclonefilter", ""], { timeoutMs: 1e4 });
-  const full = await shAsync("git", ["-C", dir, "fetch", "--quiet", ...partial ? ["--refetch"] : [], ...shallow ? ["--unshallow"] : [], "origin"], {
-    timeoutMs: historyTimeoutMs()
-  });
-  if (full.ok) return { ok: true };
+  if (offlineRemote(originUrl(dir)))
+    return { ok: false, note: "The full history was not fetched: offline. What this clone holds is limited to its latest commits." };
+  const unfiltered = partial ? ["-c", "remote.origin.partialclonefilter="] : [];
+  const gitEnv = isOurClone(dir) ? await originEnv(dir) : remoteEnv();
+  const full = await shAsync(
+    "git",
+    ["-C", dir, ...unfiltered, "fetch", "--quiet", ...partial ? ["--refetch"] : [], ...shallow ? ["--unshallow"] : [], "origin"],
+    { timeoutMs: historyTimeoutMs(), env: gitEnv }
+  );
+  if (full.ok) {
+    if (partial) await shAsync("git", ["-C", dir, "config", "remote.origin.partialclonefilter", ""], { timeoutMs: 1e4 });
+    return { ok: true };
+  }
   if (shallow && !partial) {
-    const deepen = await shAsync("git", ["-C", dir, "fetch", "--quiet", `--deepen=${opts.deepen ?? 500}`, "origin"], { timeoutMs: fetchTimeoutMs() });
+    const deepen = await shAsync("git", ["-C", dir, "fetch", "--quiet", `--deepen=${opts.deepen ?? 500}`, "origin"], {
+      timeoutMs: fetchTimeoutMs(),
+      env: gitEnv
+    });
     return deepen.ok ? { ok: true, note: `History deepened to ~${opts.deepen ?? 500} commits (full unshallow failed); older changes may be missing.` } : { ok: false, note: "Shallow clone could not be deepened (offline?); history is limited to the latest commit." };
   }
   return { ok: false, note: "Could not fetch full history (offline, or the repo is too large); history results may be incomplete." };
@@ -14071,6 +16258,7 @@ function sameCommit(a, b) {
 
 // src/forge.ts
 init_brand();
+init_cache_mode();
 init_exec2();
 init_fetch();
 init_forge_host();
@@ -14152,6 +16340,8 @@ function failureText(e) {
   return code && !detail.includes(code) ? `${code}: ${detail}` : detail;
 }
 async function refusal(authorize, url) {
+  const offline = offlineRefusal(url);
+  if (offline) return { ok: false, status: 0, data: void 0, error: offline, permanent: true };
   if (!authorize) return void 0;
   let error;
   try {
@@ -14283,6 +16473,12 @@ function failure(r, forge, ref, action, opts) {
 function failed(r, forge, ref, action, opts) {
   return { items: [], ...failure(r, forge, ref, action, opts) };
 }
+function rowsOf(data, ref, action) {
+  if (!Array.isArray(data)) {
+    return { note: `${action} failed: ${ref.host} answered with something other than a list (a sign-in page, or a proxy's?), so nothing was read.` };
+  }
+  return { rows: data.filter((it) => !!it && typeof it === "object") };
+}
 function repoPath(ref, forge) {
   if (!ref.owner || !ref.repo) return void 0;
   if ([...ref.owner.split("/"), ref.repo].some((s) => !s || DOT_SEGMENT.test(s))) return void 0;
@@ -14331,7 +16527,7 @@ function canonicalLookup(ref, opts) {
   let hit = canonCache.get(key);
   if (!hit) {
     const lookup2 = (async () => {
-      if (ghUsable(ref.host)) {
+      if (ghUsable(ref.host) && !offlineRefusal(`https://${ref.host}/`)) {
         const r2 = await shAsync("gh", ["api", path, "--jq", ".full_name"], { timeoutMs: opts.timeoutMs ?? 15e3 });
         if (r2.ok && r2.stdout.includes("/")) return splitSlug(r2.stdout.trim(), fallback);
       }
@@ -14364,12 +16560,13 @@ async function searchIssues(ref, terms, kind, opts = {}) {
   if (!repoAt) return { items: [], note: `"${ref.raw}" does not name owner/repo.` };
   const wanted = terms.map((t) => t.trim()).filter(Boolean);
   const first = await searchOnce(ref, forge, repoAt, wanted, kind, opts);
-  if (first.items.length || first.note || opts.relax === false) return first;
+  if (first.items.length || first.note && first.note !== SEARCH_CUT_SHORT || opts.relax === false) return first;
   const relaxed = relaxTerms(wanted);
   if (!relaxed) return first;
   const second = await searchOnce(ref, forge, repoAt, relaxed, kind, opts);
-  if (second.note) return second;
-  return { ...second, note: `No match for all the terms; relaxed to "${relaxed.join(" ")}".` };
+  if (second.note && !second.items.length) return second;
+  const why = first.note ? "The search for all the terms ran out of time" : "No match for all the terms";
+  return { ...second, note: [`${why}; relaxed to "${relaxed.join(" ")}".`, second.note].filter(Boolean).join(" ") };
 }
 function relaxTerms(terms) {
   const qualifiers = terms.filter((t) => t.includes(":"));
@@ -14379,6 +16576,8 @@ function relaxTerms(terms) {
   if (best.length < 2 || best.length >= words.length) return void 0;
   return [...best, ...qualifiers];
 }
+var SEARCH_CUT_SHORT = "GitHub search ran out of time before it found anything \u2014 not the same as no match. Try fewer or rarer words.";
+var SEARCH_CUT_PART_WAY = "GitHub search ran out of time: these are the matches it had found by then, not all of them.";
 async function searchOnce(ref, forge, repoAt, terms, kind, opts) {
   const limit = countOption(opts.limit, 10);
   const q = terms.join(" ");
@@ -14390,14 +16589,20 @@ async function searchOnce(ref, forge, repoAt, terms, kind, opts) {
     const url2 = `${apiBase(ref, opts)}/search/issues?q=${encodeURIComponent(`repo:${canon.owner}/${canon.repo} ${filter} ${q}`.trim())}&per_page=${limit}${order}`;
     const r2 = await forgeGet(url2, forge, ref, opts);
     if (!r2.ok) return failed(r2, forge, ref, "GitHub search", opts);
-    return { items: mapGithubIssues(r2.data?.items ?? [], kind) };
+    const found2 = rowsOf(r2.data?.items, ref, "GitHub search");
+    if ("note" in found2) return { items: [], ...found2 };
+    const items2 = mapGithubIssues(found2.rows, kind);
+    if (r2.data?.incomplete_results !== true) return { items: items2 };
+    return { items: items2, note: items2.length ? SEARCH_CUT_PART_WAY : SEARCH_CUT_SHORT };
   }
   if (forge === "gitlab") {
     const path = kind === "pr" ? "merge_requests" : "issues";
     const url2 = `${apiBase(ref, opts)}/${repoAt}/${path}?search=${encodeURIComponent(q)}&per_page=${limit}&order_by=updated_at`;
     const r2 = await forgeGet(url2, forge, ref, opts);
     if (!r2.ok) return failed(r2, forge, ref, "GitLab search", opts);
-    const items2 = (Array.isArray(r2.data) ? r2.data : []).map((it) => ({
+    const found2 = rowsOf(r2.data, ref, "GitLab search");
+    if ("note" in found2) return { items: [], ...found2 };
+    const items2 = found2.rows.map((it) => ({
       kind,
       number: typeof it.iid === "number" ? it.iid : void 0,
       title: String(it.title ?? "").trim(),
@@ -14412,7 +16617,9 @@ async function searchOnce(ref, forge, repoAt, terms, kind, opts) {
   const url = `${apiBase(ref, opts)}/${repoAt}/issues?state=all&type=${kind === "pr" ? "pulls" : "issues"}&limit=${limit}&q=${encodeURIComponent(q)}`;
   const r = await forgeGet(url, forge, ref, opts);
   if (!r.ok) return failed(r, forge, ref, "Gitea search", opts);
-  const items = (Array.isArray(r.data) ? r.data : []).map((it) => ({
+  const found = rowsOf(r.data, ref, "Gitea search");
+  if ("note" in found) return { items: [], ...found };
+  const items = found.rows.map((it) => ({
     kind,
     number: typeof it.number === "number" ? it.number : void 0,
     title: String(it.title ?? "").trim(),
@@ -14434,7 +16641,9 @@ async function listReleases(ref, opts = {}) {
   const url = `${apiBase(ref, opts)}/${repoAt}/releases?per_page=${limit}${forge === "gitlab" ? "" : `&limit=${limit}`}`;
   const r = await forgeGet(url, forge, ref, opts);
   if (!r.ok) return failed(r, forge, ref, "Listing releases", opts);
-  const items = (Array.isArray(r.data) ? r.data : []).map((it) => ({
+  const found = rowsOf(r.data, ref, "Listing releases");
+  if ("note" in found) return { items: [], ...found };
+  const items = found.rows.map((it) => ({
     kind: "release",
     title: String(it.name ?? it.tag_name ?? it.tag ?? "").trim() || String(it.tag_name ?? ""),
     // GitLab has no html_url; its page is `_links.self`, an object's field.
@@ -14457,7 +16666,9 @@ async function listTags(ref, opts = {}) {
   const r = await forgeGet(url, forge, ref, opts);
   if (!r.ok) return failed(r, forge, ref, "Listing tags", opts);
   const tagPage = forge === "gitlab" ? "-/tags" : "releases/tag";
-  const items = (Array.isArray(r.data) ? r.data : []).map((it) => {
+  const found = rowsOf(r.data, ref, "Listing tags");
+  if ("note" in found) return { items: [], ...found };
+  const items = found.rows.map((it) => {
     const name = String(it.name ?? "").trim();
     const commit = it.commit;
     const at = commit?.created_at ?? commit?.created;
@@ -14702,8 +16913,8 @@ function pypiLicense(info, classifiers) {
   if (expression) return expression;
   const license = str4(info.license);
   if (license && license.length <= 100 && !license.includes("\n")) return license;
-  const named = classifiers.filter((c) => c.startsWith("License ::")).map((c) => c.split("::").pop().trim());
-  return named.filter(Boolean).join(", ") || void 0;
+  const named2 = classifiers.filter((c) => c.startsWith("License ::")).map((c) => c.split("::").pop().trim());
+  return named2.filter(Boolean).join(", ") || void 0;
 }
 async function pypiLookup(n, version) {
   const r = await httpJson("GET", PYPI(n, version), void 0, reqOpts());
@@ -14966,258 +17177,8 @@ async function fetchRobots(url, opts = {}) {
   return robots;
 }
 
-// src/structured.ts
-init_entities();
-init_html();
-var openTag = (name) => new RegExp(`<${name}(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`, "gi");
-function parseJsonLd(raw) {
-  try {
-    return JSON.parse(raw);
-  } catch {
-  }
-  const lenient = raw.replace(/^\s*(?:\/\*\s*<!\[CDATA\[\s*\*\/|\/\/\s*<!\[CDATA\[|<!\[CDATA\[)/, "").replace(/(?:\/\*\s*\]\]>\s*\*\/|\/\/\s*\]\]>|\]\]>)\s*$/, "").replace(/\s+/g, " ").replace(/,(\s*[}\]])/g, "$1");
-  try {
-    return JSON.parse(lenient);
-  } catch {
-    return void 0;
-  }
-}
-var MAX_JSONLD_DEPTH = 32;
-function nestsDeeper(v, max) {
-  const stack = [[v, 0]];
-  while (stack.length) {
-    const [x, depth] = stack.pop();
-    if (!x || typeof x !== "object") continue;
-    if (depth >= max) return true;
-    for (const y of Array.isArray(x) ? x : Object.values(x)) if (y && typeof y === "object") stack.push([y, depth + 1]);
-  }
-  return false;
-}
-function flattenJsonLd(v, out) {
-  if (Array.isArray(v)) for (const x of v) flattenJsonLd(x, out);
-  else if (v && typeof v === "object" && Array.isArray(v["@graph"])) {
-    for (const x of v["@graph"]) out.push(x);
-  } else out.push(v);
-}
-function extractJsonLd(html) {
-  const out = [];
-  const open2 = new RegExp(`<!--|${openTag("script").source}`, "gi");
-  const close = closeTagRe("script");
-  let commentsClose = true;
-  let m;
-  while (m = open2.exec(html)) {
-    if (m[0] === "<!--") {
-      const end = commentsClose ? html.indexOf("-->", m.index + 2) : -1;
-      if (end < 0) commentsClose = false;
-      else open2.lastIndex = end + 3;
-      continue;
-    }
-    close.lastIndex = open2.lastIndex;
-    const c = close.exec(html);
-    if (!c) break;
-    const type = (htmlAttributes(m[0]).get("type") ?? "").split(";")[0].trim().toLowerCase();
-    if (type === "application/ld+json") {
-      const raw = html.slice(open2.lastIndex, c.index).replace(/^\s*<!--/, "").replace(/-->\s*$/, "").trim();
-      const parsed = raw ? parseJsonLd(raw) : void 0;
-      if (parsed !== void 0 && !nestsDeeper(parsed, MAX_JSONLD_DEPTH)) flattenJsonLd(parsed, out);
-    }
-    open2.lastIndex = c.index + c[0].length;
-  }
-  return out;
-}
-function metaEntries(html) {
-  return metaEntriesIn(dropElements(html, ["script", "style", "template"]));
-}
-function metaEntriesIn(clean3) {
-  const out = [];
-  for (const m of clean3.matchAll(openTag("meta"))) {
-    const attrs = htmlAttributes(m[0]);
-    const key = (attrs.get("property") ?? attrs.get("name") ?? attrs.get("itemprop"))?.trim().toLowerCase();
-    const content = attrs.has("content") ? decodeEntities(attrs.get("content")).trim() : "";
-    if (key && content) out.push([key, content]);
-  }
-  return out;
-}
-function extractMetaTags(html) {
-  const out = /* @__PURE__ */ new Map();
-  for (const [key, content] of metaEntries(html)) if (!out.has(key)) out.set(key, content);
-  return out;
-}
-var isNode = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-var CHROME_TYPES = /* @__PURE__ */ new Set([
-  "Organization",
-  "Corporation",
-  "NewsMediaOrganization",
-  "WebSite",
-  "BreadcrumbList",
-  "ListItem",
-  "SiteNavigationElement",
-  "WPHeader",
-  "WPFooter",
-  "WPSideBar",
-  "WPAdBlock",
-  "Person",
-  "ImageObject",
-  "SearchAction",
-  "ContactPoint",
-  "PostalAddress"
-]);
-var PAGE_TYPES = /* @__PURE__ */ new Set([
-  "WebPage",
-  "ItemPage",
-  "AboutPage",
-  "CollectionPage",
-  "ContactPage",
-  "ProfilePage",
-  "SearchResultsPage",
-  "CheckoutPage",
-  "QAPage",
-  "FAQPage",
-  "MedicalWebPage"
-]);
-var WORK_TYPES = /* @__PURE__ */ new Set([
-  "CreativeWork",
-  "Blog",
-  "Book",
-  "Chapter",
-  "Course",
-  "Dataset",
-  "Game",
-  "Guide",
-  "HowTo",
-  "Legislation",
-  "Movie",
-  "MusicAlbum",
-  "Question",
-  "Recipe",
-  "Report",
-  "SoftwareSourceCode",
-  "Thesis",
-  "VideoGame",
-  "VideoObject",
-  "AudioObject"
-]);
-var WORK_SUFFIX = /(?:Article|Posting|Event|Review|Product|Application|Episode|Series|Recording)$/;
-var isWork = (t) => WORK_TYPES.has(t) || WORK_SUFFIX.test(t);
-var typesOf = (n) => allStrings(n["@type"]).map((t) => t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf(":")) + 1));
-function rank(n) {
-  const types = typesOf(n);
-  if (!types.length) return 1;
-  if (types.some(isWork)) return 4;
-  if (types.some((t) => !CHROME_TYPES.has(t) && !PAGE_TYPES.has(t))) return 3;
-  return types.some((t) => PAGE_TYPES.has(t)) ? 2 : 0;
-}
-function indexById(nodes) {
-  const byId = /* @__PURE__ */ new Map();
-  const visit = (v, depth) => {
-    if (depth > 6) return;
-    if (Array.isArray(v)) {
-      for (const x of v) visit(x, depth + 1);
-      return;
-    }
-    if (!isNode(v)) return;
-    const id = v["@id"];
-    if (typeof id === "string" && Object.keys(v).length > 1 && !byId.has(id)) byId.set(id, v);
-    for (const x of Object.values(v)) if (typeof x === "object") visit(x, depth + 1);
-  };
-  visit(nodes, 0);
-  return byId;
-}
-function allStrings(v) {
-  if (typeof v === "string") return v.trim() ? [v.trim()] : [];
-  if (Array.isArray(v)) return v.flatMap(allStrings);
-  return [];
-}
-function firstString(v) {
-  return allStrings(v)[0];
-}
-function pageMetadata(html, opts = {}) {
-  const clean3 = dropElements(html, METADATA_HIDDEN);
-  const entries = metaEntriesIn(clean3);
-  const meta = /* @__PURE__ */ new Map();
-  for (const [key, content] of entries) if (!meta.has(key)) meta.set(key, content);
-  const jsonLd = extractJsonLd(html);
-  const out = { authors: [], jsonLd };
-  const set = (k, v) => {
-    if (v !== void 0 && out[k] === void 0) out[k] = v;
-  };
-  const authorSeen = /* @__PURE__ */ new Set();
-  const addAuthor = (a) => {
-    if (out.authors.length >= MAX_AUTHORS || authorSeen.has(a)) return;
-    authorSeen.add(a);
-    out.authors.push(a);
-  };
-  const nodes = jsonLd.filter(isNode);
-  const byId = indexById(jsonLd);
-  const deref = (v) => {
-    if (!isNode(v) || typeof v["@id"] !== "string" || "name" in v || "url" in v) return v;
-    return byId.get(v["@id"]) ?? v;
-  };
-  const names = (v) => {
-    if (Array.isArray(v)) return v.flatMap(names);
-    const d = deref(v);
-    return isNode(d) ? allStrings(d.name) : allStrings(d);
-  };
-  const image = (v) => {
-    if (Array.isArray(v)) return v.map(image).find(Boolean);
-    const d = deref(v);
-    return isNode(d) ? firstString(d.url) ?? firstString(d.contentUrl) : firstString(d);
-  };
-  let primary;
-  for (const n of nodes) if (rank(n) > (primary ? rank(primary) : 0)) primary = n;
-  const sources = primary ? [primary, ...nodes.filter((n) => n !== primary && rank(n) === 2)] : [];
-  for (const n of sources) {
-    set("type", firstString(n["@type"]));
-    set("title", firstString(n.headline) ?? names(n.name)[0]);
-    set("description", firstString(n.description));
-    set("publishedAt", firstString(n.datePublished));
-    set("modifiedAt", firstString(n.dateModified));
-    set("imageUrl", image(n.image));
-    set("siteName", names(n.publisher)[0]);
-    if (!out.authors.length) for (const a of names(n.author)) addAuthor(a);
-  }
-  const nameOfA = (...types) => nodes.filter((n) => typesOf(n).some((t) => types.includes(t))).flatMap((n) => names(n.name))[0];
-  set("siteName", nameOfA("WebSite"));
-  set("title", meta.get("og:title") ?? meta.get("twitter:title"));
-  set("description", meta.get("og:description") ?? meta.get("description") ?? meta.get("twitter:description"));
-  set("type", meta.get("og:type"));
-  set("siteName", meta.get("og:site_name"));
-  set("siteName", nameOfA("Organization", "NewsMediaOrganization", "Corporation"));
-  set("publishedAt", meta.get("article:published_time") ?? meta.get("datepublished") ?? meta.get("citation_publication_date"));
-  set("modifiedAt", meta.get("article:modified_time") ?? meta.get("datemodified"));
-  set("imageUrl", meta.get("og:image") ?? meta.get("twitter:image"));
-  set("canonicalUrl", canonicalHref(clean3) ?? sources.map((n) => firstString(n.url)).find(Boolean));
-  const authorKeys = /* @__PURE__ */ new Set(["article:author", "author", "citation_author", "dc.creator"]);
-  for (const [key, v] of entries) if (authorKeys.has(key)) addAuthor(v);
-  if (!primary || rank(primary) < 4) {
-    const read3 = new Set(sources);
-    const rest = nodes.filter((n) => !read3.has(n) && rank(n) > 0);
-    for (const n of rest) {
-      if (out.authors.length) break;
-      for (const a of names(n.author)) addAuthor(a);
-    }
-    set("publishedAt", rest.map((n) => firstString(n.datePublished)).find(Boolean));
-  }
-  set("title", firstElementText(clean3, "title"));
-  if (opts.baseUrl) {
-    for (const k of ["canonicalUrl", "imageUrl"]) {
-      if (out[k] === void 0) continue;
-      const abs = resolveUrl(out[k], opts.baseUrl);
-      if (abs) out[k] = abs;
-      else delete out[k];
-    }
-  }
-  return out;
-}
-var MAX_AUTHORS = 1e4;
-function resolveUrl(url, base3) {
-  try {
-    const abs = new URL(url, base3);
-    return abs.protocol === "http:" || abs.protocol === "https:" ? abs.href : void 0;
-  } catch {
-    return void 0;
-  }
-}
+// src/index.ts
+init_structured();
 
 // src/feed.ts
 init_charset();
@@ -15247,14 +17208,14 @@ function markupOnly(xml) {
   return out + xml.slice(pos);
 }
 function elements(xml, name, limit = Number.POSITIVE_INFINITY) {
-  const scan = markupOnly(xml);
+  const scan2 = markupOnly(xml);
   const open2 = openerRe(name);
   const close = closeTagRe(name);
   const out = [];
   open2.lastIndex = 0;
   let m;
-  while (out.length < limit && (m = open2.exec(scan))) {
-    const tagEnd = scan.indexOf(">", open2.lastIndex);
+  while (out.length < limit && (m = open2.exec(scan2))) {
+    const tagEnd = scan2.indexOf(">", open2.lastIndex);
     if (tagEnd < 0) break;
     const attrs = xml.slice(open2.lastIndex, tagEnd);
     if (attrs.endsWith("/")) {
@@ -15263,7 +17224,7 @@ function elements(xml, name, limit = Number.POSITIVE_INFINITY) {
       continue;
     }
     close.lastIndex = tagEnd + 1;
-    const c = close.exec(scan);
+    const c = close.exec(scan2);
     if (!c) break;
     out.push({ attrs, inner: xml.slice(tagEnd + 1, c.index), from: m.index, to: c.index + c[0].length });
     open2.lastIndex = c.index + c[0].length;
@@ -15314,9 +17275,9 @@ function proseText(block, atom, ...names) {
     const el = elements(block, name, 1)[0];
     if (!el) continue;
     const declared = htmlAttributes(el.attrs).get("type")?.toLowerCase();
-    const decoded = declared === "xhtml" ? "" : xmlText(el.inner);
-    const type = declared ?? (atom ? "text" : name === "title" && !looksLikeHtml(decoded) ? "text" : "html");
-    const text = type === "xhtml" ? fragmentText2(el.inner) : type === "text" || type === "text/plain" ? collapse2(decoded) : fragmentText2(decoded);
+    const decoded2 = declared === "xhtml" ? "" : xmlText(el.inner);
+    const type = declared ?? (atom ? "text" : name === "title" && !looksLikeHtml(decoded2) ? "text" : "html");
+    const text = type === "xhtml" ? fragmentText2(el.inner) : type === "text" || type === "text/plain" ? collapse2(decoded2) : fragmentText2(decoded2);
     if (text) return text;
   }
   return void 0;
@@ -15546,9 +17507,9 @@ async function fetchSitemap(url, opts = {}) {
     return out;
   }
   const fallback = `${origin}/sitemap.xml`;
-  const named = opts.sitemaps ?? [];
-  const queue2 = named.length ? [...named] : [fallback];
-  let guessed = !named.length;
+  const named2 = opts.sitemaps ?? [];
+  const queue2 = named2.length ? [...named2] : [fallback];
+  let guessed = !named2.length;
   const seen = /* @__PURE__ */ new Set();
   const children = /* @__PURE__ */ new Set();
   const notes = [];
@@ -15578,9 +17539,9 @@ async function fetchSitemap(url, opts = {}) {
     opts.onDocument?.(next, fetched);
     if (doc.note) notes.push(doc.note);
     if (!doc.text?.trim()) continue;
-    const parsed = parseSitemap(doc.text);
-    for (const u of parsed.urls) out.urls.push(u);
-    for (const s of parsed.sitemaps) {
+    const parsed3 = parseSitemap(doc.text);
+    for (const u of parsed3.urls) out.urls.push(u);
+    for (const s of parsed3.sitemaps) {
       if (children.has(s)) continue;
       children.add(s);
       out.sitemaps.push(s);
@@ -15604,6 +17565,7 @@ async function fetchFeed(url, opts = {}) {
 
 // src/engines.ts
 init_brand();
+init_cache_mode();
 init_fetch();
 init_locale();
 init_url();
@@ -15784,10 +17746,22 @@ var SPECS = {
     parse: parseMojeek
   }
 };
+var MIN_UNREAD_LINKS = 3;
+function unreadPage(asked, answered3, body) {
+  const site = (u) => new URL(u).hostname.split(".").slice(-2).join(".");
+  try {
+    if (answered3 && site(answered3) !== site(asked)) return `did not answer: ${new URL(answered3).host} did, with a page that holds no results.`;
+  } catch {
+  }
+  const links = new Set([...body.matchAll(/[?&](?:amp;)?uddg=([^&"'\s<>]+)/g)].map((m) => m[1]));
+  if (links.size >= MIN_UNREAD_LINKS) return `returned a result page whose layout is not recognised (${links.size} links left unread) \u2014 not an empty web.`;
+  return void 0;
+}
 async function searchViaKeyless(engine, query, opts = {}) {
   const spec = SPECS[engine];
   const q = query.trim();
   if (!q) return { hits: [], note: "Empty query." };
+  if (cacheMode().offline) return { hits: [], note: `${spec.label} was not asked: offline.`, stopped: true };
   const pages = countOption(opts.pages, 1);
   const limit = countOption(opts.limit, 10);
   const localised = !!(opts.lang || opts.region);
@@ -15818,8 +17792,8 @@ async function searchViaKeyless(engine, query, opts = {}) {
       return { hits: [], note: `${spec.label} ${why}.`, throttled, ...r.status === 403 ? { blocked: true } : {}, status: r.status };
     }
     const before = hits.length;
-    const parsed = spec.parse(r.body, limit * 2);
-    if (parsed.length === 0 && looksLikeChallenge(r.body)) {
+    const parsed3 = spec.parse(r.body, limit * 2);
+    if (parsed3.length === 0 && looksLikeChallenge(r.body)) {
       if (p > 0) break;
       return {
         hits: [],
@@ -15829,7 +17803,12 @@ async function searchViaKeyless(engine, query, opts = {}) {
         status: r.status
       };
     }
-    for (const f of parsed) {
+    const unread = parsed3.length === 0 ? unreadPage(url, r.url, r.body) : void 0;
+    if (unread) {
+      if (p > 0) break;
+      return { hits: [], note: `${spec.label} ${unread}`, status: r.status };
+    }
+    for (const f of parsed3) {
       const key = canonicalizeUrl(f.url);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -15849,6 +17828,7 @@ async function searchViaKeyless(engine, query, opts = {}) {
 
 // src/search.ts
 init_brand();
+init_cache_mode();
 init_fetch();
 init_firecrawl();
 init_locale();
@@ -15872,6 +17852,7 @@ function resetSearxngProbeCache() {
   probeCache2.clear();
 }
 function probeSearxng(base3, explicit = false) {
+  if (offlineRefusal(base3)) return Promise.resolve(false);
   return probeCache2.get(`${base3}|${explicit}`, async () => {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS4);
@@ -15892,6 +17873,7 @@ function probeSearxng(base3, explicit = false) {
 async function searchViaSearxng(query, opts = {}) {
   const base3 = searxngBase(opts);
   if (!base3) return rungResult("searxng", "disabled", [], [`SearXNG disabled (--searxng off / ${envName("SEARXNG")}=off).`]);
+  if (cacheMode().offline) return rungResult("searxng", "not-tried", [], ["SearXNG was not asked: offline."]);
   const deadline = budgetDeadline(opts);
   if (!await probeSearxng(base3, searxngIsExplicit(opts))) {
     return rungResult(
@@ -15954,14 +17936,23 @@ async function searchViaSearxng(query, opts = {}) {
       }
       break;
     }
-    for (const e of data.unresponsive_engines ?? []) {
+    const results = data?.results;
+    if (!Array.isArray(results)) {
+      if (p === 0) {
+        failed2 = "error";
+        const said = typeof data?.error === "string" ? `: ${data.error.replace(/\s+/g, " ").slice(0, 200)}` : " \u2014 is that address a SearXNG instance?";
+        notes.push(`SearXNG answered with no result list${said}`);
+      }
+      break;
+    }
+    for (const e of Array.isArray(data?.unresponsive_engines) ? data.unresponsive_engines : []) {
       const pair = Array.isArray(e) ? e : [];
       if (typeof pair[0] === "string") suspended.set(pair[0], typeof pair[1] === "string" ? pair[1] : "unavailable");
     }
     const before = hits.length;
-    for (const raw of data.results ?? []) {
+    for (const raw of results) {
       const it = raw;
-      if (typeof it.url !== "string") continue;
+      if (typeof it?.url !== "string") continue;
       const key = canonicalizeUrl(it.url);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -16021,6 +18012,9 @@ async function search(query, opts = {}) {
   const unknown = unknownEngines(opts);
   if (unknown.length) {
     notes.push(`${envName("ENGINES")} names no engine this knows: ${unknown.join(", ")} (expected ${KEYLESS_ENGINES.join(", ")}) \u2014 ignored.`);
+  }
+  if (cacheMode().offline) {
+    return { hits: [], notes: [...notes, "Offline: nothing was searched."], rungs: order.map(untried), searched: false };
   }
   const rungs = [];
   let hits = [];
@@ -16109,37 +18103,51 @@ init_no_write();
 
 // src/run.ts
 init_no_write();
-import { join as join18 } from "path";
-import { readFileSync as readFileSync13 } from "fs";
+import { join as join19 } from "path";
+import { mkdirSync as mkdirSync9, readFileSync as readFileSync14 } from "fs";
 function pad(n) {
   return String(n).padStart(2, "0");
 }
 function runId(d = /* @__PURE__ */ new Date()) {
   return `run-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
+function claimRunDir(parent, name = runId()) {
+  const first = join19(parent, name);
+  if (isNoWrite()) return first;
+  ensureDir(parent);
+  for (let n = 1; ; n++) {
+    const dir = n === 1 ? first : `${first}-${n}`;
+    try {
+      mkdirSync9(dir);
+      return dir;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+}
 function shq(s) {
   return `'${s.replace(/\r\n?|\n/g, " ").replaceAll("'", `'"'"'`)}'`;
 }
 function readJsonSafe(path) {
   try {
-    return JSON.parse(readFileSync13(path, "utf8"));
+    return JSON.parse(readFileSync14(path, "utf8"));
   } catch {
     return void 0;
   }
 }
 function readManifest(dir, file = "manifest.json") {
-  return readJsonSafe(join18(dir, file));
+  return readJsonSafe(join19(dir, file));
 }
 function writeManifest(dir, value, file = "manifest.json") {
-  return writeArtifact(join18(dir, file), `${JSON.stringify(value, null, 2)}
+  return writeArtifact(join19(dir, file), `${JSON.stringify(value, null, 2)}
 `);
 }
 
 // src/changed.ts
 init_fetch();
-import { createHash as createHash5 } from "crypto";
+import { createHash as createHash6 } from "crypto";
 function contentHash(body) {
-  return createHash5("sha256").update(body).digest("hex");
+  return createHash6("sha256").update(body).digest("hex");
 }
 var FINGERPRINT_MAX_BYTES = 64 * 1024 * 1024;
 function read2(url, opts, headers) {
@@ -16205,6 +18213,7 @@ init_tables();
 
 // src/crawl.ts
 init_brand();
+init_cache_mode();
 init_fetch();
 init_pool();
 init_html();
@@ -16307,9 +18316,9 @@ function sameSite(url, origin) {
   try {
     const a = new URL(url);
     const b = new URL(origin);
-    const bare2 = (host) => host.replace(/^www\./, "");
+    const bare3 = (host) => host.replace(/^www\./, "");
     const scheme = a.protocol === b.protocol || b.protocol === "http:" && a.protocol === "https:";
-    return scheme && a.port === b.port && bare2(a.hostname) === bare2(b.hostname);
+    return scheme && a.port === b.port && bare3(a.hostname) === bare3(b.hostname);
   } catch {
     return false;
   }
@@ -16330,9 +18339,9 @@ function pathOf(url) {
 }
 function sectionOf(url) {
   const path = pathOf(url) || "/";
-  const cut = path.lastIndexOf("/");
-  const last = path.slice(cut + 1);
-  return last && !last.includes(".") ? `${path}/` : path.slice(0, cut + 1);
+  const cut2 = path.lastIndexOf("/");
+  const last = path.slice(cut2 + 1);
+  return last && !last.includes(".") ? `${path}/` : path.slice(0, cut2 + 1);
 }
 var NOT_A_PAGE_RE = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg|tiff?|heic|mp3|m4a|aac|ogg|oga|opus|wav|flac|mp4|m4v|mov|avi|wmv|mkv|webm|woff2?|ttf|otf|eot|zip|gz|tgz|bz2|xz|7z|rar|tar|dmg|iso|exe|msi|apk|deb|rpm)$/i;
 function crawlConcurrency() {
@@ -16343,7 +18352,7 @@ function whole(n, fallback, min) {
 }
 var seconds2 = (ms) => `${ms / 1e3} s`;
 async function localCrawlTarget(opts, maxPages) {
-  if (opts.crossOrigin || opts.authorizeUrl || opts.signal?.aborted || !Number.isFinite(maxPages)) return void 0;
+  if (opts.crossOrigin || opts.authorizeUrl || opts.signal?.aborted || !Number.isFinite(maxPages) || cacheMode().offline) return void 0;
   if (typeof opts.maxRequests === "number" && Number.isFinite(opts.maxRequests)) return void 0;
   const base3 = firecrawlBase(opts);
   if (!base3 || !await firecrawlReady(base3, opts)) return void 0;
@@ -16463,7 +18472,7 @@ async function handOffToLocal(seed, h) {
     pages.push(page);
     opts.onPage?.(page);
   };
-  const settle = async () => {
+  const settle2 = async () => {
     settled = true;
     for (const doc of held.splice(0)) await take(doc, false);
   };
@@ -16482,14 +18491,14 @@ async function handOffToLocal(seed, h) {
           notes.push(`the seed redirected to ${landed}, so the walk stays on ${moved}.`);
         }
         await take(doc, true);
-        await settle();
+        await settle2();
         return;
       }
       if (!settled) held.push(doc);
       else await take(doc, false);
     }
   });
-  if (!settled) await settle();
+  if (!settled) await settle2();
   if (!run.started) {
     if (opts.signal?.aborted || !run.status) return {};
     return { fallback: `Firecrawl Local at ${h.base} refused the crawl (HTTP ${run.status}${run.why ? `: ${run.why}` : ""}) \u2014 walked the site without it.` };
@@ -16638,7 +18647,7 @@ async function crawlSite(seed, opts = {}) {
     return authorizeUrl(url);
   };
   let rerooted = false;
-  const settle = (got) => {
+  const settle2 = (got) => {
     if (got.status > 0) {
       if (section !== "/") section = sectionOf(got.finalUrl);
       const moved = originOf(got.finalUrl);
@@ -16713,7 +18722,7 @@ async function crawlSite(seed, opts = {}) {
       signal: opts.signal
     });
     if (got.retryAfterMs) backOffHost(got.finalUrl, Math.min(got.retryAfterMs, 6e4));
-    if (isSeed) settle(got);
+    if (isSeed) settle2(got);
     if (!got.text && opts.signal?.aborted) return { cancelled: true };
     if (!got.text) return { note: `${item.url}: ${got.note ?? "nothing readable"}` };
     return {
@@ -16723,7 +18732,8 @@ async function crawlSite(seed, opts = {}) {
         ...got.title ? { title: got.title } : {},
         text: got.text,
         extractor: got.extractor ?? "native",
-        links: got.html ? linksFrom(got.html, got.finalUrl) : []
+        links: got.html ? linksFrom(got.html, got.finalUrl) : [],
+        ...got.hiddenDropped ? { hiddenDropped: got.hiddenDropped } : {}
       }
     };
   };
@@ -16801,6 +18811,11 @@ async function crawlSite(seed, opts = {}) {
     notes.push(`stopped after ${requests} page requests, ${failed2} of them failed \u2014 the ceiling for a ${maxPages}-page budget${queued}.`);
   else if (budgetStopped && pending.length) notes.push(`stopped at the ${maxPages}-page budget${queued}.`);
   if (skippedFiles) notes.push(`skipped ${skippedFiles} link(s) to images, media, fonts or archives without fetching them.`);
+  const hiding = pages.filter((p) => p.hiddenDropped);
+  if (hiding.length)
+    notes.push(
+      `left hidden text that nothing was seen to open out of ${hiding.length} page(s) (${hiding.reduce((n, p) => n + p.hiddenDropped.chars, 0)} characters; hiddenDropped on each).`
+    );
   return { pages, pending, disallowed, notes: [...await policyNotes(), ...notes] };
 }
 
@@ -17048,6 +19063,26 @@ function clip3(text, max) {
 
 // src/cite.ts
 var TOKEN_RE2 = /\[([^\]\n]+)\](?!\()/g;
+function* bracketTokens(text) {
+  let i = text.indexOf("[");
+  let close = -1;
+  let newline = -1;
+  while (i >= 0) {
+    if (close < i) close = text.indexOf("]", i + 1);
+    if (close < 0) return;
+    if (newline < i) newline = (text.indexOf("\n", i) + 1 || text.length + 1) - 1;
+    if (newline < close) {
+      i = text.indexOf("[", newline);
+      continue;
+    }
+    if (close === i + 1 || text[close + 1] === "(") {
+      i = text.indexOf("[", close + 1);
+      continue;
+    }
+    yield { index: i, end: close + 1, inner: text.slice(i + 1, close) };
+    i = text.indexOf("[", close + 1);
+  }
+}
 var SOURCE_TOKEN = /^S\d+$/;
 var EVIDENCE_TOKEN = /^E\d+$/;
 var FILE_LINE_TOKEN = /^(.+?):(\d+)(?:-(\d+))?$/;
@@ -17073,7 +19108,29 @@ function stripHtmlComments(text) {
   return out + text.slice(from);
 }
 function stripInlineCode(line) {
-  return line.replace(/`[^`\n]*`/g, " ");
+  if (!line.includes("`")) return line;
+  const runs = [...line.matchAll(/`+|\n/g)].map((m) => ({ at: m.index, len: m[0] === "\n" ? 0 : m[0].length }));
+  const closes = new Array(runs.length).fill(-1);
+  let ahead = /* @__PURE__ */ new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const { len } = runs[i];
+    if (len === 0) {
+      ahead = /* @__PURE__ */ new Map();
+      continue;
+    }
+    closes[i] = ahead.get(len) ?? -1;
+    ahead.set(len, i);
+  }
+  let out = "";
+  let from = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const j = closes[i];
+    if (j < 0) continue;
+    out += `${line.slice(from, runs[i].at)} `;
+    from = runs[j].at + runs[j].len;
+    i = j;
+  }
+  return out + line.slice(from);
 }
 function codeMask(lines) {
   const mask = new Array(lines.length).fill(false);
@@ -17119,7 +19176,10 @@ function markedQuoteMask(lines, marker) {
   }
   return { mask, regions };
 }
-var APPENDIX_TITLE = /^(?:sources?|references?(?: bibliographiques)?|bibliograph(?:y|ie)|works cited|citations|quellen(?:angaben)?|literatur(?:verzeichnis)?|fuentes|referencias|fontes|fonti|bibliografia|bronnen)$/;
+var APPENDIX_TITLE = /^(?:sources?|references?(?: bibliographiques)?|bibliograph(?:y|ie)|works cited|citations|quellen(?:angaben)?|literatur(?:verzeichnis)?|fuentes|referencias|fontes|fonti|bibliografia|bronnen|出典|出所|参考文献|参考資料|参考资料|引用文献|情報源|参考来源|资料来源|來源|来源|참고문헌|참고자료|출처)(?:一覧|リスト|列表)?$/;
+function bareTitle(text) {
+  return text.replace(/^[\s*_]+|(?<![\s*_])[\s*_]+$/g, "").replace(/^(?:\d{1,3}[.)]|\d{1,3}(?:\.\d{1,3})+[.)]?)\s+/, "").replace(/^[^\p{L}\p{N}]+/u, "").replace(/(?<![\s*_:：])[\s*_:：]+$/, "");
+}
 function headingAt(lines, i) {
   const line = lines[i];
   const atx = /^\s{0,3}(#{1,6})(?:\s+(.*))?$/.exec(line);
@@ -17137,9 +19197,9 @@ function appendixMask(lines, opts = {}) {
   const mask = new Array(lines.length).fill(false);
   const extra = opts.headings ? statelessRegExp(opts.headings) : void 0;
   const isAppendix = (text) => {
-    const bare2 = text.replace(/:$/, "").trimEnd();
-    const folded = bare2.normalize("NFD").replace(new RegExp("\\p{M}+", "gu"), "").toLowerCase().replace(/\s+/g, " ");
-    return APPENDIX_TITLE.test(folded) || (extra?.test(bare2) ?? false);
+    const bare3 = text.replace(/:$/, "").trimEnd();
+    const folded = bareTitle(text).normalize("NFD").replace(new RegExp("\\p{M}+", "gu"), "").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+    return APPENDIX_TITLE.test(folded) || (extra?.test(bare3) ?? false);
   };
   const code = codeMask(lines);
   let level = 0;
@@ -17255,8 +19315,8 @@ function unitTexts(unit) {
 function citationTokensIn(text, isCitation) {
   const masked = stripInlineCode(text);
   const out = [];
-  for (const m of masked.matchAll(TOKEN_RE2)) {
-    for (const tok of citationsInBracket(m[1], isCitation)) if (!out.includes(tok)) out.push(tok);
+  for (const m of bracketTokens(masked)) {
+    for (const tok of citationsInBracket(m.inner, isCitation)) if (!out.includes(tok)) out.push(tok);
   }
   return out;
 }
@@ -17271,8 +19331,8 @@ function citationsInBracket(inner, isCitation) {
 function bracketedTokensIn(text) {
   const masked = stripInlineCode(text);
   const out = [];
-  for (const m of masked.matchAll(TOKEN_RE2)) {
-    const tok = m[1].trim();
+  for (const m of bracketTokens(masked)) {
+    const tok = m.inner.trim();
     if (!out.includes(tok)) out.push(tok);
   }
   return out;
@@ -17285,8 +19345,8 @@ function collectCitations(text, isCitation, opts = {}) {
     }
   }
   const all = [];
-  for (const m of text.matchAll(TOKEN_RE2)) {
-    for (const tok of citationsInBracket(m[1], isCitation)) if (!all.includes(tok)) all.push(tok);
+  for (const m of bracketTokens(text)) {
+    for (const tok of citationsInBracket(m.inner, isCitation)) if (!all.includes(tok)) all.push(tok);
   }
   return { grounding, inertOnly: all.filter((t) => !grounding.includes(t)) };
 }
@@ -17301,16 +19361,89 @@ function uncitedIds(cited, known) {
   return [...new Set(known)].filter((id) => !used.has(id));
 }
 function normalizeNumeralText(text) {
-  return text.replace(/(\d)[\u00A0\u202F'](?=\d)/g, "$1").replace(/(?<!\d)\d+(?:[, ]\d{3}(?!\d))+/g, (run) => {
+  const narrow = text.replace(/([０-９])，(?=[０-９]{3}(?![０-９]))/g, "$1,").replace(/([０-９])．(?=[０-９])/g, "$1.").replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 65248));
+  return raisedPoints(narrow).replace(/(\d)[\u00A0\u202F'](?=\d)/g, "$1").replace(/(\d)[\u2006-\u200A\u2019](?=\d{3}(?!\d))/g, "$1").replace(/(?<![\d.,])\d[\d.,]*/g, (run) => {
+    const [, groups = "", decimals] = /^(\d{1,3}(?:\.\d{3})+)(,\d+)?[.,]*$/.exec(run) ?? [];
+    if (decimals) return `${groups.replace(/\./g, "")}.${run.slice(groups.length + 1)}`;
+    return groups.indexOf(".") !== groups.lastIndexOf(".") && !isAddress(groups) ? groups.replace(/\./g, "") + run.slice(groups.length) : run;
+  }).replace(/(?<![\d.])\d+(?:[, ]\d{3}(?!\d))+/g, (run) => {
     const year = /^(\d{4,}) (.*)$/s.exec(run);
-    if (year) return `${year[1]} ${year[2].replace(/[, ]/g, "")}`;
-    return run.replace(/^\d{4,}/.test(run) ? /,/g : /[, ]/g, "");
-  }).replace(/(\d),(?=\d)/g, "$1.");
+    if (year) return `${year[1]} ${ungroup(year[2])}`;
+    return /^\d{4,}/.test(run) ? run.replace(/,/g, "") : ungroup(run);
+  }).replace(new RegExp("(?<![\\p{L}\\p{N}_.)\\]])(?<!\\p{L}\\s{1,3}(?=\\.(?:19|20)\\d\\d(?!\\d)))\\.(?=\\d)", "gu"), "0.").replace(/(\d),(?=\d)/g, "$1.");
 }
-function extractNumerals(text, max = 8) {
-  const cleaned = normalizeNumeralText(
-    stripInlineCode(text).replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\[[^\]\n]+\](?!\()/g, " ")
-  );
+var isAddress = (groups) => {
+  const parts = groups.split(".");
+  return parts.length === 4 && parts.every((p) => Number(p) <= 255);
+};
+var RAISED_PAIR = /(?<![\p{L}\p{N}.\u00B7\u2219])(\d+)[\u00B7\u2219](?!10(?:\^|[\u2070\u00B9\u00B2\u00B3\u2074-\u2079\u207B]))(\d+)(?![\d\u00B7\u2219]|\.\d)/gu;
+var CALCULATED_AFTER = /^\s{0,3}(?:[=+*\u00F7\u2212]|\u00D7(?!\s?10))/;
+var CALCULATED_BEFORE = /(?:[\d)]\s{0,3}[=+\u2212]|[*\u00D7\u00F7])\s{0,3}$/;
+var UNIT = String.raw`(?:[%\u2030$\u00A3\u20AC]|\u00B0[CF]?|(?:years?|months?|weeks?|days?|hours?|minutes?|seconds?|kg|mg|\u03BCg|\u00B5g|ng|g|t|mL|ml|cl|dl|L|l|mmol|mol|kPa|Pa|mm\s?Hg|mm|cm|km|m|min|h|s|kJ|J|kcal|kWh|kW|W|N|V|A|Hz|million|billion|euros?|dollars?|pounds?)[\u00B2\u00B3]?(?![\p{L}\p{N}]))(?:\s?(?:\/|per\s)\s?[\p{L}\d]{1,10})?`;
+var STATED_AFTER = new RegExp(
+  String.raw`^\s{0,3}${UNIT}\s{0,3}(?:[=\u2248]|[+*\u00F7\u2212\u00D7x](?!\s?10[\^\u2070\u00B9\u00B2\u00B3\u2074-\u207B])(?:[^=;,.\n]|[.,]\d){1,40}=)`,
+  "u"
+);
+var STATED_BEFORE = new RegExp(String.raw`\d\s{0,3}${UNIT}\s{0,3}[=\u2248]\s{0,3}$`, "u");
+var RANGE_AFTER = /^\s?(?:[\u2013\u00B1]|to\s)\s?\d{1,9}[\u00B7\u2219]\d/;
+var RANGE_BEFORE = /(?<![\p{L}\p{N}.\u00B7\u2219])\d{1,9}[\u00B7\u2219]\d{1,9}(?:\s?[\u2013\u00B1]|\sto)\s?$/u;
+var INTERVAL_AFTER = /^\s?[([,;]\s?(?:\d\d(?:[.\u00B7]\d)?\s?%\s?)?(?:(?:CI|CrI|UI|PI|IQR|range)[\s,:]{0,2})?\d{1,9}[\u00B7\u2219]\d{1,9}(?:\s?\u2013|\sto\s)\s?\d{1,9}[\u00B7\u2219]\d/;
+var QUANTITY_AFTER = /^\s?(?:[%\u2030\u00B0]|(?:years?|months?|weeks?|days?|hours?|minutes?|seconds?|kg|mg|\u03BCg|\u00B5g|ng|mL|ml|mmol|kPa|mm\s?Hg|million|billion|per)(?![\p{L}\p{N}]))/u;
+var QUANTITY_BEFORE = /(?:[$\u00A3\u20AC]|(?<![\p{L}\p{N}])(?:a?HR|a?OR|RR|SMD|SD|SE|IQR|[Rr]atio|[Rr]isk|[Mm]ean|[Mm]edian)\s?(?:(?:of|was|is)\s|[=:<>\u2264\u2265]\s?)?)$/u;
+function raisedPoints(text) {
+  if (!/\d[\u00B7\u2219]\d/.test(text)) return text;
+  let out = "";
+  let from = 0;
+  for (const m of text.matchAll(RAISED_PAIR)) {
+    const [pair, whole2, decimals] = m;
+    const after = text.slice(m.index + pair.length, m.index + pair.length + 60);
+    const before = text.slice(Math.max(0, m.index - 30), m.index);
+    if (CALCULATED_AFTER.test(after) || CALCULATED_BEFORE.test(before)) continue;
+    const itself = whole2 === "0" || /^0\d/.test(decimals);
+    if (!itself && (STATED_AFTER.test(after) || STATED_BEFORE.test(before))) continue;
+    const said = itself || [RANGE_AFTER, INTERVAL_AFTER, QUANTITY_AFTER].some((r) => r.test(after)) || [RANGE_BEFORE, QUANTITY_BEFORE].some((r) => r.test(before));
+    if (!said) continue;
+    const point = m.index + whole2.length;
+    out += `${text.slice(from, point)}.`;
+    from = point + 1;
+  }
+  return out + text.slice(from);
+}
+function ungroup(run) {
+  if (!run.includes(" ") || !run.includes(",")) return run.replace(/[, ]/g, "");
+  if (/^\d{1,3}(?: \d{3})+,\d{3}$/.test(run) && / 0| .* /.test(run)) return run.replace(/ /g, "");
+  return run.replace(/,/g, "");
+}
+function unlink(text) {
+  let out = "";
+  let from = 0;
+  let i = text.indexOf("[");
+  while (i >= 0) {
+    const close = text.indexOf("]", i + 1);
+    if (close < 0) break;
+    if (close > i + 1 && text[close + 1] === "(") {
+      const paren = text.indexOf(")", close + 2);
+      if (paren < 0) break;
+      out += text.slice(from, i) + text.slice(i + 1, close);
+      from = paren + 1;
+      i = text.indexOf("[", from);
+      continue;
+    }
+    i = text.indexOf("[", close + 1);
+  }
+  return out + text.slice(from);
+}
+function blankTokens(text) {
+  let out = "";
+  let from = 0;
+  for (const m of bracketTokens(text)) {
+    out += `${text.slice(from, m.index)} `;
+    from = m.end;
+  }
+  return out + text.slice(from);
+}
+function extractNumerals(text, max = Number.POSITIVE_INFINITY) {
+  const cleaned = normalizeNumeralText(blankTokens(unlink(raisedPoints(stripInlineCode(text)))));
   const out = [];
   for (const m of cleaned.matchAll(/\d[\d,\u00A0\u202F']*(?:\.\d+)?%?/g)) {
     const numeric = normalizeNumeralText(m[0]).replace(/[,\u00A0\u202F'%]/g, "");
@@ -17325,11 +19458,11 @@ function extractNumerals(text, max = 8) {
 init_brand();
 init_no_write();
 import { existsSync as existsSync12 } from "fs";
-import { join as join20, resolve as resolve8 } from "path";
+import { join as join21, resolve as resolve8 } from "path";
 
 // src/orchestrate/templates.ts
 init_brand();
-import { join as join19 } from "path";
+import { join as join20 } from "path";
 var WORKFLOW_FORBIDDEN = ["Date.now(", "Math.random(", "new Date("];
 function oneWriterFooter(runAbs, opts = {}) {
   const forbidden = opts.writingCommands?.length ? ` Do not run any engine command that writes (${opts.writingCommands.map((c) => `\`${c}\``).join(", ")}).` : "";
@@ -17340,7 +19473,7 @@ Return ONLY the structured output specified above. Do NOT write, edit, or delete
 
 One sanctioned exception: ${opts.sanctioned}` : ""}
 
-Exception for oversized prose: if a note is too large to return, write ONLY to \`${join19(runAbs, "orchestration", "out")}/<role>-<batch>.md\` \u2014 a file namespaced to you alone \u2014 and return its path.
+Exception for oversized prose: if a note is too large to return, write ONLY to \`${join20(runAbs, "orchestration", "out")}/<role>-<batch>.md\` \u2014 a file namespaced to you alone \u2014 and return its path.
 `;
 }
 var SMALL_WORKLIST = 3;
@@ -17365,13 +19498,13 @@ function assertWorkflowSafe(script, phaseName) {
 }
 var OWN_CONSTANTS = /* @__PURE__ */ new Set(["meta", "RUN", "ENGINE", "WORKLIST", "AGENTS", "BATCHES", "SCHEMA", "contract", "results"]);
 var oneLine = (s) => s.replace(/[\r\n\u2028\u2029]+/g, " ");
-function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, constants3 = {}) {
+function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, constants5 = {}) {
   const cli = brand().cli;
-  const scriptPath = join19(runAbs, "orchestration", `${phase.name}.workflow.mjs`);
+  const scriptPath = join20(runAbs, "orchestration", `${phase.name}.workflow.mjs`);
   const meta = { name: `${cli}-${phase.name}`, description: emission.description(phase.items), phases: [{ title: emission.title }] };
   const batches = phaseBatches(phase, emission, smallWorklist);
   const hint = emission.applyHint(runAbs, engineAbs, phase);
-  for (const name of Object.keys(constants3)) {
+  for (const name of Object.keys(constants5)) {
     if (!/^[A-Za-z_$][\w$]*$/.test(name) || OWN_CONSTANTS.has(name)) {
       throw new Error(
         `workflow script for phase "${phase.name}": "${name}" is not a usable constant name \u2014 an identifier, other than ${[...OWN_CONSTANTS].join(", ")}.`
@@ -17385,7 +19518,7 @@ function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, c
     `// Workflow tool for a one-call parallel fan-out:`,
     `// Workflow({ scriptPath: ${JSON.stringify(scriptPath)} }).`,
     `// Any other host: dispatch one subagent per batch with`,
-    `// ${oneLine(join19(runAbs, "orchestration", "agents", `${emission.role}.md`))}, or follow RUNBOOK.md alone.`,
+    `// ${oneLine(join20(runAbs, "orchestration", "agents", `${emission.role}.md`))}, or follow RUNBOOK.md alone.`,
     `//`,
     `// Emitted by \`${cli} orchestrate\` from the CURRENT worklist. The worklist is the`,
     `// source of truth: if it changes, re-run \`${cli} orchestrate --phase ${oneLine(phase.name)}\``,
@@ -17403,7 +19536,7 @@ function emitWorkflowScript(phase, emission, runAbs, engineAbs, smallWorklist, c
     // read from disk by the subagent. A judge panel is the case that needs it:
     // each judge is handed the decision and its cited evidence verbatim,
     // precisely so it never has to open the run folder it is judging.
-    ...Object.entries(constants3).map(([name, value]) => `const ${name} = ${JSON.stringify(value)}`),
+    ...Object.entries(constants5).map(([name, value]) => `const ${name} = ${JSON.stringify(value)}`),
     ``,
     `function contract(role, extra) {`,
     `  return 'Read and follow the dispatch contract at ' + AGENTS + '/' + role + '.md VERBATIM.\\n'`,
@@ -17464,7 +19597,7 @@ function runbookMd(phases, defs, runAbs, engineAbs, cli, preamble = [], smallWor
         `Sequentially instead: play \`agents/${emission.role}.md\` yourself over ${shq(ph.ids.join(","))}.`,
         ``,
         `Optional \u2014 Claude Code: launch \`${ph.name}.workflow.mjs\` (emitted unless \`--eco\`) with the`,
-        `Workflow tool for one-call parallel fan-out \u2014 \`Workflow({ scriptPath: "${join19(runAbs, "orchestration", `${ph.name}.workflow.mjs`)}" })\`.`,
+        `Workflow tool for one-call parallel fan-out \u2014 \`Workflow({ scriptPath: "${join20(runAbs, "orchestration", `${ph.name}.workflow.mjs`)}" })\`.`,
         ``,
         `Then fold, as the sole writer:`,
         ``,
@@ -17482,19 +19615,20 @@ var BATCH_SIZE = 8;
 function listPhases(runDir, engineAbs, defs) {
   const run = resolve8(runDir);
   return defs.map((def) => {
-    const worklist = join20(run, def.worklist);
-    const parsed = readJsonSafe(worklist);
-    const ids = def.ids(parsed, run, engineAbs);
+    const worklist = join21(run, def.worklist);
+    const parsed3 = readJsonSafe(worklist);
+    const ids = def.ids(parsed3, run, engineAbs);
     const ready = ids !== void 0;
-    return {
+    const info = {
       name: def.name,
       ready,
       worklist,
       items: ids?.length ?? 0,
       ids: ids ?? [],
-      prerequisite: def.prerequisite(run, engineAbs, parsed),
-      ...ready ? { parsed } : {}
+      prerequisite: def.prerequisite(run, engineAbs, parsed3)
     };
+    if (ready) Object.defineProperty(info, "parsed", { value: parsed3, enumerable: false, writable: true, configurable: true });
+    return info;
   });
 }
 function orchestrateRun(runDir, engineAbs, defs, contracts, opts = {}) {
@@ -17528,14 +19662,14 @@ function orchestrateRun(runDir, engineAbs, defs, contracts, opts = {}) {
     }
     selected = [ph];
   }
-  const orchDir = join20(run, "orchestration");
-  const agentsDir = join20(orchDir, "agents");
-  ensureDir(join20(orchDir, "out"));
+  const orchDir = join21(run, "orchestration");
+  const agentsDir = join21(orchDir, "agents");
+  ensureDir(join21(orchDir, "out"));
   ensureDir(agentsDir);
   const written = [];
   const notices = [];
   for (const [name, content] of Object.entries(contracts(run, engineAbs, phases))) {
-    written.push(writeArtifact(join20(agentsDir, `${name}.md`), content));
+    written.push(writeArtifact(join21(agentsDir, `${name}.md`), content));
   }
   if (!opts.eco) {
     for (const ph of selected) {
@@ -17549,10 +19683,10 @@ function orchestrateRun(runDir, engineAbs, defs, contracts, opts = {}) {
       if (ph.items <= floor) {
         notices.push(`phase "${ph.name}": only ${ph.items} item(s) \u2014 the sequential --eco path is equivalent and cheaper.`);
       }
-      written.push(writeArtifact(join20(orchDir, `${ph.name}.workflow.mjs`), emitWorkflowScript(ph, def, run, engineAbs, small, opts.constants)));
+      written.push(writeArtifact(join21(orchDir, `${ph.name}.workflow.mjs`), emitWorkflowScript(ph, def, run, engineAbs, small, opts.constants)));
     }
   }
-  written.push(writeArtifact(join20(orchDir, "RUNBOOK.md"), runbookMd(phases, defs, run, engineAbs, brand().cli, opts.runbookPreamble, small)));
+  written.push(writeArtifact(join21(orchDir, "RUNBOOK.md"), runbookMd(phases, defs, run, engineAbs, brand().cli, opts.runbookPreamble, small)));
   return { exitCode: 0, written, notices, errors: [], phases };
 }
 
@@ -17634,14 +19768,14 @@ function capResponse(text, tool, maxBytes, artifact, advice = {}) {
 }
 function structuredContentFor(text, capped, hasSchema) {
   if (capped || !hasSchema) return void 0;
-  let parsed;
+  let parsed3;
   try {
-    parsed = JSON.parse(text);
+    parsed3 = JSON.parse(text);
   } catch {
     return void 0;
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
-  return parsed;
+  if (parsed3 === null || typeof parsed3 !== "object" || Array.isArray(parsed3)) return void 0;
+  return parsed3;
 }
 var LOOPBACK_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 function isOriginAllowed(origin, allowed = []) {
@@ -17654,29 +19788,30 @@ function isOriginAllowed(origin, allowed = []) {
 
 // src/mcp/server.ts
 init_brand();
+init_redact();
 
 // src/mcp/resources.ts
 init_brand();
-import { existsSync as existsSync13, readdirSync as readdirSync9, readFileSync as readFileSync14, realpathSync as realpathSync3, statSync as statSync10 } from "fs";
-import { basename as basename5, dirname as dirname4, join as join21, relative, resolve as resolve9, sep as sep3 } from "path";
+import { existsSync as existsSync13, readdirSync as readdirSync10, readFileSync as readFileSync15, realpathSync as realpathSync4, statSync as statSync10 } from "fs";
+import { basename as basename7, dirname as dirname5, join as join22, relative, resolve as resolve9, sep as sep3 } from "path";
 import { fileURLToPath } from "url";
 var skillName = () => brand().name;
 var URI_SCHEME = "skill://";
 function resolveSkillRoot(moduleDir) {
-  const here = moduleDir ?? dirname4(fileURLToPath(import.meta.url));
+  const here = moduleDir ?? dirname5(fileURLToPath(import.meta.url));
   const name = brand().name;
   const candidates2 = [resolve9(here, ".."), resolve9(here, "..", "skills", name), resolve9(here, "..", "..", "skills", name)];
-  return candidates2.find((dir) => existsSync13(join21(dir, "SKILL.md")));
+  return candidates2.find((dir) => existsSync13(join22(dir, "SKILL.md")));
 }
 function listResources(moduleDir) {
   const root = resolveSkillRoot(moduleDir);
   if (!root) return [];
   const out = [describe(root, "SKILL.md", `${skillName()}: the skill`)];
-  const refDir = join21(root, "references");
+  const refDir = join22(root, "references");
   if (!existsSync13(refDir)) return out;
-  for (const file of readdirSync9(refDir).sort()) {
+  for (const file of readdirSync10(refDir).sort()) {
     if (!file.endsWith(".md")) continue;
-    out.push(describe(root, join21("references", file), `${skillName()} reference: ${basename5(file, ".md")}`));
+    out.push(describe(root, join22("references", file), `${skillName()} reference: ${basename7(file, ".md")}`));
   }
   return out;
 }
@@ -17693,10 +19828,10 @@ function readResource(uri, moduleDir) {
   if (served !== "SKILL.md" && !/^references\/[^/]+\.md$/.test(served)) {
     throw new ResourceError(`not a resource this server serves: ${uri} (resources/list names them)`);
   }
-  const rootReal = realpathSync3(root);
+  const rootReal = realpathSync4(root);
   let targetReal;
   try {
-    targetReal = realpathSync3(target);
+    targetReal = realpathSync4(target);
   } catch {
     throw new ResourceError(`no such resource: ${uri}`);
   }
@@ -17704,7 +19839,7 @@ function readResource(uri, moduleDir) {
     throw new ResourceError(`resource path escapes the skill root: ${uri}`);
   }
   if (!statSync10(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
-  return { uri, mimeType: "text/markdown", text: readFileSync14(targetReal, "utf8") };
+  return { uri, mimeType: "text/markdown", text: readFileSync15(targetReal, "utf8") };
 }
 var ResourceError = class extends Error {
 };
@@ -17715,14 +19850,14 @@ function describe(root, rel, fallbackTitle) {
     title: fallbackTitle,
     mimeType: "text/markdown"
   };
-  const summary = firstProse(join21(root, rel));
+  const summary = firstProse(join22(root, rel));
   if (summary) decl.description = summary;
   return decl;
 }
 function firstProse(file) {
   let text;
   try {
-    text = readFileSync14(file, "utf8");
+    text = readFileSync15(file, "utf8");
   } catch {
     return void 0;
   }
@@ -17932,7 +20067,7 @@ function createServer(adapter, opts = {}) {
         return;
       }
       if (e instanceof ToolError) {
-        reply({ result: { content: [{ type: "text", text: e.message }], isError: true } });
+        reply({ result: { content: [{ type: "text", text: redactUrls(e.message) }], isError: true } });
         return;
       }
       reply({ error: { code: ERR_INTERNAL, message: errMessage(e) } });
@@ -18066,20 +20201,20 @@ async function runStdioServer(adapter, opts = {}) {
     for await (const line of rl) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      let parsed;
+      let parsed3;
       try {
-        parsed = JSON.parse(trimmed);
+        parsed3 = JSON.parse(trimmed);
       } catch {
         send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
         continue;
       }
-      if (Array.isArray(parsed)) {
-        const refusal2 = batchRefusal(parsed, negotiated);
+      if (Array.isArray(parsed3)) {
+        const refusal2 = batchRefusal(parsed3, negotiated);
         if (refusal2) {
           send({ jsonrpc: "2.0", id: null, error: { code: ERR_INVALID_REQUEST, message: refusal2 } });
           continue;
         }
-        const batch = parsed;
+        const batch = parsed3;
         track2(
           (async () => {
             const out = [];
@@ -18089,11 +20224,11 @@ async function runStdioServer(adapter, opts = {}) {
         );
         continue;
       }
-      if (parsed === null || typeof parsed !== "object") {
+      if (parsed3 === null || typeof parsed3 !== "object") {
         send({ jsonrpc: "2.0", id: null, error: { code: ERR_INVALID_REQUEST, message: "invalid request: expected a JSON-RPC object" } });
         continue;
       }
-      track2(dispatch(parsed, send).catch(reportInternal(send)));
+      track2(dispatch(parsed3, send).catch(reportInternal(send)));
     }
     await Promise.all(inFlight);
   } finally {
@@ -18109,7 +20244,7 @@ function reportInternal(send) {
 
 // src/mcp/http.ts
 init_brand();
-import { createHash as createHash6, timingSafeEqual } from "crypto";
+import { createHash as createHash7, timingSafeEqual } from "crypto";
 var MCP_PATH = "/mcp";
 var MAX_BODY_BYTES2 = 4 * 1024 * 1024;
 var REQUEST_TIMEOUT_MS2 = 6e4;
@@ -18162,8 +20297,8 @@ async function route(req, res, adapter, opts, slots) {
     sendJson(res, 403, { error: "origin not allowed", origin });
     return;
   }
-  const named = (opts.allowOrigin ?? []).some((a) => a === "*" || a.toLowerCase() === origin?.trim().toLowerCase());
-  if (opts.strictOrigin && opts.bearerToken === void 0 && origin !== void 0 && !named) {
+  const named2 = (opts.allowOrigin ?? []).some((a) => a === "*" || a.toLowerCase() === origin?.trim().toLowerCase());
+  if (opts.strictOrigin && opts.bearerToken === void 0 && origin !== void 0 && !named2) {
     sendJson(res, 403, { error: "origin not allowed: this server drives a browser, so only a client that sends no Origin, or a named one, is served", origin });
     return;
   }
@@ -18221,15 +20356,15 @@ async function route(req, res, adapter, opts, slots) {
     sendJson(res, 400, { error: `could not read request body: ${e.message}` }, origin);
     return;
   }
-  let parsed;
+  let parsed3;
   try {
-    parsed = JSON.parse(raw);
+    parsed3 = JSON.parse(raw);
   } catch {
     sendJson(res, 200, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, origin);
     return;
   }
-  if (Array.isArray(parsed)) {
-    const refusal2 = batchRefusal(parsed, declared);
+  if (Array.isArray(parsed3)) {
+    const refusal2 = batchRefusal(parsed3, declared);
     if (refusal2) {
       sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: ERR_INVALID_REQUEST, message: refusal2 } }, origin);
       return;
@@ -18253,7 +20388,7 @@ async function route(req, res, adapter, opts, slots) {
       release();
     }
   };
-  const single = Array.isArray(parsed) ? void 0 : parsed;
+  const single = Array.isArray(parsed3) ? void 0 : parsed3;
   const token = single?.params?._meta;
   const asked = typeof single?.id === "string" || typeof single?.id === "number";
   if (asked && token?.progressToken !== void 0 && accept.includes("text/event-stream")) {
@@ -18270,7 +20405,7 @@ data: ${JSON.stringify(m)}
   }
   const out = [];
   const collect = (m) => void out.push(m);
-  const messages = Array.isArray(parsed) ? parsed : [parsed];
+  const messages = Array.isArray(parsed3) ? parsed3 : [parsed3];
   for (const m of messages) await handle(m, collect, { signal: lost.signal, notify: () => {
   } });
   if (out.length === 0) {
@@ -18278,12 +20413,12 @@ data: ${JSON.stringify(m)}
     res.end();
     return;
   }
-  sendJson(res, 200, Array.isArray(parsed) ? out : out[0], origin);
+  sendJson(res, 200, Array.isArray(parsed3) ? out : out[0], origin);
 }
 function bearerMatches(sent, token) {
   const m = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(sent ?? "");
   if (!m) return false;
-  const digest = (s) => createHash6("sha256").update(s).digest();
+  const digest = (s) => createHash7("sha256").update(s).digest();
   return timingSafeEqual(digest(m[1]), digest(token));
 }
 function header(req, name) {
@@ -18442,6 +20577,7 @@ export {
   charsetFromContentType,
   charsetFromHtml,
   citationTokensIn,
+  claimRunDir,
   classifyChallenge as classifyBrowserChallenge,
   classifyYtdlpError,
   cleanInline,
@@ -18464,6 +20600,7 @@ export {
   ddgRedirectTarget,
   ddgRegion,
   deaccent,
+  declaresPaidContent,
   decodeBody,
   decodeEntities,
   decodeLocal,
@@ -18474,6 +20611,7 @@ export {
   deriveCitableUrl,
   detectBrowserBinary,
   detectHarness,
+  detectHumanCheck,
   detectRateLimited,
   discoverFeeds,
   diversify,
@@ -18607,6 +20745,7 @@ export {
   looksLikeWall,
   lookupPackage,
   lookupPackageResult,
+  mainContent,
   mapGithubIssues,
   mapLimit,
   mapScrapeResponse,
@@ -18661,18 +20800,22 @@ export {
   proseOutweighsWall,
   pubmedAbstractUrl,
   qdrantBase,
+  qualifiedTerms,
   rankedKeywords,
   readCapped,
   readCappedBytes,
   readFellShort,
+  readHostPage,
   readJsonSafe,
   readManifest,
+  readObstacle,
   readOpencodeEvents,
   readRenderedPage,
   readResource,
   readVia,
   readVideoRun,
   recencyScore,
+  redactUrls,
   renderAsset,
   renderSnapshot as renderBrowserSnapshot,
   repoCacheRoot,
@@ -18743,6 +20886,7 @@ export {
   stackControl,
   stampSeconds,
   startHttpServer,
+  storeHostPage,
   stripConsentBoilerplate,
   stripHtmlComments,
   stripInlineCode,
@@ -18760,6 +20904,7 @@ export {
   underCovered,
   unitTexts,
   unknownEngines,
+  unreadInCorpus,
   upsert,
   urlDeclaresIdentity,
   usefulChars,

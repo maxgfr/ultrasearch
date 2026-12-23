@@ -310,7 +310,7 @@ describe("addSource — PubMed and PMC through their endpoints", () => {
     installFetchMock(routes([["pmc.ncbi.nlm.nih.gov", PMC_WALL]])); // Europe PMC 404s
     const r = await addSource(dir, "https://pmc.ncbi.nlm.nih.gov/articles/PMC1111111/", {});
     expect(r.added).toBe(false);
-    expect(r.note).toMatch(/anti-bot interstitial, not content — not added/);
+    expect(r.note).toMatch(/an anti-bot challenge stands in front of the page/);
     expect(r.note).toMatch(/Europe PMC has no full text for PMC1111111 \(HTTP 404\)/);
     rmSync(dir, { recursive: true, force: true });
   });

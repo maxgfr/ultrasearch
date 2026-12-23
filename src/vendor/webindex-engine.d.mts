@@ -5,7 +5,7 @@ import { FileHandle } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { Server } from 'node:http';
 
-declare const ENGINE_VERSION = "1.42.6";
+declare const ENGINE_VERSION = "1.43.0";
 
 interface Brand {
     /** Human-readable engine consumer, used in notes and diagnostics. */
@@ -378,7 +378,8 @@ declare function videoSource(url: string, opts?: {
  * `<site>-<id>`. yt-dlp's catch-all extractor names a page by its last path
  * segment — `a.com/talks/intro` and `b.org/course/intro` are both `intro` — so
  * a `web` key, and any id that had to be made filesystem-safe, also carries a
- * hash of the page it came from: two pages never share a run.
+ * hash of the page it came from: two pages never share a run, and one signed
+ * again keeps its own.
  */
 declare function videoRunKey(site: string, id: string, pageUrl?: string): string;
 /**
@@ -417,6 +418,7 @@ declare function sh(cmd: string, args: string[], opts?: {
  */
 declare function shAsync(cmd: string, args: string[], opts?: {
     cwd?: string;
+    input?: string;
     timeoutMs?: number;
     env?: NodeJS.ProcessEnv;
     signal?: AbortSignal;
@@ -427,6 +429,8 @@ type VideoRunner = (cmd: string, args: string[], opts?: {
     timeoutMs?: number;
     cwd?: string;
     signal?: AbortSignal;
+    env?: NodeJS.ProcessEnv /** Written to its standard input. */;
+    input?: string;
 }) => Promise<ShResult>;
 interface VideoChapter {
     start: number;
@@ -452,9 +456,12 @@ interface VideoMeta {
     chapters: VideoChapter[];
     /** Languages with manual subtitles. */
     subtitles: string[];
-    /** Languages with auto-captions — the original (`<lang>-orig`) and YouTube's machine translations. */
+    /** Languages with auto-captions — the original (`<lang>-orig`), YouTube's machine translations, Dailymotion's `<lang>-auto`. */
     autoCaptions: string[];
+    /** The page, as it may be shown and kept: see redactUrls. */
     webpageUrl: string;
+    /** The page's address held a secret, now left out of `webpageUrl`: only the address itself opens the page again. */
+    signed?: true;
     /** A stream that is on air now, or scheduled: there is nothing whole to transcribe yet. */
     live?: "live" | "upcoming";
 }
@@ -480,9 +487,10 @@ declare function probeVideo(url: string, run?: VideoRunner, signal?: AbortSignal
 /**
  * yt-dlp's failure, said the way a reader can act on it. The order matters:
  * YouTube's own wording names the most specific cause, and a 403 is the least
- * specific of them.
+ * specific of them. `site` (as siteOf spells it) names who refused when the
+ * message does not; without either it is YouTube.
  */
-declare function classifyYtdlpError(stderr: string): string;
+declare function classifyYtdlpError(stderr: string, site?: string): string;
 /**
  * One subtitle track, as WebVTT text. Fed the probe's own JSON through
  * `--load-info-json`, so the page is not extracted a second time.
@@ -624,6 +632,12 @@ interface VideoRunMeta extends VideoMeta {
     track?: string;
     /** The language the caller asked for, when it asked. */
     lang?: string;
+    /**
+     * Which page was asked for, as a hash (see pageHash): `webpageUrl` may be
+     * masked, and two pages then look alike. Absent for a file, and from the runs
+     * of earlier versions.
+     */
+    pageHash?: string;
     /** The file on this machine the run was read from (see fetchLocalRun); absent for a URL. */
     file?: string;
     fetchedAt: string;
@@ -636,18 +650,31 @@ type VideoRunResult = {
     reused: boolean;
     meta: VideoRunMeta;
     segments: number;
-    /** The transcript itself, when nothing was written (NO_WRITE): `transcript` then names a file that does not exist. */
+    /**
+     * The transcript itself: when it was asked for, or when nothing was written
+     * (NO_WRITE), and `transcript` then names a file that does not exist.
+     */
     markdown?: string;
 } | {
     ok: false;
     id?: string;
     reason: string;
+    /** A refresh failed, and the run read before it is still there: what searches and frames go on using, as old as its `fetchedAt`. */
+    older?: {
+        dir: string;
+        transcript: string;
+        meta: VideoRunMeta;
+        segments: number;
+        markdown?: string;
+    };
 };
-/** A run already on disk: its metadata and segments, or undefined when either is missing or unreadable. */
-declare function readVideoRun(dir: string): {
+/** What a run holds: its metadata and its segments. */
+interface VideoRun {
     meta: VideoRunMeta;
     segments: VideoSegment[];
-} | undefined;
+}
+/** A run already on disk: its metadata and segments, or undefined when either is missing or unreadable. */
+declare function readVideoRun(dir: string): VideoRun | undefined;
 /**
  * Read a video into `<root>/<key>/` — the YouTube id, else `<site>-<id>` —
  * or reuse the run already there —
@@ -655,13 +682,20 @@ declare function readVideoRun(dir: string): {
  * Never throws: a video with no transcript, or a run that cannot be written,
  * comes back as a reason.
  *
- * meta.json is written last, so a run cut short is never taken for a whole
- * one. Under NO_WRITE nothing is written, and nothing is collected either —
+ * The run is replaced whole, so one cut short is never taken for a whole one,
+ * nor for a part of the one before it. Under NO_WRITE nothing is written, and nothing is collected either —
  * the transcript comes back in `markdown`: a long-lived MCP server would
  * otherwise keep every transcript it ever read in memory.
+ *
+ * A refresh that fails deletes nothing: the run read earlier stays, and comes
+ * back in `older` with its date in the reason.
+ *
+ * With `markdown`, the transcript comes back too. A caller that shows it asks
+ * for it here: opened afterwards, the file may be that of a later reading.
  */
 declare function fetchVideoRun(url: string, root: string, opts?: VideoLadderOptions & {
     refresh?: boolean;
+    markdown?: boolean;
 }): Promise<VideoRunResult>;
 /** One passage a search found: where it is, a link that opens the video there, and its text. */
 interface VideoHit {
@@ -688,10 +722,17 @@ declare function listVideoRuns(dir: string): {
 /** A corpus directory's V# labels (from its corpus.json), keyed by video id; empty for any other directory. */
 declare function corpusLabels(dir: string): Map<string, string>;
 /**
+ * The runs under `dir` that its last corpus could not read, by id, with the
+ * reason. A transcript left there by an earlier read says nothing of what the
+ * video holds now; one read since that corpus was written does.
+ */
+declare function unreadInCorpus(dir: string): Map<string, string>;
+/**
  * Search the transcripts under `dir` — one run, or every run in it — for a
  * question: ~45 s passages ranked by BM25F, chapter titles weighted as
  * headings. Each hit is labelled with its video's V# when `dir` is a corpus
- * (see fetchVideoCorpus), or `labels` says so; with its id otherwise.
+ * (see fetchVideoCorpus), or `labels` says so; with its id otherwise. A video
+ * the corpus could not read answers nothing (see unreadInCorpus).
  */
 declare function searchVideoRuns(dir: string, query: string, opts?: {
     limit?: number;
@@ -742,7 +783,11 @@ declare function extractFrames(runDir: string, opts?: {
     effort?: FrameEffort;
     deps?: Partial<VideoDeps>;
     signal?: AbortSignal;
-    /** The video's URL, as the caller approved it; else the page the run was read from. */
+    /**
+     * The video's URL, as the caller approved it; else the page the run was
+     * read from. Needed for a run read from a signed address, which keeps no
+     * copy of the signature.
+     */
     url?: string;
     /** Only the known video hosts, and never yt-dlp's catch-all extractor (an MCP policy). */
     knownHostsOnly?: boolean;
@@ -770,18 +815,23 @@ declare function localIdentity(path: string): {
  * Read a video file into `<root>/<key>/` (see localIdentity) — the same run a
  * URL gives — or reuse the run already there, unless `refresh`, or the run
  * was read in another language than `lang` asks. A subtitle file beside the
- * video is read first; whisper transcribes it otherwise. Never throws.
+ * video is read first; whisper transcribes it otherwise. The two are the
+ * `manual-subs` and `whisper` rungs of the ladder, and off when those are
+ * (`<PREFIX>_VIDEO_ENGINES`, `<PREFIX>_WHISPER_MAX=0`): then no command runs.
+ * Never throws.
  *
- * meta.json is written last and records the file (`file`), so localFileOf
+ * meta.json records the file (`file`), so localFileOf
  * finds it again for frames. Under NO_WRITE the transcript comes back in
- * `markdown` and nothing is written.
+ * `markdown` and nothing is written. A refresh that fails leaves the run there
+ * was, and says so (see fetchVideoRun).
  */
-declare function fetchLocalRun(file: string, root: string, opts?: {
+declare function fetchLocalRun(file: string, root: string, opts?: LocalRunOptions): Promise<VideoRunResult>;
+interface LocalRunOptions {
     refresh?: boolean;
     lang?: string;
     deps?: Partial<VideoDeps>;
     signal?: AbortSignal;
-}): Promise<VideoRunResult>;
+}
 /** The file a run was read from, when it was read from disk and the file is still there. */
 declare function localFileOf(runDir: string): string | undefined;
 /**
@@ -842,9 +892,17 @@ type CorpusResult = {
     corpus: string;
     videos: CorpusVideo[];
     title?: string;
-} | {
+    /** How many of the listed videos could not be read; each says why. */
+    unread?: number;
+}
+/** When no listed video could be read, the corpus is written all the same, and named here with its rows. */
+ | {
     ok: false;
     reason: string;
+    dir?: string;
+    corpus?: string;
+    videos?: CorpusVideo[];
+    title?: string;
 };
 /** CORPUS.md: the V1…Vn table an answer cites from. */
 declare function corpusMarkdown(c: VideoCorpus, root: string): string;
@@ -852,13 +910,21 @@ declare function corpusMarkdown(c: VideoCorpus, root: string): string;
  * Read a playlist or channel into `root`: every listed video kept as its own
  * run (an existing one reused), then CORPUS.md and corpus.json naming them
  * V1…Vn in listing order. A video that cannot be read keeps its label, with
- * the reason, so the numbering never shifts under an answer.
+ * the reason, so the numbering never shifts under an answer; when that is all
+ * of them the result is not `ok`.
  */
 declare function fetchVideoCorpus(url: string, root: string, opts?: VideoLadderOptions & {
     limit?: number;
     refresh?: boolean;
     onVideo?: (done: number, total: number, title: string) => void;
 }): Promise<CorpusResult>;
+
+/**
+ * `text` with the secret part of every URL in it replaced: the value of a
+ * signature, token or key by `REDACTED`, in the query and the fragment, and
+ * `user:password@` dropped. Any other URL comes back as it was.
+ */
+declare function redactUrls(text: string): string;
 
 interface WsOptions {
     /** Handshake budget (default 10 s). */
@@ -1390,6 +1456,12 @@ declare class BrowserSession {
     private hookDialogs;
     /** Move this session onto another tab: attach to it, let go of the old one, bring it to the front. */
     private switchTo;
+    /**
+     * Pick up a scratch tab whose session the browser dropped (isSessionGone): the
+     * same tab when it is still there, else a blank new one. Returns whether it
+     * holds a page already.
+     */
+    reattach(): Promise<boolean>;
     selectTab(id: string): Promise<BrowserTab>;
     /** Open a tab, make it current and, given a url, load it. */
     newTab(url?: string, opts?: NavigateOptions): Promise<BrowserTab>;
@@ -1432,6 +1504,118 @@ declare function openBrowserSession(opts?: OpenOptions): Promise<BrowserSession>
  * than guessed at or blanked.
  */
 declare function decodeEntities(s: string): string;
+
+/** Text of a page its readers are not shown, and that was left out of what was read. */
+interface HiddenText {
+    parts: number;
+    /** Characters of them all, whitespace apart. */
+    chars: number;
+}
+
+type ChallengeKind = "datadome" | "cloudflare" | "recaptcha" | "hcaptcha" | "arkose" | "perimeterx" | "akamai" | "imperva" | "generic";
+interface Challenge {
+    kind: ChallengeKind;
+    /** A full-page interstitial the page cannot be used through, as opposed to a widget inside a normal page. */
+    blocking: boolean;
+    /** What matched, for the agent and the logs. */
+    signals: string[];
+}
+interface ChallengeSignature {
+    url: string;
+    title: string;
+    /** The first ~4 KB of `document.body.innerText`. */
+    text?: string;
+    frameUrls?: string[];
+    scriptUrls?: string[];
+    /** Names (never values) of the cookies script can see. */
+    cookieNames?: string[];
+    /** Which of CHALLENGE_SELECTORS matched an element. */
+    selectors?: string[];
+    /** The document's HTTP status, when the page exposes it. */
+    status?: number;
+}
+/**
+ * Decide from a probe whether the page is, or carries, an anti-bot challenge.
+ * `blocking` separates an interstitial (vendor interstitial title or frame,
+ * status 403/429/503, almost no text) from a widget inside a normal page (a
+ * reCAPTCHA checkbox on a login form).
+ */
+declare function classifyChallenge(sig: ChallengeSignature): Challenge | null;
+
+/** Who put the check there: a vendor, or `generic` for one that names nobody. */
+type HumanCheckVendor = ChallengeKind | "aws-waf" | "vercel" | "anubis" | "google";
+/** A read stopped by a human check. It says nothing about the page: neither that it is empty nor that it is gone. */
+interface HumanCheck {
+    by: HumanCheckVendor;
+    /** Where the check answered, after redirects. */
+    finalUrl: string;
+    /** The status it answered with: 403 as often as 200, 202, 429 or 503. */
+    status: number;
+    /** What gave it away, for a log. */
+    signals: string[];
+}
+/** The part of a response the decision reads; an HttpResult fits. */
+interface HumanCheckInput {
+    url: string;
+    status: number;
+    body?: string;
+    contentType?: string;
+    challengedBy?: {
+        by: HumanCheckVendor;
+        signal: string;
+    };
+}
+/**
+ * The human check a response is, or undefined when it is a page (or a plain
+ * failure). Holds for any status and for an empty body, and is silent on a page
+ * that merely loads a vendor's script, embeds a Turnstile in a form, or writes
+ * about Cloudflare.
+ */
+declare function detectHumanCheck(res: HumanCheckInput): HumanCheck | undefined;
+
+interface HostPage {
+    /** The page the text is of: http or https. */
+    url: string;
+    /** What the host's tool returned: HTML, Markdown or plain text. */
+    text: string;
+    /** Unset, HTML is recognised by how it starts and the rest is kept as it came. `text/markdown` is flattened like Firecrawl's when text is asked for. */
+    contentType?: "text/html" | "text/markdown" | "text/plain";
+    /** Where the host's tool ended up, when it says. */
+    finalUrl?: string;
+    title?: string;
+    /** The tool or person it came from ("WebFetch", "browser tab"): shown to whoever reads the source. */
+    by: string;
+    /** True when a model wrote the text down rather than a tool returning it: it may be paraphrased or wrong. */
+    relayed?: boolean;
+}
+/** How a text that this engine did not fetch was obtained. */
+interface ProvidedBy {
+    by: string;
+    relayed?: boolean;
+    /** The address the text was brought for: storeHostPage files it under that one only. */
+    url?: string;
+    /**
+     * What was taken of the markup it brought: the article, or the whole page
+     * (`fullPage`). Absent for a text that came as text, kept as it was. A stored
+     * article answers no request for the whole page.
+     */
+    extracted?: "article" | "page";
+}
+interface HostPageOptions {
+    format?: "text" | "markdown";
+    fullPage?: boolean;
+    stripConsent?: boolean;
+    /** Bytes of the text kept; the response cap of a fetch (4 MB) by default. */
+    maxBytes?: number;
+}
+/**
+ * A host's text for a URL, as the read a fetch would have given. Never throws:
+ * an unusable URL, no text (or markup that holds none), or a text that stands in
+ * for the page (a human check, a sign-in form, an error page, the tool's own
+ * refusal) comes back empty with a note, like a failed fetch, and with its
+ * `obstacle` when it names one that lasts. Store it with `storeHostPage`.
+ */
+declare function readHostPage(page: HostPage, opts?: HostPageOptions): ExtractResult;
 
 /** When fetchAndExtract renders a page in the browser: every time, only when the built-in read fails, or never. */
 type BrowserFetchMode = "always" | "fallback" | "off";
@@ -1491,6 +1675,40 @@ declare function readFellShort(res: {
     status: number;
     text: string;
 }): string | undefined;
+
+/**
+ * - `check`: a human check (Cloudflare, a CAPTCHA…). Another reader, or a person, may get the page.
+ * - `sign-in`: it asks for an account.
+ * - `paywall`: it is paid for. `text` may hold the part everybody is shown.
+ * - `dead`: there is no such page. Nobody can read it; the link is wrong or old.
+ * - `refused`: it was refused and nothing says why. Do not read it as one of the others.
+ *
+ * Not one of them: a throttled or failing server (`rateLimited`, a 5xx, no
+ * answer), which says "later" rather than "no".
+ */
+type ReadObstacleKind = "check" | "sign-in" | "paywall" | "dead" | "refused";
+interface ReadObstacle {
+    kind: ReadObstacleKind;
+    /** The status the site answered with: a 200 as well as a 403. */
+    status: number;
+    /** Where the answer came from, after redirects. */
+    finalUrl: string;
+    /** Whose check it is, when a human check stands there — of a `dead` page too. */
+    by?: HumanCheckVendor;
+    /** What it was decided on, for a log. */
+    signals: string[];
+}
+/** The part of a read it is decided on; an ExtractResult fits. */
+interface ObstacleInput {
+    status: number;
+    finalUrl: string;
+    humanCheck?: HumanCheck;
+    paywalled?: boolean;
+    rateLimited?: boolean;
+    obstacle?: ReadObstacle;
+}
+/** What stands between a read and its page, or undefined when nothing does (or nothing that lasts). */
+declare function readObstacle(read: ObstacleInput): ReadObstacle | undefined;
 
 /**
  * A realistic desktop-browser User-Agent. Several keyless web endpoints (DDG,
@@ -1556,6 +1774,11 @@ interface HttpResult {
      * is 0 as for a failure, yet nothing failed to answer.
      */
     redirectFailed?: boolean;
+    /** The vendor whose response header says this is a human check, not the page (challengeHeader). */
+    challengedBy?: {
+        by: HumanCheckVendor;
+        signal: string;
+    };
 }
 /**
  * Resolve after `ms`, or as soon as `signal` aborts: early, and never with a
@@ -1663,12 +1886,24 @@ declare function htmlCanonicalUrl(html: string): string | undefined;
  * widget's JSON outscored the article, and a `__NEXT_DATA__` blob outside
  * `<main>` inflated the page until the size gate refused the real region.
  *
+ * What the page says it does not show is out too, whichever way this returns
+ * (see dropHidden): it is found here, on the whole page, because the button that
+ * opens a panel is often outside the region that holds it.
+ *
  * A candidate that is mostly link text — a row of related-article cards, which
  * news sites mark up as `<article>`s while the story itself sits in a plain
  * `<div>` — does not win on length alone: the prose under the page's `<h1>`
  * does, those lists cut out, when there is enough of it.
  */
 declare function extractMainHtml(html: string): string;
+/**
+ * extractMainHtml, with what that region held that the page does not show and
+ * nothing on it opens: left out, and counted.
+ */
+declare function mainContent(html: string): {
+    html: string;
+    hidden: HiddenText;
+};
 declare const PDF_URL_RE: RegExp;
 /**
  * Is this URL a PDF, judged before the fetch?
@@ -1686,11 +1921,31 @@ type ExtractorId = "native" | "firecrawl" | "pdf-inspector" | "pdftotext" | "any
 interface ExtractResult {
     text: string;
     consentDropped?: number;
+    /**
+     * Text the page hides from its readers and that nothing on it was seen to
+     * open, left out of `text`; the note says so too. Unset when there was none,
+     * and under `fullPage`, which keeps it.
+     */
+    hiddenDropped?: HiddenText;
     title?: string;
     note?: string;
     finalUrl: string;
     status: number;
     extractor?: ExtractorId;
+    /**
+     * The read was stopped by a human check (Cloudflare, DataDome, a CAPTCHA…):
+     * `text` is empty, and that says nothing about the page. Set whatever the
+     * status, which is the check's.
+     */
+    humanCheck?: HumanCheck;
+    /**
+     * What stood between this read and the page, when something lasting did: a
+     * human check, a sign-in, a paywall, a dead link, or a refusal nobody
+     * explained. The one field to branch on (see readObstacle).
+     */
+    obstacle?: ReadObstacle;
+    /** The text was brought by the host (readHostPage), not fetched by this engine. */
+    provided?: ProvidedBy;
     /** Document type detected from the URL or response, independent of converter. */
     documentType?: "pdf" | "doc" | "video";
     canonical?: string;
@@ -1718,6 +1973,11 @@ interface ExtractResult {
     lastModified?: string;
     /** The response overran the byte cap, so `text` is a prefix of the page, not all of it. */
     truncated?: boolean;
+    /**
+     * The page declares its own content paid (JSON-LD `isAccessibleForFree:
+     * false`), so `text` may be the opening a visitor is shown, not the article.
+     */
+    paywalled?: true;
     /** On a failed fetch: the origin throttled it (429, or a 403 with an exhausted quota). */
     rateLimited?: boolean;
     /**
@@ -1828,7 +2088,8 @@ declare function extractFromHtml(html: string, finalUrl: string, opts?: {
     fullPage?: boolean;
     stripConsent?: boolean;
     keepHtml?: boolean;
-}): Pick<ExtractResult, "text" | "consentDropped" | "title" | "canonical" | "metaDescription" | "html">;
+}): Pick<ExtractResult, "text" | "consentDropped" | "hiddenDropped" | "title" | "canonical" | "metaDescription" | "html" | "paywalled">;
+
 declare const DEAD_LINK_STATUS: Set<number>;
 declare function rescueViaWayback(url: string, opts?: {
     acceptLanguage?: string;
@@ -2017,36 +2278,6 @@ interface SnapshotResult {
     refCount: number;
     truncated: boolean;
 }
-
-type ChallengeKind = "datadome" | "cloudflare" | "recaptcha" | "hcaptcha" | "arkose" | "perimeterx" | "akamai" | "imperva" | "generic";
-interface Challenge {
-    kind: ChallengeKind;
-    /** A full-page interstitial the page cannot be used through, as opposed to a widget inside a normal page. */
-    blocking: boolean;
-    /** What matched, for the agent and the logs. */
-    signals: string[];
-}
-interface ChallengeSignature {
-    url: string;
-    title: string;
-    /** The first ~4 KB of `document.body.innerText`. */
-    text?: string;
-    frameUrls?: string[];
-    scriptUrls?: string[];
-    /** Names (never values) of the cookies script can see. */
-    cookieNames?: string[];
-    /** Which of CHALLENGE_SELECTORS matched an element. */
-    selectors?: string[];
-    /** The document's HTTP status, when the page exposes it. */
-    status?: number;
-}
-/**
- * Decide from a probe whether the page is, or carries, an anti-bot challenge.
- * `blocking` separates an interstitial (vendor interstitial title or frame,
- * status 403/429/503, almost no text) from a widget inside a normal page (a
- * reCAPTCHA checkbox on a login form).
- */
-declare function classifyChallenge(sig: ChallengeSignature): Challenge | null;
 
 /**
  * Where the browser keeps its state: `<PREFIX>_BROWSER_DIR`, then the brand's
@@ -2989,6 +3220,14 @@ declare function slugify(input: string, opts?: {
     fallback?: string;
 }): string;
 
+/**
+ * The terms of a question that a one-character word completes, as it writes
+ * them and in its order: `vitamin D`, `type 2`, `C programming`. `keywords`
+ * gives the other word alone; a caller that builds a query from it can put
+ * these in its place.
+ */
+declare function qualifiedTerms(question: string): string[];
+
 declare function canonicalizeUrl(raw: string): string;
 declare function normalizeDoi(doi: string): string;
 declare function domainOf(raw: string): string;
@@ -3266,6 +3505,13 @@ declare function underCovered(cov: readonly {
     sources: number;
 }[], min?: number): string[];
 
+/**
+ * "anti-bot challenge page" when a URL is where a host parks a request it will
+ * not serve — the address a blocked read was redirected to — or undefined. A
+ * read that ends there did not reach the page it asked for, whatever its status.
+ */
+declare function challengeUrl(url: string): string | undefined;
+
 /** Below this many characters of prose (headings excluded), a read is not content. */
 declare const MIN_USEFUL_CHARS = 300;
 /** Characters of prose in a read: heading lines dropped, whitespace collapsed. */
@@ -3294,12 +3540,6 @@ declare function wallPattern(text: string): string | undefined;
 declare function looksLikeWall(text: string): string | undefined;
 /** True when `looksLikeWall`'s verdict is a wall by wording, not just a thin page. */
 declare function isWordedWall(reason: string | undefined): boolean;
-/**
- * "anti-bot challenge page" when a URL is where a host parks a request it will
- * not serve — the address a blocked read was redirected to — or undefined. A
- * read that ends there did not reach the page it asked for, whatever its status.
- */
-declare function challengeUrl(url: string): string | undefined;
 
 declare function isApiEndpoint(url: string): boolean;
 /**
@@ -3893,6 +4133,13 @@ interface PageMetadata {
  * says. A comment that never closes is text, as metaEntries reads it.
  */
 declare function extractJsonLd(html: string): unknown[];
+/**
+ * Whether the page declares its own content to be paid for: JSON-LD
+ * `isAccessibleForFree: false` on the page or its article, the declaration
+ * search engines ask of a site that shows them more than it shows a visitor.
+ * A list of other articles, some of them paid, says nothing about this page.
+ */
+declare function declaresPaidContent(html: string): boolean;
 /** Every `<meta>` name/property and its content, lower-cased keys; the first of a repeated key wins. */
 declare function extractMetaTags(html: string): Map<string, string>;
 /**
@@ -4065,7 +4312,8 @@ interface EngineResult {
     status?: number;
     /**
      * The call stopped before the engine could answer: the caller's signal fired
-     * (before the request or during it), or no budget was left to ask. It says
+     * (before the request or during it), no budget was left to ask, or the run is
+     * offline (setCacheMode). It says
      * nothing about the engine — read as a status 0 it was "unreachable", and a
      * caller that cancelled was told a working engine was down.
      */
@@ -4200,7 +4448,8 @@ type SearchRung = "searxng" | "firecrawl" | KeylessEngine;
  * - `error`: something answered, but not with results — an error status, an
  *   empty or unreadable page, a request the backend rejected;
  * - `disabled`: switched off; `not-tried`: the cascade stopped before it
- *   answered — out of budget, or cancelled, even with its request in flight.
+ *   answered — out of budget, offline, or cancelled, even with its request in
+ *   flight.
  */
 type RungOutcome = "hits" | "empty" | "throttled" | "blocked" | "unreachable" | "error" | "disabled" | "not-tried";
 interface RungReport {
@@ -4310,6 +4559,32 @@ declare function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T
 declare function withRunLock<T>(slug: string, fn: () => Promise<T>): Promise<T>;
 declare function resetRunLocks(): void;
 
+/** How the cache behaves for this run. Both default to off. */
+interface CacheMode {
+    /** Ignore any stored entry and re-fetch. The fresh result is still written. */
+    refresh: boolean;
+    /**
+     * Never touch the network. Serve what is on disk however stale, and return an
+     * honest note on a genuine miss rather than an empty page — a hole the caller
+     * cannot distinguish from "this URL has nothing on it" is worse than a refusal.
+     *
+     * It holds for every HTTP client of this engine (httpGet, httpJson,
+     * fetchAndExtract, the search rungs, the forge client) and every program it
+     * runs to reach the network (git, gh, yt-dlp, npx, docker, a browser on a
+     * public page, another agent's search or reader),
+     * not only for the page cache. A service on this machine (Ollama, Qdrant) is
+     * not the network and is still asked; one that answers from the web (SearXNG,
+     * Firecrawl) is not.
+     */
+    offline: boolean;
+}
+/** Declare `--refresh` / `--offline` for this process. */
+declare function setCacheMode(next: Partial<CacheMode>): void;
+/** What the two switches are set to right now. */
+declare function cacheMode(): CacheMode;
+/** Test seam: back to plain caching. */
+declare function resetCacheMode(): void;
+
 type Extract = Awaited<ReturnType<typeof fetchAndExtract>>;
 interface CacheEntry extends Extract {
     cachedAt: number;
@@ -4351,24 +4626,10 @@ type CacheVariant = CacheRead | "md" | `${Exclude<CacheRead, "">}-md`;
 declare const PDF_CACHE_NS: "pdf";
 declare const DOC_CACHE_NS: "doc";
 declare const VIDEO_CACHE_NS: "video";
-type CacheNamespace = ExtractorId | typeof PDF_CACHE_NS | typeof DOC_CACHE_NS | typeof VIDEO_CACHE_NS;
-/** How the cache behaves for this run. Both default to off. */
-interface CacheMode {
-    /** Ignore any stored entry and re-fetch. The fresh result is still written. */
-    refresh: boolean;
-    /**
-     * Never touch the network. Serve what is on disk however stale, and return an
-     * honest note on a genuine miss rather than an empty page — a hole the caller
-     * cannot distinguish from "this URL has nothing on it" is worse than a refusal.
-     */
-    offline: boolean;
-}
-/** Declare `--refresh` / `--offline` for this process. */
-declare function setCacheMode(next: Partial<CacheMode>): void;
-/** What the two switches are set to right now. */
-declare function cacheMode(): CacheMode;
-/** Test seam: back to plain caching. */
-declare function resetCacheMode(): void;
+/** Text the host brought for a page (storeHostPage): apart from what this engine read itself, which it never replaces. */
+declare const HOST_CACHE_NS: "host";
+type CacheNamespace = ExtractorId | typeof HOST_CACHE_NS | typeof PDF_CACHE_NS | typeof DOC_CACHE_NS | typeof VIDEO_CACHE_NS;
+
 /**
  * Is this entry still inside the TTL?
  *
@@ -4403,6 +4664,22 @@ declare function cachedFetchAndExtract(url: string, opts?: {
 }, enabled?: boolean, now?: number): Promise<Extract & {
     cached?: boolean;
 }>;
+/**
+ * Keep a host's text (readHostPage) where a fetched page is kept: later reads of
+ * the URL through the cache get it, marked `provided`, for the TTL. It is filed
+ * apart from this engine's own reads, so it never replaces one, and any later
+ * successful read is preferred to it once it is newer. The article of a page is
+ * kept apart from the whole of it (see ProvidedBy), and a text that does not say
+ * which it is never replaces the whole. False when nothing was
+ * stored: no text, not a host's text, a check, a sign-in form or an error in the
+ * page's place, one brought for another address than
+ * `url` (or where its tool ended), or a cache this run may not write.
+ */
+declare function storeHostPage(url: string, read: Extract, opts?: {
+    acceptLanguage?: string;
+    format?: "text" | "markdown";
+    now?: number;
+}): boolean;
 interface CacheStats {
     dir: string;
     entries: number;
@@ -4491,9 +4768,23 @@ declare function resetNoWrite(): void;
  * is a folder they cannot find. Sortable lexicographically, which is what makes
  * `ls` order runs chronologically for free.
  *
+ * It names a second, not a run: claimRunDir makes the folder, and gives two
+ * runs of the same second one each.
+ *
  * The Date is a parameter so tests can pin it. Callers pass nothing.
  */
 declare function runId(d?: Date): string;
+/**
+ * Create a run's own folder under `parent`, and return its path:
+ * `<parent>/run-YYYYMMDD-HHMMSS`, or `…-2`, `…-3` when that second already has
+ * one. runId alone names the same folder for two runs started in one second —
+ * two agents, a loop — and each then wrote its files over the other's.
+ *
+ * The folder is claimed by creating it, which one process at most can do, so
+ * a name given here is nobody else's. Under no-write nothing is created and
+ * the first name comes back: nothing will be written there either.
+ */
+declare function claimRunDir(parent: string, name?: string): string;
 /**
  * Shell-single-quote a value for a command line this engine EMITS — the
  * free-text question and every path in an orchestration runbook.
@@ -4742,6 +5033,8 @@ interface CrawledPage {
     extractor: string;
     /** Links found on this page, already absolute and canonicalised. */
     links: string[];
+    /** Text the page hides and that `text` leaves out (see ExtractResult). */
+    hiddenDropped?: HiddenText;
 }
 interface CrawlResult {
     pages: CrawledPage[];
@@ -5061,7 +5354,13 @@ declare function parseFileLine(token: string): {
  * ground the sentence beside it.
  */
 declare function stripHtmlComments(text: string): string;
-/** Remove inline-code spans, so a `` `[S1]` `` shown as an EXAMPLE is not a citation. */
+/**
+ * Remove inline-code spans, so a `` `[S1]` `` shown as an EXAMPLE is not a citation.
+ *
+ * A span closes on a run of backticks as long as the one that opened it, as in
+ * CommonMark. Paired one backtick at a time, ``` ``[S1]`` ``` was two empty
+ * spans around a citation that grounded its sentence.
+ */
 declare function stripInlineCode(line: string): string;
 /**
  * Lines inside ``` or ~~~ fences, plus the fence lines themselves.
@@ -5098,8 +5397,9 @@ declare function markedQuoteMask(lines: readonly string[], marker: RegExp): {
  *
  * The title is matched whole, accents and case aside, in English, French,
  * German, Spanish, Portuguese, Italian and Dutch ("Références", "Quellen",
- * "Works cited"…), with or without a trailing colon or `{#anchor}`, as an ATX
- * or a setext heading. `headings` adds the caller's own titles; it is tested
+ * "Works cited"…), Japanese, Chinese and Korean ("参考文献", "来源", "출처"),
+ * with or without emphasis, a section number, a leading symbol, a trailing
+ * colon or `{#anchor}`, as an ATX or a setext heading. `headings` adds the caller's own titles; it is tested
  * against the heading text as written, without its `#` markers.
  */
 declare function appendixMask(lines: readonly string[], opts?: {
@@ -5207,8 +5507,10 @@ declare function danglingTokens(cited: Iterable<string>, known: Iterable<string>
 /** Known ids that no claim cites. The inverse of the above, same disclaimer. */
 declare function uncitedIds(cited: Iterable<string>, known: Iterable<string>): string[];
 /**
- * Strip digit-group separators — comma, NBSP, narrow NBSP, apostrophe, plain
- * space — so "10,000", "10 000" and "1'000" all read as one number.
+ * Strip digit-group separators — comma, NBSP, narrow and thin spaces,
+ * apostrophe, plain space, and dots where they can only group — so "10,000",
+ * "10 000", "1'000" and "1.000.000" all read as one number, full-width digits
+ * included.
  *
  * Applied to both sides of any containment test, which is the point: a report
  * writing "10,000" and a source writing "10 000" are stating the same figure,
@@ -5241,7 +5543,9 @@ declare function normalizeNumeralText(text: string): string;
  * Digits inside citation tokens, inline code and markdown-link URLs never
  * count — `[S3]` and `/v2/users` are not claims about quantity. A bare single
  * digit is dropped as too weak a signal to check anything with; "two parts" and
- * "3 ways" are prose. Capped at 8, deduped, in order.
+ * "3 ways" are prose. Deduped, in order, every one of them unless `max` says
+ * otherwise: the default used to stop at 8, and the figures after it went
+ * unchecked without a word.
  */
 declare function extractNumerals(text: string, max?: number): string[];
 
@@ -5375,7 +5679,11 @@ interface PhaseInfo<T = unknown> {
     ids: string[];
     /** The command that produces the worklist when it is missing. */
     prerequisite: string;
-    /** The parsed worklist, when ready — a phase's own emitters may need it. */
+    /**
+     * The parsed worklist, when ready — a phase's own emitters may need it. Read
+     * it by name: it is not enumerable, so printing a phase (`JSON.stringify`)
+     * says where the worklist is and never prints what is in it.
+     */
     parsed?: T;
 }
 interface OrchestrateOptions {
@@ -5852,4 +6160,4 @@ declare function readResource(uri: string, moduleDir?: string): ResourceContents
 declare class ResourceError extends Error {
 }
 
-export { ALL_HARNESSES, ANNOTATIONS_SINCE, ANYDOC_SPEC, ASSUMED_HTTP_PROTOCOL, type Artifact, type AutostartDeps, type AutostartResult, BATCHES_REMOVED_IN, BATCH_SIZE, type Bm25Doc, type Bm25Index, type Brand, type AXNode as BrowserAXNode, type ActionResult as BrowserActionResult, type BrowserBinary, type Challenge as BrowserChallenge, type ChallengeSignature as BrowserChallengeSignature, type CloseReadsOptions as BrowserCloseReadsOptions, type DetectOptions as BrowserDetectOptions, type HumanHandoff as BrowserHumanHandoff, type HumanOutcome as BrowserHumanOutcome, type BrowserKind, type NetworkEntry as BrowserNetworkEntry, type OpenOptions as BrowserOpenOptions, type ReadPageOptions as BrowserReadOptions, type RenderOptions as BrowserRenderOptions, type RenderResult as BrowserRenderResult, BrowserSession, type SnapshotOptions as BrowserSnapshotOptions, type SnapshotResult as BrowserSnapshotResult, COMPOSE_YAML, CP1252_C1, type CacheEntry, type CacheMode, type CacheStats, type CapAdvice, type ChangeVerdict, type ClaimUnit, type ClaimUnitOptions, type CliSpec, type CommandArgs, type CorpusResult, type CorpusVideo, type CrawlOptions, type CrawlResult, type CrawledPage, DEAD_LINK_STATUS, DEFAULT_MAX_RESPONSE_BYTES, DOC_EXTENSIONS, DOC_EXTRACTORS, type DocExtraction, type DocExtractorId, type DocFormat, type DocLadderOptions, ENGINE_VERSION, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, EVIDENCE_TOKEN, EXIT_FAILURE, EXIT_HUMAN, EXIT_OK, EXIT_USAGE, type EmbedResult, type EngineHit, type EngineResult, type ExcerptWindow, type ExpandedKeyword, type ExtractResult, type ExtractorId, FILE_LINE_TOKEN, FIRECRAWL_DEFAULT_BASE, FIRECRAWL_ENV, FIRECRAWL_IMAGE_DIGEST, FIRECRAWL_IMAGE_TAG, FIRECRAWL_LOCAL_VERSION, FIRECRAWL_PLAYWRIGHT_DIGEST, FIRECRAWL_POSTGRES_DIGEST, FRAME_EFFORT, type Feed, type FeedItem, type Fingerprint, type FirecrawlCrawlDoc, type FirecrawlCrawlRun, type FirecrawlEngine, type FirecrawlHit, type FirecrawlLocalUpdateState, type FirecrawlOptions, type FirecrawlReadyOptions, type FirecrawlRole, type FirecrawlScrape, type FirecrawlSearchOptions, type ForgeItem, type ForgeKind, type ForgeOptions, type ForgeResult, type FrameEffort, type FrameKind, type FramesResult, type Fusable, HUMAN_ASK_TIMEOUT_MS, type HandleOptions, type HarnessHit, type HarnessName, type HarnessRead, type HarnessRescue, type HarnessRunner, type HarnessSearch, type HttpOptions, type HttpResult, type HumanAnswer, type HumanAskMode, type HumanAskOptions, type HumanAskPage, type HumanAskRunner, type HumanAskText, type HumanLang, type HybridDoc, type HybridHit, InvalidParamsError, type JsonRpcMessage, type JsonSchema, type JsonSchemaProp, KEYLESS_ENGINES, type KeylessEngine, type KeywordMatcher, type KeywordVariant, LATEST_PROTOCOL, LOCAL_FILE_DOMAIN, type ListedVideo, type LocalProbe, MIN_USEFUL_CHARS, type MarkdownOptions, type McpAdapter, type McpServer, type OrchestrateOptions, type OrchestrateResult, PDF_EXTRACTORS, PDF_INSPECTOR_SPEC, PDF_URL_RE, PROGRESS_MESSAGE_SINCE, PROTOCOL_VERSIONS, type PackageFacts, type PackageLookup, type PackageResolution, type PageMetadata, type ParsedArgs, type PdfExtraction, type PdfExtractorId, type PdfLadderOptions, type PdfVerdict, type PhaseDefinition, type PhaseEmission, type PhaseInfo, type PromptDecl, PromptError, type PromptResult, type ProtocolVersion, RICH_TOOLS_SINCE, type Ranked, type RegistryKind, type RepoFacts, type RepoFactsResult, type RepoRef, type ResolvedHarnesses, type ResolvedProvider, type ResourceContents, type ResourceDecl, ResourceError, type Robots, type RobotsRule, type RungOutcome, type RungReport, type RunningHttpServer, SEARXNG_DEFAULT_BASE, SEARXNG_SETTINGS_YAML, SERVICE_PROFILES, SMALL_WORKLIST, SOURCE_TOKEN, STACK_SERVICES, type ScrapeAttempt, type SearchHit, type SearchOptions, type SearchResult, type SearchRung, type ServerOptions, type ShResult, type Sitemap, type StackAction, type StackDeps, type StackResult, type StackRun, type StdioOptions, TOKEN_RE, type Table, type ToolAnnotations, type ToolCallContext, type ToolDecl, ToolError, type ToolOutcome, UNDER_COVERED_MIN, type UpkeepResult, UsageError, VIDEO_TRANSCRIBERS, type VectorHit, type VectorPoint, type VideoChapter, type VideoCorpus, type VideoDeps, type VideoFrame, type VideoHit, type VideoLadderOptions, type VideoMeta, type VideoProbe, type VideoRunMeta, type VideoRunResult, type VideoRunner, type VideoSegment, type VideoSource, type VideoTranscriberId, type VideoTranscript, WORKFLOW_FORBIDDEN, accentPattern, acceptLanguageHeader, addressedIdCount, apiBase, apiPrefix, appendixMask, applyRelevanceFloor, argBool, argInt, argList, argOneOf, argValue, arxivIdFromUrl, askHuman, assessExtractedText, assessPdfText, assessTranscript, autostartFirecrawlLocal, awaitHostSlot, backOffHost, baseLang, batchRefusal, bestExcerpt, bm25MatchedTerms, bm25Score, bm25Tokenize, bracketedTokensIn, brand, browserHome, browserUa, buildBm25Index, buildMatcher, cacheClean, cacheDir, cacheMode, cachePath, cacheStats, cachedFetchAndExtract, canShowWindow as canShowBrowserWindow, canonicalRepo, canonicalRepoRef, canonicalizeUrl, capExtract, capResponse, challengePage, challengeUrl, charsetFromContentType, charsetFromHtml, citationTokensIn, classifyChallenge as classifyBrowserChallenge, classifyYtdlpError, cleanInline, closeBrowserReads, codeMask, collectCitations, compareVersions, configure, contactUa, contentCoverage, contentHash, corpusLabels, corpusMarkdown, cosine, coverageWindow, crawlConcurrency, crawlSite, createServer, danglingTokens, ddgRedirectTarget, ddgRegion, deaccent, decodeBody, decodeEntities, decodeLocal, dedupeByUrl, dedupeNearDuplicates, defaultUa, deleteCollection, deriveCitableUrl, detectBrowserBinary, detectHarness, detectRateLimited, discoverFeeds, diversify, docFlagRegex, docFormatForContentType, docFormatForUrl, documentedFlags, doiFromUrl, domainOf, downloadSubtitle, dropSkipChrome, embed, embedModel, embedOne, embedPrefixes, embeddingsDisabled, emitWorkflowScript, enabledDocExtractors, enabledExtractors, enabledTranscribers, engineFromHealth, ensureClone, ensureCollection, ensureComposeMaterialized, ensureDir, ensureHistoryDepth, env, envFlag, envInt, envName, escapeRegExp, excerptWindows, expandTokens, externalHosts, extractClaimUnits, extractDocument, extractFrames, extractFromHtml, extractJsonLd, extractLocalFrames, extractMainHtml, extractMetaTags, extractNumerals, extractPdf, extractTables, fetchAndExtract, fetchFeed, fetchLocalRun, fetchRobots, fetchSitemap, fetchVideoCorpus, fetchVideoRun, fingerprint, firecrawlAutostartSetting, firecrawlAutostartState, firecrawlAutoupdateSetting, firecrawlBase, firecrawlEngine, firecrawlIsExplicit, firecrawlLocalAutoStarted, firecrawlLocalInstalled, firecrawlLocalPid, firecrawlLocalUpdateState, firecrawlReady, firecrawlRole, firecrawlStackEngine, firecrawlText, firstJsonObject, fnv1a64, fnv1a64Words, focusedSnippet, foldTerm, forgeAuthHeaders, forgeKind, forgeRef, formatStamp, fuse, hammingDistance, harnessMaxReads, harnessTextUsable, harnessTimeoutMs, harnessVersion, harnessWorthReading, hasChanged, have, headCommit, helpCoversFlag, hostDelayMs, htmlCanonicalUrl, htmlTitle, htmlToMarkdown, htmlToText, httpGet, httpJson, humanAskMode, humanAskText, humanAskTimeoutMs, humanCheckLabel, humanLang, hybridSearch, isAllowed, isApiEndpoint, isCacheFresh, isCitableUrl, isInvokedDirectly, isKeylessEngine, isLocalVideo, isNoWrite, isOriginAllowed, isProtocolVersion, isStopword, isWordedWall, jsonLine, keepFirecrawlLocalCurrent, keylessEngines, keywords, knownVideo, linksFrom, listPhases, listReleases, listResources, listTags, listVideoRuns, listVideos, localFileOf, localIdentity, looksLikeChallenge, looksLikeFirecrawl, looksLikeJunkExtraction, looksLikePdfUrl, looksLikeWall, lookupPackage, lookupPackageResult, mapGithubIssues, mapLimit, mapScrapeResponse, mapSearchResponse, markFirecrawlDown, markdownToText, markedQuoteMask, matcherFromTokens, maxCrawlDelayMs, mergeSegments, metaDescriptionOf, missingFromHelp, nearestHeading, negotiateProtocol, normalize, normalizeDoi, normalizeNumeralText, normalizeRepoUrl, notifyHuman, notifyHumanDone, ocrBudgetLeft, ocrPdf, ocrTools, officeToText, ollamaBase, oneWriterFooter, openBrowserSession, orMasks, orchestrateRun, originUrl, pageDelayMs, pageMetadata, parseArgs, parseDdgHtml, parseDdgLite, parseFeed, parseFileLine, parseMojeek, parseRetryAfter, parseRobots, parseSitemap, parseVtt, pdfToText, pipedEnum, politeDelayMs, positionalText, probeFirecrawl, probeOllama, probeQdrant, probeSearxng, probeVideo, proseOutweighsWall, pubmedAbstractUrl, qdrantBase, rankedKeywords, readCapped, readCappedBytes, readFellShort, readJsonSafe, readManifest, readOpencodeEvents, readRenderedPage, readResource, readVia, readVideoRun, recencyScore, renderAsset, renderSnapshot as renderBrowserSnapshot, repoCacheRoot, repoFacts, repoFactsResult, rescueViaHarnesses, rescueViaWayback, resetBrand, resetCacheMode, resetCanonicalRepoCache, resetDocLadderCache, resetFirecrawlAutostart, resetFirecrawlProbeCache, resetHaveCache, resetHistoryDepthCache, resetHostSchedule, resetNoWrite, resetOcrBudget, resetOcrTools, resetOllamaProbe, resetPdfLadderCache, resetQdrantProbe, resetRobotsCache, resetRunLocks, resetSearxngProbeCache, resetVideoLadderCache, resolveHarnesses, resolvePackage, resolvePackageResult, resolveProvider, resolveRegion, resolveRepo, resolveSkillRoot, revalidationHeaders, rrf, runFirecrawlCrawl, runId, runStdioServer, runWithInput, runbookMd, sameCommit, scrapeViaFirecrawl, search, searchIssues, searchVectors, searchVia, searchViaFirecrawl, searchViaKeyless, searchViaSearxng, searchVideoRuns, searxngBase, searxngIsExplicit, searxngLanguage, setCacheMode, setHarnessRunner, setNoWrite, setVideoDeps, sh, shAsync, shq, simhash, siteOf, skillName, sleep, slugify, sniffDocument, splitRegistryPrefix, stackControl, stampSeconds, startHttpServer, stripConsentBoilerplate, stripHtmlComments, stripInlineCode, stripTags, structuredContentFor, subtokens, tableToMarkdown, takeArtifacts, termCoverage, throttleReason, toBatches, transcribeVideo, transcriptMarkdown, uncitedIds, underCovered, unitTexts, unknownEngines, upsert, urlDeclaresIdentity, usefulChars, validateArgs, videoMetaFromInfo, videoRoot, videoRunKey, videoSource, videoUrlAt, wallPattern, whisperBudgetLeft, whisperModel, withRunLock, worthAHarness, writeArtifact, writeFileAtomic, writeManifest, youtubeListKind, youtubeVideoId, ytdlpVersionAge };
+export { ALL_HARNESSES, ANNOTATIONS_SINCE, ANYDOC_SPEC, ASSUMED_HTTP_PROTOCOL, type Artifact, type AutostartDeps, type AutostartResult, BATCHES_REMOVED_IN, BATCH_SIZE, type Bm25Doc, type Bm25Index, type Brand, type AXNode as BrowserAXNode, type ActionResult as BrowserActionResult, type BrowserBinary, type Challenge as BrowserChallenge, type ChallengeSignature as BrowserChallengeSignature, type CloseReadsOptions as BrowserCloseReadsOptions, type DetectOptions as BrowserDetectOptions, type HumanHandoff as BrowserHumanHandoff, type HumanOutcome as BrowserHumanOutcome, type BrowserKind, type NetworkEntry as BrowserNetworkEntry, type OpenOptions as BrowserOpenOptions, type ReadPageOptions as BrowserReadOptions, type RenderOptions as BrowserRenderOptions, type RenderResult as BrowserRenderResult, BrowserSession, type SnapshotOptions as BrowserSnapshotOptions, type SnapshotResult as BrowserSnapshotResult, COMPOSE_YAML, CP1252_C1, type CacheEntry, type CacheMode, type CacheStats, type CapAdvice, type ChangeVerdict, type ClaimUnit, type ClaimUnitOptions, type CliSpec, type CommandArgs, type CorpusResult, type CorpusVideo, type CrawlOptions, type CrawlResult, type CrawledPage, DEAD_LINK_STATUS, DEFAULT_MAX_RESPONSE_BYTES, DOC_EXTENSIONS, DOC_EXTRACTORS, type DocExtraction, type DocExtractorId, type DocFormat, type DocLadderOptions, ENGINE_VERSION, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, EVIDENCE_TOKEN, EXIT_FAILURE, EXIT_HUMAN, EXIT_OK, EXIT_USAGE, type EmbedResult, type EngineHit, type EngineResult, type ExcerptWindow, type ExpandedKeyword, type ExtractResult, type ExtractorId, FILE_LINE_TOKEN, FIRECRAWL_DEFAULT_BASE, FIRECRAWL_ENV, FIRECRAWL_IMAGE_DIGEST, FIRECRAWL_IMAGE_TAG, FIRECRAWL_LOCAL_VERSION, FIRECRAWL_PLAYWRIGHT_DIGEST, FIRECRAWL_POSTGRES_DIGEST, FRAME_EFFORT, type Feed, type FeedItem, type Fingerprint, type FirecrawlCrawlDoc, type FirecrawlCrawlRun, type FirecrawlEngine, type FirecrawlHit, type FirecrawlLocalUpdateState, type FirecrawlOptions, type FirecrawlReadyOptions, type FirecrawlRole, type FirecrawlScrape, type FirecrawlSearchOptions, type ForgeItem, type ForgeKind, type ForgeOptions, type ForgeResult, type FrameEffort, type FrameKind, type FramesResult, type Fusable, HUMAN_ASK_TIMEOUT_MS, type HandleOptions, type HarnessHit, type HarnessName, type HarnessRead, type HarnessRescue, type HarnessRunner, type HarnessSearch, type HiddenText, type HostPage, type HostPageOptions, type HttpOptions, type HttpResult, type HumanAnswer, type HumanAskMode, type HumanAskOptions, type HumanAskPage, type HumanAskRunner, type HumanAskText, type HumanCheck, type HumanCheckInput, type HumanCheckVendor, type HumanLang, type HybridDoc, type HybridHit, InvalidParamsError, type JsonRpcMessage, type JsonSchema, type JsonSchemaProp, KEYLESS_ENGINES, type KeylessEngine, type KeywordMatcher, type KeywordVariant, LATEST_PROTOCOL, LOCAL_FILE_DOMAIN, type ListedVideo, type LocalProbe, MIN_USEFUL_CHARS, type MarkdownOptions, type McpAdapter, type McpServer, type ObstacleInput, type OrchestrateOptions, type OrchestrateResult, PDF_EXTRACTORS, PDF_INSPECTOR_SPEC, PDF_URL_RE, PROGRESS_MESSAGE_SINCE, PROTOCOL_VERSIONS, type PackageFacts, type PackageLookup, type PackageResolution, type PageMetadata, type ParsedArgs, type PdfExtraction, type PdfExtractorId, type PdfLadderOptions, type PdfVerdict, type PhaseDefinition, type PhaseEmission, type PhaseInfo, type PromptDecl, PromptError, type PromptResult, type ProtocolVersion, type ProvidedBy, RICH_TOOLS_SINCE, type Ranked, type ReadObstacle, type ReadObstacleKind, type RegistryKind, type RepoFacts, type RepoFactsResult, type RepoRef, type ResolvedHarnesses, type ResolvedProvider, type ResourceContents, type ResourceDecl, ResourceError, type Robots, type RobotsRule, type RungOutcome, type RungReport, type RunningHttpServer, SEARXNG_DEFAULT_BASE, SEARXNG_SETTINGS_YAML, SERVICE_PROFILES, SMALL_WORKLIST, SOURCE_TOKEN, STACK_SERVICES, type ScrapeAttempt, type SearchHit, type SearchOptions, type SearchResult, type SearchRung, type ServerOptions, type ShResult, type Sitemap, type StackAction, type StackDeps, type StackResult, type StackRun, type StdioOptions, TOKEN_RE, type Table, type ToolAnnotations, type ToolCallContext, type ToolDecl, ToolError, type ToolOutcome, UNDER_COVERED_MIN, type UpkeepResult, UsageError, VIDEO_TRANSCRIBERS, type VectorHit, type VectorPoint, type VideoChapter, type VideoCorpus, type VideoDeps, type VideoFrame, type VideoHit, type VideoLadderOptions, type VideoMeta, type VideoProbe, type VideoRunMeta, type VideoRunResult, type VideoRunner, type VideoSegment, type VideoSource, type VideoTranscriberId, type VideoTranscript, WORKFLOW_FORBIDDEN, accentPattern, acceptLanguageHeader, addressedIdCount, apiBase, apiPrefix, appendixMask, applyRelevanceFloor, argBool, argInt, argList, argOneOf, argValue, arxivIdFromUrl, askHuman, assessExtractedText, assessPdfText, assessTranscript, autostartFirecrawlLocal, awaitHostSlot, backOffHost, baseLang, batchRefusal, bestExcerpt, bm25MatchedTerms, bm25Score, bm25Tokenize, bracketedTokensIn, brand, browserHome, browserUa, buildBm25Index, buildMatcher, cacheClean, cacheDir, cacheMode, cachePath, cacheStats, cachedFetchAndExtract, canShowWindow as canShowBrowserWindow, canonicalRepo, canonicalRepoRef, canonicalizeUrl, capExtract, capResponse, challengePage, challengeUrl, charsetFromContentType, charsetFromHtml, citationTokensIn, claimRunDir, classifyChallenge as classifyBrowserChallenge, classifyYtdlpError, cleanInline, closeBrowserReads, codeMask, collectCitations, compareVersions, configure, contactUa, contentCoverage, contentHash, corpusLabels, corpusMarkdown, cosine, coverageWindow, crawlConcurrency, crawlSite, createServer, danglingTokens, ddgRedirectTarget, ddgRegion, deaccent, declaresPaidContent, decodeBody, decodeEntities, decodeLocal, dedupeByUrl, dedupeNearDuplicates, defaultUa, deleteCollection, deriveCitableUrl, detectBrowserBinary, detectHarness, detectHumanCheck, detectRateLimited, discoverFeeds, diversify, docFlagRegex, docFormatForContentType, docFormatForUrl, documentedFlags, doiFromUrl, domainOf, downloadSubtitle, dropSkipChrome, embed, embedModel, embedOne, embedPrefixes, embeddingsDisabled, emitWorkflowScript, enabledDocExtractors, enabledExtractors, enabledTranscribers, engineFromHealth, ensureClone, ensureCollection, ensureComposeMaterialized, ensureDir, ensureHistoryDepth, env, envFlag, envInt, envName, escapeRegExp, excerptWindows, expandTokens, externalHosts, extractClaimUnits, extractDocument, extractFrames, extractFromHtml, extractJsonLd, extractLocalFrames, extractMainHtml, extractMetaTags, extractNumerals, extractPdf, extractTables, fetchAndExtract, fetchFeed, fetchLocalRun, fetchRobots, fetchSitemap, fetchVideoCorpus, fetchVideoRun, fingerprint, firecrawlAutostartSetting, firecrawlAutostartState, firecrawlAutoupdateSetting, firecrawlBase, firecrawlEngine, firecrawlIsExplicit, firecrawlLocalAutoStarted, firecrawlLocalInstalled, firecrawlLocalPid, firecrawlLocalUpdateState, firecrawlReady, firecrawlRole, firecrawlStackEngine, firecrawlText, firstJsonObject, fnv1a64, fnv1a64Words, focusedSnippet, foldTerm, forgeAuthHeaders, forgeKind, forgeRef, formatStamp, fuse, hammingDistance, harnessMaxReads, harnessTextUsable, harnessTimeoutMs, harnessVersion, harnessWorthReading, hasChanged, have, headCommit, helpCoversFlag, hostDelayMs, htmlCanonicalUrl, htmlTitle, htmlToMarkdown, htmlToText, httpGet, httpJson, humanAskMode, humanAskText, humanAskTimeoutMs, humanCheckLabel, humanLang, hybridSearch, isAllowed, isApiEndpoint, isCacheFresh, isCitableUrl, isInvokedDirectly, isKeylessEngine, isLocalVideo, isNoWrite, isOriginAllowed, isProtocolVersion, isStopword, isWordedWall, jsonLine, keepFirecrawlLocalCurrent, keylessEngines, keywords, knownVideo, linksFrom, listPhases, listReleases, listResources, listTags, listVideoRuns, listVideos, localFileOf, localIdentity, looksLikeChallenge, looksLikeFirecrawl, looksLikeJunkExtraction, looksLikePdfUrl, looksLikeWall, lookupPackage, lookupPackageResult, mainContent, mapGithubIssues, mapLimit, mapScrapeResponse, mapSearchResponse, markFirecrawlDown, markdownToText, markedQuoteMask, matcherFromTokens, maxCrawlDelayMs, mergeSegments, metaDescriptionOf, missingFromHelp, nearestHeading, negotiateProtocol, normalize, normalizeDoi, normalizeNumeralText, normalizeRepoUrl, notifyHuman, notifyHumanDone, ocrBudgetLeft, ocrPdf, ocrTools, officeToText, ollamaBase, oneWriterFooter, openBrowserSession, orMasks, orchestrateRun, originUrl, pageDelayMs, pageMetadata, parseArgs, parseDdgHtml, parseDdgLite, parseFeed, parseFileLine, parseMojeek, parseRetryAfter, parseRobots, parseSitemap, parseVtt, pdfToText, pipedEnum, politeDelayMs, positionalText, probeFirecrawl, probeOllama, probeQdrant, probeSearxng, probeVideo, proseOutweighsWall, pubmedAbstractUrl, qdrantBase, qualifiedTerms, rankedKeywords, readCapped, readCappedBytes, readFellShort, readHostPage, readJsonSafe, readManifest, readObstacle, readOpencodeEvents, readRenderedPage, readResource, readVia, readVideoRun, recencyScore, redactUrls, renderAsset, renderSnapshot as renderBrowserSnapshot, repoCacheRoot, repoFacts, repoFactsResult, rescueViaHarnesses, rescueViaWayback, resetBrand, resetCacheMode, resetCanonicalRepoCache, resetDocLadderCache, resetFirecrawlAutostart, resetFirecrawlProbeCache, resetHaveCache, resetHistoryDepthCache, resetHostSchedule, resetNoWrite, resetOcrBudget, resetOcrTools, resetOllamaProbe, resetPdfLadderCache, resetQdrantProbe, resetRobotsCache, resetRunLocks, resetSearxngProbeCache, resetVideoLadderCache, resolveHarnesses, resolvePackage, resolvePackageResult, resolveProvider, resolveRegion, resolveRepo, resolveSkillRoot, revalidationHeaders, rrf, runFirecrawlCrawl, runId, runStdioServer, runWithInput, runbookMd, sameCommit, scrapeViaFirecrawl, search, searchIssues, searchVectors, searchVia, searchViaFirecrawl, searchViaKeyless, searchViaSearxng, searchVideoRuns, searxngBase, searxngIsExplicit, searxngLanguage, setCacheMode, setHarnessRunner, setNoWrite, setVideoDeps, sh, shAsync, shq, simhash, siteOf, skillName, sleep, slugify, sniffDocument, splitRegistryPrefix, stackControl, stampSeconds, startHttpServer, storeHostPage, stripConsentBoilerplate, stripHtmlComments, stripInlineCode, stripTags, structuredContentFor, subtokens, tableToMarkdown, takeArtifacts, termCoverage, throttleReason, toBatches, transcribeVideo, transcriptMarkdown, uncitedIds, underCovered, unitTexts, unknownEngines, unreadInCorpus, upsert, urlDeclaresIdentity, usefulChars, validateArgs, videoMetaFromInfo, videoRoot, videoRunKey, videoSource, videoUrlAt, wallPattern, whisperBudgetLeft, whisperModel, withRunLock, worthAHarness, writeArtifact, writeFileAtomic, writeManifest, youtubeListKind, youtubeVideoId, ytdlpVersionAge };
