@@ -1203,6 +1203,7 @@ function displaysNone(style) {
   return value.trim().toLowerCase() === "none";
 }
 function saysHidden(tag2) {
+  if (/^<dialog(?=[\s>])/i.test(tag2) && !/\sopen(?=[\s>=])/i.test(tag2.replace(/"[^"]*"|'[^']*'/g, '""'))) return true;
   const style = STYLE_ATTR.exec(tag2);
   if (style && displaysNone(style[1] ?? style[2] ?? style[3] ?? "")) return true;
   return HIDDEN_ATTR.test(tag2.replace(/"[^"]*"|'[^']*'/g, '""')) && !/\shidden\s*=\s*["']?until-found/i.test(tag2);
@@ -1213,13 +1214,18 @@ function kindOf(tag2) {
 }
 function dropHidden(html) {
   const asIs = { html, leftOut: [] };
-  if (!/\shidden(?=[\s/>=])|display\s*:\s*none/i.test(html)) return asIs;
+  if (!/\shidden(?=[\s/>=])|display\s*:\s*none|<dialog(?=[\s>])/i.test(html)) return asIs;
   const root = { name: "", from: -1, gap: 0, hides: false, keep: false, nth: 0, children: [] };
   const stack = [];
   const open2 = /* @__PURE__ */ new Map();
   const hiding = [];
-  const opened = /* @__PURE__ */ new Set();
+  const opened = /* @__PURE__ */ new Map();
   const handled = /* @__PURE__ */ new Map();
+  const named2 = (by, id, at2) => {
+    const seen = by.get(id);
+    if (seen) seen.last = at2;
+    else by.set(id, { first: at2, last: at2 });
+  };
   const ids = [];
   const hidden = [];
   const gaps = [];
@@ -1237,16 +1243,12 @@ function dropHidden(html) {
       const attrs = opens2 || hides || handles || hiding.length && tag2.includes("=") ? htmlAttributes(tag2) : void 0;
       for (const a of opens2 ? OPENER_ATTRS : []) {
         const v = attrs.get(a);
-        if (v && (a !== "href" || v[0] === "#")) for (const ref of v.split(/\s+/)) opened.add(ref.replace(/^#/, ""));
+        if (v && (a !== "href" || v[0] === "#")) for (const ref of v.split(/\s+/)) named2(opened, ref.replace(/^#/, ""), m.index);
       }
       if (handles) {
         for (const [a, v] of attrs) {
           if (!a.startsWith("on")) continue;
-          for (const [, , ref] of decodeEntities(v).matchAll(HANDLER_NAMES)) {
-            const by = handled.get(ref);
-            if (by) by.last = m.index;
-            else handled.set(ref, { first: m.index, last: m.index });
-          }
+          for (const [, , ref] of decodeEntities(v).matchAll(HANDLER_NAMES)) named2(handled, ref, m.index);
         }
       }
       const id = attrs?.get("id");
@@ -1319,14 +1321,15 @@ function dropHidden(html) {
     const kind = answers2(h.el);
     if (kind) alike.set(kind, (alike.get(kind) ?? 0) + 1);
   }
+  const outside = (by, { from, to }) => by !== void 0 && (by.first < from || by.last >= to);
   const reachable = ({ el, from, to }) => {
-    const by = el.id ? handled.get(el.id) : void 0;
-    if (by && (by.first < from || by.last >= to)) return true;
+    if (el.id && outside(handled.get(el.id), { from, to })) return true;
     const kind = kindOf(tagAt(from));
     if (kind && shownIn(el.parent).has(kind)) return true;
     return (alike.get(answers2(el) ?? "") ?? 0) > 1;
   };
-  const reached = ids.filter((i) => opened.has(i.id));
+  const shut = new Set(hidden.filter((h) => h.el.id && !outside(opened.get(h.el.id), h)).map((h) => h.from));
+  const reached = ids.filter((i) => opened.has(i.id) && !shut.has(i.at));
   const leftOut = [];
   let out = "";
   let at = 0;
@@ -1681,7 +1684,7 @@ var init_html = __esm({
     HIDDEN_ATTR = /\shidden(?=[\s/>=])/i;
     OPENER_ATTRS = ["aria-controls", "aria-owns", "data-target", "data-bs-target", "popovertarget", "commandfor", "href"];
     MAY_OPEN = /aria-(?:controls|owns)|data-(?:bs-)?target|popovertarget|commandfor|href\s*=\s*["']?#/i;
-    MAY_HIDE = /hidden|display/i;
+    MAY_HIDE = /hidden|display|^<dialog/i;
     PAGE_ELEMENTS = /* @__PURE__ */ new Set(["html", "body", "main", "article", "h1"]);
     HANDLER = /\son[a-z]+\s*=/i;
     HANDLER_NAMES = /(["'`])#?([\w:-]{1,100})\1/g;
@@ -12524,6 +12527,20 @@ function leavesMostOut(clean32, kept, stats, factor) {
   }
   return true;
 }
+function contentStart(clean32, main2, stats) {
+  const h1 = /<h1(?=[\s/>])/i.exec(clean32.slice(main2.start, main2.end));
+  if (!h1) return main2.start;
+  const at = main2.start + h1.index;
+  const article = balancedRegions(clean32, "article", () => true).filter((r) => r.from >= main2.start && r.start <= at && at < r.end).sort((a, b) => a.from - b.from)[0];
+  if (!article || stats(article.start, article.end).len * 2 < stats(main2.start, main2.end).len) return main2.start;
+  const before = clean32.slice(main2.start, article.from);
+  if (/<h[1-6](?=[\s/>])/i.test(before)) return main2.start;
+  const closed = [...elementsWith(before, new RegExp(CLOSED, "gi"))].flatMap((tag2) => balancedRegions(before, tag2, (open2) => CLOSED.test(open2)));
+  for (const m of before.matchAll(LOOSE_TAG_RE)) {
+    if (NOTICE.test(m[0]) && !closed.some((r) => r.from <= m.index && m.index < r.end)) return main2.start + m.index;
+  }
+  return article.from;
+}
 function extractMainHtml(html) {
   return mainContent(html).html;
 }
@@ -12566,7 +12583,10 @@ function mainContent(html) {
     const keptLen = kept.reduce((n, r) => n + r.len, 0);
     if (keptLen < 500 && keptLen < visibleLength(clean32) * 0.3) return whole2;
     if (Number.isFinite(tier.most) && leavesMostOut(clean32, kept, stats, tier.most)) return whole2;
-    if (kept.length === 1) return from(clean32.slice(best.start, best.end), best);
+    if (kept.length === 1) {
+      const start2 = Number.isFinite(tier.most) ? best.start : contentStart(clean32, best, stats);
+      return from(clean32.slice(start2, best.end), { start: start2, end: best.end });
+    }
     return from(kept.map((r) => `<div>${clean32.slice(r.start, r.end)}</div>`).join("\n"), ...kept);
   }
   return whole2;
@@ -13077,6 +13097,8 @@ var isLinkList;
 var MIN_PROSE;
 var SIDE_TAGS;
 var SIDE_WORDS;
+var NOTICE;
+var CLOSED;
 var PDF_URL_RE;
 var PDF_ROUTE_RE;
 var NON_PDF_TAIL_RE;
@@ -13207,6 +13229,8 @@ ${NUL2}${i}${NUL2}
     MIN_PROSE = 200;
     SIDE_TAGS = ["aside", "nav", "header", "footer", "form", "dialog"];
     SIDE_WORDS = /comment|repl(?:y|ies)|respon[ds]|discuss|review|related|sidebar|footer|cookie|consent|banner|promo|newsletter/i;
+    NOTICE = /\srole\s*=\s*["']?(?:alert|note)(?=["'\s/>])|\sclass\s*=\s*["'][^"']*\b(?:alert|notice|admonition|callout)\b/i;
+    CLOSED = /\saria-hidden\s*=\s*["']?true(?=["'\s/>])/i;
     PDF_URL_RE = /\.pdf($|[?#])/i;
     PDF_ROUTE_RE = /\/pdf\/[^/?#]+($|[?#])/i;
     NON_PDF_TAIL_RE = /\.(html?|php|aspx?|jsp|json|xml|txt|md|csv)($|[?#])/i;
