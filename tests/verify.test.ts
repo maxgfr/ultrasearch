@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { main } from "../src/cli.js";
-import { buildWorklist, runVerify, applyVerdicts, reduceVerdicts } from "../src/verify.js";
+import { buildWorklist, runVerify, applyVerdicts, reduceVerdicts, formatVerifyReport } from "../src/verify.js";
 import { runCheck } from "../src/check.js";
 import { writeFixtureDossier } from "./dossierfix.js";
 import type { Verdict } from "../src/types.js";
@@ -714,6 +714,15 @@ describe("reduceVerdicts — gate folding", () => {
     const r = reduceVerdicts([vd({ claimId: "C1", sourceId: "S1", verdict: "supported" }), vd({ claimId: "C1", sourceId: "S2", verdict: undefined as any })]);
     expect(r.ok).toBe(true);
     expect(r.unadjudicated).toContain("C1");
+  });
+
+  it("the report never says a claim is backed when nobody judged it", () => {
+    const none = formatVerifyReport(reduceVerdicts([vd({ claimId: "C1", verdict: undefined as any }), vd({ claimId: "C2", verdict: undefined as any })]));
+    expect(none).toContain("0/2 pair(s) adjudicated");
+    expect(none).not.toContain("every claim is backed");
+    expect(none).toContain("no verdict refuses a claim, but 2 claim(s) still have an unjudged source");
+    expect(formatVerifyReport(reduceVerdicts([]))).not.toContain("every claim is backed");
+    expect(formatVerifyReport(reduceVerdicts([vd({ verdict: "supported" })]))).toContain("every claim is backed by a cited source");
   });
 });
 

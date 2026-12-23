@@ -23638,7 +23638,9 @@ function formatVerifyReport(r) {
   if (r.unadjudicated.length) {
     lines.push(`  \u26A0 ${r.unadjudicated.length} claim(s) not fully adjudicated: ${r.unadjudicated.join(", ")}`);
   }
-  lines.push(r.ok ? `  \u2713 every claim is backed by a cited source` : `  \u2717 some claims are refuted or unsupported`);
+  if (!r.ok) lines.push(`  \u2717 some claims are refuted or unsupported`);
+  else if (r.unadjudicated.length) lines.push(`  \xB7 no verdict refuses a claim, but ${r.unadjudicated.length} claim(s) still have an unjudged source`);
+  else lines.push(r.pairs ? `  \u2713 every claim is backed by a cited source` : `  \xB7 no claim was judged`);
   return lines.join("\n");
 }
 

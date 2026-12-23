@@ -522,6 +522,9 @@ export function formatVerifyReport(r: VerifyResult): string {
   if (r.unadjudicated.length) {
     lines.push(`  ⚠ ${r.unadjudicated.length} claim(s) not fully adjudicated: ${r.unadjudicated.join(", ")}`);
   }
-  lines.push(r.ok ? `  ✓ every claim is backed by a cited source` : `  ✗ some claims are refuted or unsupported`);
+  if (!r.ok) lines.push(`  ✗ some claims are refuted or unsupported`);
+  // No refusal among the verdicts says nothing of the sources nobody judged.
+  else if (r.unadjudicated.length) lines.push(`  · no verdict refuses a claim, but ${r.unadjudicated.length} claim(s) still have an unjudged source`);
+  else lines.push(r.pairs ? `  ✓ every claim is backed by a cited source` : `  · no claim was judged`);
   return lines.join("\n");
 }
