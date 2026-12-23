@@ -106,7 +106,9 @@ export function barelyMatching(items: RawSource[], question: string, floor: numb
   const records = items
     .filter((it) => it.backend !== "host")
     .map((it) => ({ it, inTitle: matcher.matchLine(it.title), inText: matcher.matchLine(`${it.title}\n${it.text || it.snippet}`) }));
-  const shared = [...matcher.matchLine(question)].filter((t) => records.filter((r) => r.inText.has(t)).length > 1);
+  const common = [...matcher.matchLine(question)].filter((t) => records.filter((r) => r.inText.has(t)).length > 1);
+  // "vitamin d" is a term of its own beside "vitamin": counting both would give one idea two votes.
+  const shared = common.filter((t) => !common.some((longer) => longer !== t && ` ${longer} `.includes(` ${t} `)));
   if (shared.length < 4) return [];
   const share = (held: ReadonlySet<string>): number => shared.filter((t) => held.has(t)).length / shared.length;
   return records

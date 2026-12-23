@@ -21145,7 +21145,8 @@ function barelyMatching(items, question, floor) {
   const matcher = buildMatcher(question, Number.POSITIVE_INFINITY);
   const records = items.filter((it) => it.backend !== "host").map((it) => ({ it, inTitle: matcher.matchLine(it.title), inText: matcher.matchLine(`${it.title}
 ${it.text || it.snippet}`) }));
-  const shared = [...matcher.matchLine(question)].filter((t) => records.filter((r) => r.inText.has(t)).length > 1);
+  const common = [...matcher.matchLine(question)].filter((t) => records.filter((r) => r.inText.has(t)).length > 1);
+  const shared = common.filter((t) => !common.some((longer) => longer !== t && ` ${longer} `.includes(` ${t} `)));
   if (shared.length < 4) return [];
   const share = (held2) => shared.filter((t) => held2.has(t)).length / shared.length;
   return records.map(({ it, inTitle, inText: inText2 }) => ({ it, title: share(inTitle), text: share(inText2) })).filter((r) => r.text < TEXT_SHARE || r.title < TITLE_SHARE2 && r.text <= FULL_TEXT_SHARE).sort((a, b) => a.title + a.text - (b.title + b.text)).slice(0, Math.max(0, items.length - floor)).map((r) => r.it);
