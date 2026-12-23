@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.55.6](https://github.com/maxgfr/ultrasearch/compare/v1.55.5...v1.55.6) (2026-12-23)
+
+### Bug Fixes
+
+* **verify:** do not say every claim is backed when some have no verdict ([97ab0b0](https://github.com/maxgfr/ultrasearch/commit/97ab0b086ea8a05c712fb5dc3900ab2f69305aff))
+
 ## [1.55.5](https://github.com/maxgfr/ultrasearch/compare/v1.55.4...v1.55.5) (2026-12-23)
 
 ### Bug Fixes
