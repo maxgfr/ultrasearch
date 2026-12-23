@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.55.4](https://github.com/maxgfr/ultrasearch/compare/v1.55.3...v1.55.4) (2026-12-23)
+
+### Bug Fixes
+
+* **clinical:** count "vitamin d" and "vitamin" as one word of the question ([877b4e2](https://github.com/maxgfr/ultrasearch/commit/877b4e27a67aa7b150704276354b2edc5998abe9))
+* **engine:** update webindex to 1.43.0 ([a8df6e8](https://github.com/maxgfr/ultrasearch/commit/a8df6e88edece1c28237a40cf50f41a832e80444))
+* give each run a folder of its own, and stay offline in refcheck ([446e827](https://github.com/maxgfr/ultrasearch/commit/446e82702dab608d8e4661f3e55c1e9437d3b98d))
+
 ## [1.55.3](https://github.com/maxgfr/ultrasearch/compare/v1.55.2...v1.55.3) (2026-12-22)
 
 ### Bug Fixes
