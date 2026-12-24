@@ -404,6 +404,18 @@ export function bindToWorklist(dir: string, verdicts: Verdict[], opts: { strict?
   return { derivable: true, stale, unbound, bound, expected };
 }
 
+/** The claims with a cited source that has no verdict on its present text: left out, not filled in, or given before an edit. */
+export function unjudgedClaims(binding: BindingReport): string[] {
+  const stale = new Set(binding.stale);
+  const judged = new Set(
+    binding.bound
+      .filter((v) => !!v.verdict)
+      .map(pairKey)
+      .filter((k) => !stale.has(k)),
+  );
+  return [...new Set(binding.expected.filter((p) => !judged.has(pairKey(p))).map((p) => p.claimId))];
+}
+
 // Phase B — read one OR several agent-filled verdicts files (e.g. one per
 // shard), validate them, reduce to a VerifyResult, and persist the resolved
 // record to VERIFY.json (which `check --semantic` and `render` then read). When
@@ -445,7 +457,8 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[]): Ver
   // Persist the gate result + the full adjudicated list (the latter only for
   // `render`'s per-claim verdict table / badges; `check --semantic` ignores it).
   writeArtifact(join(dir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
-  return result;
+  const unjudged = unjudgedClaims(binding);
+  return unjudged.length ? { ...result, unjudged } : result;
 }
 
 // Fold per-pair verdicts into a pass/fail. A claim FAILS if a cited source
@@ -520,6 +533,7 @@ export function reduceVerdicts(verdicts: Verdict[], expected: ClaimEvidencePair[
 
 export function formatVerifyReport(r: VerifyResult): string {
   const lines: string[] = [];
+  const unjudged = new Set([...r.unadjudicated, ...(r.unjudged ?? [])]).size;
   lines.push(`ultrasearch verify: ${r.adjudicated}/${r.pairs} pair(s) adjudicated`);
   lines.push(`  supported: ${r.supported} · partial: ${r.partial} · refuted: ${r.refuted} · unsupported: ${r.unsupported}`);
   for (const f of r.failures.slice(0, 12)) {
@@ -530,7 +544,7 @@ export function formatVerifyReport(r: VerifyResult): string {
   }
   if (!r.ok) lines.push(`  ✗ some claims are refuted or unsupported`);
   // No refusal among the verdicts says nothing of the sources nobody judged.
-  else if (r.unadjudicated.length) lines.push(`  · no verdict refuses a claim, but ${r.unadjudicated.length} claim(s) still have an unjudged source`);
+  else if (unjudged) lines.push(`  · no verdict refuses a claim, but ${unjudged} claim(s) still have an unjudged source`);
   else lines.push(r.pairs ? `  ✓ every claim is backed by a cited source` : `  · no claim was judged`);
   return lines.join("\n");
 }

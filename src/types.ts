@@ -639,6 +639,9 @@ export interface VerifyResult {
   unsupported: number;
   failures: { claimId: string; sourceId: string; verdict: VerdictKind; note: string }[];
   unadjudicated: string[];
+  // Claims of the report as it is now with a cited source nobody judged, rows
+  // missing from the verdicts included. Worked out on each use, never stored.
+  unjudged?: string[];
   // Claims whose own cited sources DISAGREE — some support it, another refutes
   // it. A purely additive, deterministic signal (does NOT change `ok`): surfaced
   // in the report + `check --semantic` so a reader sees source-level conflicts.

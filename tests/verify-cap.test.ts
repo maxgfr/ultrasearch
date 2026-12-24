@@ -92,6 +92,23 @@ describe("verify's pair cap is never silent", () => {
   });
 });
 
+describe("verify --apply measures the verdicts against the whole report", () => {
+  it("does not say every claim is backed when the cap left some out of the worklist", async () => {
+    const dir = dossier();
+    dirs.push(dir);
+    runVerify(dir);
+    adjudicateAll(dir);
+    const cut = await run(["verify", "--run", dir, "--apply", join(dir, "verdicts.json")]);
+    expect(cut.exit).toBeUndefined();
+    expect(cut.out).toContain(`${DEEP_CAPS.maxVerify}/${DEEP_CAPS.maxVerify} pair(s) adjudicated`);
+    expect(cut.out).not.toContain("every claim is backed");
+    expect(cut.out).toMatch(/\d+ claim\(s\) still have an unjudged source/);
+    runVerify(dir, { maxVerify: TOTAL });
+    adjudicateAll(dir);
+    expect((await run(["verify", "--run", dir, "--apply", join(dir, "verdicts.json")])).out).toContain("every claim is backed by a cited source");
+  });
+});
+
 describe("check --require-verify covers every pair, not just the capped worklist", () => {
   it("fails when the default cap left pairs unadjudicated, and names the flag that fixes it", () => {
     const dir = dossier();
