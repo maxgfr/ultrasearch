@@ -7,6 +7,9 @@ on:
   # Dispatched by engine-repin.yml — see the note in release.yml.
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   build-test:
     runs-on: ubuntu-latest
