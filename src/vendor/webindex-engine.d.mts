@@ -5,7 +5,7 @@ import { FileHandle } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { Server } from 'node:http';
 
-declare const ENGINE_VERSION = "1.43.2";
+declare const ENGINE_VERSION = "1.43.5";
 
 interface Brand {
     /** Human-readable engine consumer, used in notes and diagnostics. */
@@ -823,7 +823,8 @@ declare function localIdentity(path: string): {
  * meta.json records the file (`file`), so localFileOf
  * finds it again for frames. Under NO_WRITE the transcript comes back in
  * `markdown` and nothing is written. A refresh that fails leaves the run there
- * was, and says so (see fetchVideoRun).
+ * was, and says so (see fetchVideoRun). The frames of a video the file no
+ * longer holds go with its transcript.
  */
 declare function fetchLocalRun(file: string, root: string, opts?: LocalRunOptions): Promise<VideoRunResult>;
 interface LocalRunOptions {
@@ -895,7 +896,11 @@ type CorpusResult = {
     /** How many of the listed videos could not be read; each says why. */
     unread?: number;
 }
-/** When no listed video could be read, the corpus is written all the same, and named here with its rows. */
+/**
+ * When no listed video could be read, the corpus is written all the same, and
+ * named here with its rows; unless files there name none of these videos (the
+ * corpus of another list), which stay, and the reason then says it all.
+ */
  | {
     ok: false;
     reason: string;
@@ -911,7 +916,8 @@ declare function corpusMarkdown(c: VideoCorpus, root: string): string;
  * run (an existing one reused), then CORPUS.md and corpus.json naming them
  * V1…Vn in listing order. A video that cannot be read keeps its label, with
  * the reason, so the numbering never shifts under an answer; when that is all
- * of them the result is not `ok`.
+ * of them the result is not `ok`, and it takes the place of no other list's
+ * corpus. A cancelled one writes none: it says nothing of the videos.
  */
 declare function fetchVideoCorpus(url: string, root: string, opts?: VideoLadderOptions & {
     limit?: number;
@@ -1501,7 +1507,11 @@ declare function openBrowserSession(opts?: OpenOptions): Promise<BrowserSession>
  *
  * Names are matched case-SENSITIVELY, because case is meaningful here: `&dagger;`
  * is † and `&Dagger;` is ‡. An unknown name is left exactly as written rather
- * than guessed at or blanked.
+ * than guessed at or blanked. An invisible character goes, reference or not.
+ *
+ * The semicolon is optional where a browser does without it: after a number, and
+ * after the names of HTML 2 ("2&gt&1", "&lt 2.10") that no letter, digit or "="
+ * follows.
  */
 declare function decodeEntities(s: string): string;
 
@@ -5352,6 +5362,10 @@ declare function parseFileLine(token: string): {
  *
  * A citation inside `<!-- [S1] -->` is invisible to the reader, so it must not
  * ground the sentence beside it.
+ *
+ * An opener shown in a code span or a fence opens nothing: read as one, a report
+ * about HTML lost every claim up to the next `-->`, or the end of its fence and
+ * with it all that came after. One that never closes is left as it was.
  */
 declare function stripHtmlComments(text: string): string;
 /**
@@ -5368,10 +5382,10 @@ declare function stripInlineCode(line: string): string;
  * A report that documents its own citation format has `[S1]` in a code block;
  * that is a sample, not a source.
  *
- * A fence closes the way CommonMark closes it: with the SAME character, at
- * least as many of them, and nothing after. Flipping on any fence-looking line
- * inverted the mask for a ```` block quoting a ``` sample, or a bash block
- * echoing ~~~ — the sample's citation grounded, the real claim went inert.
+ * A fence closes the way CommonMark closes it (fenceAfter). Flipping on any
+ * fence-looking line inverted the mask for a ```` block quoting a ``` sample, or
+ * a bash block echoing ~~~ — the sample's citation grounded, the real claim
+ * went inert.
  */
 declare function codeMask(lines: readonly string[]): boolean[];
 /**
