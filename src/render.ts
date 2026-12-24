@@ -7,6 +7,7 @@ import { readDossier } from "./dossier.js";
 import { citedSourceIds, codeMask } from "./claims.js";
 import { slugify, RUN_SLUG } from "./util.js";
 import { redactDeep, redactText } from "./redact.js";
+import { bindToWorklist, unjudgedClaims } from "./verify.js";
 
 // Verdict severity (worst wins) for the per-source citation badge.
 const VERDICT_SEVERITY: Record<VerdictKind, number> = { supported: 0, partial: 1, unsupported: 2, refuted: 3 };
@@ -321,7 +322,10 @@ function readVerify(dir: string): VerifyResult | undefined {
   const p = join(dir, "VERIFY.json");
   if (!existsSync(p)) return undefined;
   try {
-    return redactDeep(JSON.parse(readFileSync(p, "utf8")) as VerifyResult);
+    const stored = JSON.parse(readFileSync(p, "utf8")) as VerifyResult;
+    // The report may have been edited since, or judged in part.
+    const binding = bindToWorklist(dir, stored.verdicts ?? [], { strict: true });
+    return redactDeep({ ...stored, unjudged: binding.derivable ? unjudgedClaims(binding) : (stored.unadjudicated ?? []) });
   } catch {
     return undefined;
   }
@@ -418,10 +422,17 @@ ${main.join("\n")}
 `;
 }
 
+/** The headline of a verification: refused claims, else claims nobody judged as they are now, else grounded. */
+function verificationStatus(r: VerifyResult): { kind: VerdictKind; label: string } {
+  if (!r.ok) return { kind: "refuted", label: `${r.failures.length} claim(s) failed` };
+  return r.unjudged?.length ? { kind: "partial", label: `${r.unjudged.length} claim(s) not judged` } : { kind: "supported", label: "grounded" };
+}
+
 // Per-claim verdict table + headline status (deep-research semantic check).
 function verificationSection(r: VerifyResult): string {
   const summary = `supported ${r.supported} · partial ${r.partial} · refuted ${r.refuted} · unsupported ${r.unsupported}`;
-  const status = r.ok ? `<span class="vbadge v-supported">grounded</span>` : `<span class="vbadge v-refuted">${r.failures.length} claim(s) failed</span>`;
+  const { kind, label } = verificationStatus(r);
+  const status = `<span class="vbadge v-${kind}">${label}</span>`;
   const rows = (r.verdicts ?? [])
     .map(
       (v) =>
@@ -521,7 +532,7 @@ function mdLinkText(s: string): string {
 
 // A compact verification block for the consolidated markdown report.
 function verificationMarkdown(r: VerifyResult): string {
-  const status = r.ok ? "**grounded**" : `**${r.failures.length} claim(s) failed**`;
+  const status = `**${verificationStatus(r).label}**`;
   const counts = `supported ${r.supported} · partial ${r.partial} · refuted ${r.refuted} · unsupported ${r.unsupported}`;
   const out = [`## Verification`, "", `${status} — ${counts}`, ""];
   const verdicts = r.verdicts ?? [];

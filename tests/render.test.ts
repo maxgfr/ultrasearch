@@ -447,3 +447,28 @@ describe("renderHtml — untrusted values never reach the markup raw", () => {
     }
   });
 });
+
+describe("the verification badge", () => {
+  const badges = (dir: string) =>
+    [renderHtml(dir), buildReportMarkdown(dir)].map(
+      (out) => /<span class="vbadge v-[a-z]+">[^<]*(?:grounded|verified|judged)[^<]*<\/span>|\*\*[^*]*(?:grounded|judged)[^*]*\*\*/.exec(out)?.[0] ?? "",
+    );
+
+  it("says grounded only when every claim was judged, on the text the report has now", () => {
+    const dir = mkdtempSync(join(tmpdir(), "us-badge-"));
+    try {
+      writeFixtureDossier(dir, 2);
+      const report = "# Report\n\nRate limiting restricts requests. [S1]\n\nA token bucket allows bursts. [S2]\n";
+      writeFileSync(join(dir, "REPORT.md"), report);
+      runVerify(dir);
+      applyVerdicts(dir, join(dir, "VERIFY.todo.json"));
+      for (const badge of badges(dir)) expect(badge).toContain("2 claim(s) not judged");
+      applyBySource(dir, {});
+      for (const badge of badges(dir)) expect(badge).toContain("grounded");
+      writeFileSync(join(dir, "REPORT.md"), report.replace("restricts requests", "never restricts requests"));
+      for (const badge of badges(dir)) expect(badge).toContain("1 claim(s) not judged");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
