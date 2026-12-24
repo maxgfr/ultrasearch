@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.55.7](https://github.com/maxgfr/ultrasearch/compare/v1.55.6...v1.55.7) (2026-12-24)
+
+### Bug Fixes
+
+* **merge:** keep the text of a page that another sub-question could not read ([bff9ddd](https://github.com/maxgfr/ultrasearch/commit/bff9ddd9ba8cff99eeb504c5c158d1a6281b9568))
+* **render:** call a report grounded only when every claim was judged as it stands ([4424edc](https://github.com/maxgfr/ultrasearch/commit/4424edcc303bc379e8912284560674f3c8daad34))
+* **verify:** count the claims the worklist left out ([79cd7f7](https://github.com/maxgfr/ultrasearch/commit/79cd7f718edc5e9074b228ccf98bea9201ada472))
+* **verify:** let no uncited source stand in for one that does not support a claim ([9c28850](https://github.com/maxgfr/ultrasearch/commit/9c2885064311997614496d523f82817294e42b22))
+
 ## [1.55.6](https://github.com/maxgfr/ultrasearch/compare/v1.55.5...v1.55.6) (2026-12-23)
 
 ### Bug Fixes
