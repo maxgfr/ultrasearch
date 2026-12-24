@@ -22590,8 +22590,8 @@ function formatLookup(r) {
 }
 
 // src/render.ts
-import { existsSync as existsSync15, readFileSync as readFileSync17 } from "fs";
-import { join as join18 } from "path";
+import { existsSync as existsSync16, readFileSync as readFileSync18 } from "fs";
+import { join as join23 } from "path";
 
 // src/claims.ts
 var SOURCE_RE = /^S\d+$/;
@@ -22784,6 +22784,468 @@ function citedSourceIds(text) {
     for (const tok of unitSourceTokens(lines[i])) out.add(tok);
   }
   return out;
+}
+
+// src/verify.ts
+import { createHash } from "crypto";
+import { existsSync as existsSync15, readFileSync as readFileSync17, readdirSync as readdirSync9 } from "fs";
+import { join as join18 } from "path";
+
+// src/grounding.ts
+var MONTH_NAMES2 = [
+  ["jan", "january", "janvier", "janv", "januar", "enero"],
+  ["feb", "february", "fevrier", "fevr", "februar", "febrero"],
+  ["mar", "march", "mars", "marz", "marzo"],
+  ["apr", "april", "avril", "avr", "abril"],
+  ["may", "mai", "mayo"],
+  ["jun", "june", "juin", "juni", "junio"],
+  ["jul", "july", "juillet", "juil", "juli", "julio"],
+  ["aug", "august", "aout", "agosto"],
+  ["sep", "sept", "september", "septembre", "septiembre"],
+  ["oct", "october", "octobre", "oktober", "octubre"],
+  ["nov", "november", "novembre", "noviembre"],
+  ["dec", "december", "decembre", "dezember", "diciembre"]
+];
+var MONTHS2 = new Map(MONTH_NAMES2.flatMap((names, i) => names.map((n) => [n, i + 1])));
+var monthOf = (word) => MONTHS2.get(word.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase());
+var ISO_DATE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
+var DAY_FIRST = new RegExp("(?<!\\d)(?:(\\d{1,2})\\s*(?:[-\u2013\u2014]|to|and|et|au|bis|und|y|al)\\s*)?(\\d{1,2})(?:st|nd|rd|th|er|\\.)?\\s+(?:of\\s+|de\\s+)?(\\p{L}{3,10})\\.?(?:,?\\s+(?:de\\s+)?(\\d{4})(?!\\d))?", "giu");
+var MONTH_FIRST = new RegExp("(?<!\\p{L})(\\p{L}{3,10})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)(?:\\s*(?:[-\u2013\u2014]|to|and)\\s*(\\d{1,2})(?:st|nd|rd|th)?(?!\\d))?(?:,?\\s+(\\d{4})(?!\\d))?", "giu");
+var NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
+var key = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : void 0;
+var lettersOnly = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+var COUNT_AFTER_PRICE = /(?<=\d)€(\d\d)(?=[^\S\n]*(?:%|(?:mois|months?|monate?n?|meses|mesi|jours?|days?|tagen?|tage|días|giorni|semaines?|weeks?|wochen|semanas|settimane|ans|années|years?|jahren?|jahre|años|anni|h|heures?|hours?|stunden|horas|min|minutes?|pièces|stück|go|gb|cm|mm|kg)(?![\p{L}\p{N}])))/giu;
+var pointDecimals = (s) => s.replace(/(?<=\d)[\u2009\u2008\u2007](?=\d{3}(?!\d))/g, "\u202F").replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(COUNT_AFTER_PRICE, " \u20AC $1").replace(/(?<=\d)€(\d\d)(?![\d€]|[.,]\d)/g, ".$1 \u20AC").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
+var recordTitle = (s) => {
+  const year = s.meta?.year;
+  return year && !s.title.includes(String(year)) ? `${s.title} (${year})` : s.title;
+};
+function evidenceOf(extract, title = "") {
+  const text = pointDecimals(sourceTextWithoutPassageLabels(extract));
+  const dates = /* @__PURE__ */ new Set();
+  const days = /* @__PURE__ */ new Set();
+  const add2 = (y, m, ds) => {
+    for (const d of ds) {
+      if (!m || !d || !key(2e3, m, Number(d))) continue;
+      if (y) dates.add(key(Number(y), m, Number(d)));
+      else days.add(`${m}-${Number(d)}`);
+    }
+  };
+  for (const m of text.matchAll(ISO_DATE)) add2(m[1], Number(m[2]), [m[3]]);
+  for (const m of text.matchAll(DAY_FIRST)) add2(m[4], monthOf(m[3]), [m[1], m[2]]);
+  for (const m of text.matchAll(MONTH_FIRST)) add2(m[4], monthOf(m[1]), [m[2], m[3]]);
+  for (const m of text.matchAll(NUMERIC_DATE)) {
+    add2(m[3], Number(m[2]), [m[1]]);
+    add2(m[3], Number(m[1]), [m[2]]);
+  }
+  return {
+    // A report says "a 2025 meta-analysis"; the paper's own text rarely prints its year, its title or record does.
+    numerals: trimDecimalZeros(normalizeNumeralText(`${pointDecimals(title)}
+${text}`)),
+    dates,
+    days,
+    // Reference marks ("…efficient.[12]") are the page's furniture, not its words.
+    words: lettersOnly(`${title}
+${text}`.replace(/\[\d{1,3}\]/g, ""))
+  };
+}
+var withoutFlagged = (claim) => claim.split(CELL_BREAK).map(
+  (cell3) => sentencesOf(cell3).filter((s) => !/\[M\]/.test(s) || /\[S\d+\]/.test(s)).map((s) => s.replace(/(\[S\d+\])[^[\]]*\[M\]/g, "$1")).join(" ")
+).join(CELL_BREAK);
+var TODAY = new RegExp("(?<!\\p{L})(?:today|read on|checked on|aujourd['\u2019]hui|\xE0 ce jour|lue?s? le|consult\xE9e?s? le|relev\xE9e?s? le)(?!\\p{L})", "iu");
+function absentFigures(claim, evidence, readOn2 = /* @__PURE__ */ new Set()) {
+  const out = [];
+  const saysToday = TODAY.test(claim);
+  const inOne = (y, m, d) => evidence.some((e) => e.dates.has(`${Number(y)}-${m}-${Number(d)}`) || e.days.has(`${m}-${Number(d)}`) && hasNumeral(e.numerals, y));
+  const judge = (raw, y, m, ds) => {
+    const given = ds.filter((d) => !!d);
+    if (!y || !m || given.some((d) => !key(Number(y), m, Number(d)))) return raw;
+    if (given.every((d) => inOne(y, m, d) || saysToday && readOn2.has(`${Number(y)}-${m}-${Number(d)}`))) return " ";
+    const partsThere = [...given, y].every((n) => n.length < 2 || evidence.some((e) => hasNumeral(e.numerals, n) || hasNumeral(e.numerals, String(Number(n)))));
+    if (!partsThere || !evidence.some((e) => e.dates.size)) return raw;
+    out.push(raw.trim());
+    return " ";
+  };
+  const rest = pointDecimals(withoutFlagged(stripInlineCode(claim))).replace(ISO_DATE, (raw, y, m, d) => judge(raw, y, Number(m), [d])).replace(DAY_FIRST, (raw, d0, d, word, y) => judge(raw, y, monthOf(word), [d0, d])).replace(MONTH_FIRST, (raw, word, d, d2, y) => judge(raw, y, monthOf(word), [d, d2]));
+  for (const n of extractNumerals(rest, Number.POSITIVE_INFINITY)) {
+    if (!evidence.some((e) => hasNumeral(e.numerals, trimDecimalZeros(n)))) out.push(n);
+  }
+  return out;
+}
+var MIN_QUOTE_WORDS = 5;
+var QUOTE = /“([^“”]+)”|«([^«»]+)»|„([^„“”]+)[“”]|"([^"]+)"/g;
+var wordCount = (s) => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+function carriesQuote(e, quote2) {
+  const parts = quote2.split(/\[[^\]]*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}/).filter((p) => wordCount(p) >= 3);
+  return parts.every((p) => e.words.includes(lettersOnly(p)));
+}
+function absentQuotes(claim, evidence) {
+  const text = stripInlineCode(claim).replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\[(?:S\d+|M)\]/g, "");
+  const straight = (text.match(/"/g) ?? []).length % 2 === 0;
+  const out = [];
+  let foundUpTo = -1;
+  for (const m of text.matchAll(QUOTE)) {
+    const quote2 = (m[1] ?? m[2] ?? m[3] ?? m[4]).trim();
+    if (m[4] !== void 0 && !straight) continue;
+    const end = m.index + m[0].length;
+    const gloss = foundUpTo >= 0 && !/[\p{L}\p{N}]/u.test(text.slice(foundUpTo, m.index));
+    if (gloss || wordCount(quote2) < MIN_QUOTE_WORDS) continue;
+    if (evidence.some((e) => carriesQuote(e, quote2))) foundUpTo = end;
+    else out.push(quote2);
+  }
+  return out;
+}
+function claimUrls(claim) {
+  return [...new Set([...stripInlineCode(claim).matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)].map((m) => m[0].replace(/[.,;:!?*_]+$/, "")))];
+}
+var sentencesOf = (text) => text.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“«*_])/u).map((s) => s.trim()).filter(Boolean);
+function daysOf(iso3) {
+  const at = new Date(iso3 ?? "");
+  if (Number.isNaN(at.getTime())) return [];
+  const local2 = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  return [...evidenceOf(`${at.toISOString().slice(0, 10)} ${local2}`).dates];
+}
+var LINKING = new Set(
+  "a an the this that these those here there is are was were be it they we i you in on of for from to by with and or as at each both two three four five six seven eight nine ten first second third next last following below above point points reason reasons table list row rows line lines section sections part parts paragraph question questions answer answers order turn detail details summary conclusion conclusions result results follow follows come comes see listed given summarised summarized read page pages source sources le la les l un une des du de d ce cet cette ces voici ici est sont ont ete il elle ils elles on nous en dans sur pour par avec et ou a au aux chaque deux trois quatre cinq sept huit neuf dix premier premiere suivant suivante suivants suivantes ci dessous dessus raison raisons tableau liste ligne lignes partie parties paragraphe reponse reponses ordre resume resultat resultats decoule decoulent suit suivent ressort ressortent lu lue lus lues".split(" ")
+);
+function isLinkingSentence(unit, readOn2) {
+  if (/["“”«»`]/.test(unit)) return false;
+  const text = [ISO_DATE, DAY_FIRST, MONTH_FIRST].reduce(
+    (t, re) => t.replace(re, (raw) => [...evidenceOf(raw).dates].some((d) => readOn2.has(d)) ? " " : raw),
+    unit
+  );
+  const words = text.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.length > 0 && words.every((w) => LINKING.has(w));
+}
+function uncitedTail(claim, isClaim, linked = false) {
+  const text = stripInlineCode(claim);
+  let last = -1;
+  for (const m of text.matchAll(new RegExp(TOKEN_RE2.source, TOKEN_RE2.flags))) if (/^(?:S\d+|M)$/.test(m[1].trim())) last = m.index + m[0].length;
+  if (last < 0) return [];
+  if (/\[S\d+\]/.test(text.slice(0, Math.max(0, text.indexOf(CELL_BREAK))))) return [];
+  if (linked && text.includes(CELL_BREAK) && new Set(text.match(/\[(?:S\d+|M)\]/g)).size === 1) return [];
+  const after = text.slice(last);
+  const goesOn = linked && !/^\s*[.!?]/.test(after) && !new RegExp(`^[\\s"\u201C\xAB]*\\p{Lu}[\\p{Ll}'\u2019]+\\s`, "u").test(after);
+  return sentencesOf(after.replace(/^[\s.,;:!?)»”"*_]+/, "")).slice(goesOn ? 1 : 0).filter(isClaim);
+}
+
+// src/verify.ts
+var HARD_FILES = ["REPORT.md"];
+var VALID_VERDICTS = ["supported", "partial", "refuted", "unsupported"];
+function pairFingerprint(claim, extract) {
+  return createHash("sha256").update(String(claim.length)).update("|").update(claim).update(extract).digest("hex").slice(0, 32);
+}
+function capNotice(b, raise = (n) => `--max-verify ${n}`) {
+  if (b.capped >= b.total) return void 0;
+  return `capped at ${b.capped} of ${b.total} claim\u2194source pair(s) (highest-trust sources first) \u2014 ${b.total - b.capped} pair(s) are left unverified and \`check --require-verify\` will fail on them. Re-run with \`${raise(b.total)}\` to verify them all.`;
+}
+var UNCAPPED = Number.POSITIVE_INFINITY;
+function claimStrings(text) {
+  const out = [];
+  for (const u of unitsOfFile(text)) {
+    const noNumerals = u.noNumerals === true;
+    if (u.kind === "text") out.push({ claim: u.text, noNumerals });
+    else for (const it of u.items) out.push({ claim: it, noNumerals });
+  }
+  return out;
+}
+function buildWorklist(dir, opts = {}) {
+  const sources = upgradeLegacySources(readJson3(join18(dir, "sources.json"), "sources.json"));
+  const identityError = sourceIdentityError(sources);
+  if (identityError) throw new Error(`sources.json in ${dir} ${identityError} \u2014 re-run \`ultrasearch gather\`.`);
+  const byId = new Map(sources.map((s) => [s.id, s]));
+  const textCache = /* @__PURE__ */ new Map();
+  const textOf = (s) => {
+    let t = textCache.get(s.id);
+    if (t === void 0) {
+      t = heldText(dir, s) ?? "";
+      textCache.set(s.id, t);
+    }
+    return t;
+  };
+  const evidence = /* @__PURE__ */ new Map();
+  const evidenceFor = (s) => {
+    let e = evidence.get(s.id);
+    if (e === void 0) {
+      e = evidenceOf(textOf(s), recordTitle(s));
+      evidence.set(s.id, e);
+    }
+    return e;
+  };
+  const pairs = [];
+  let claimNo = 0;
+  for (const file of HARD_FILES) {
+    const p = join18(dir, file);
+    if (!existsSync15(p)) continue;
+    const text = readFileSync17(p, "utf8");
+    for (const { claim, noNumerals } of claimStrings(text)) {
+      const ids = unitSourceTokens(claim).filter((id) => byId.has(id));
+      if (!ids.length) continue;
+      claimNo++;
+      const claimId = `C${claimNo}`;
+      for (const id of ids) {
+        const s = byId.get(id);
+        pairs.push({
+          claimId,
+          file,
+          sourceId: id,
+          claim: redactText(claim.trim()).slice(0, 400),
+          extractPath: s.extract,
+          trust: s.trust,
+          source: s,
+          rawClaim: claim,
+          noNumerals
+        });
+      }
+    }
+  }
+  const cmp = (a, b) => b.trust - a.trust || a.claimId.localeCompare(b.claimId) || a.sourceId.localeCompare(b.sourceId);
+  const max = Math.max(1, Math.floor(opts.maxVerify ?? DEEP_CAPS.maxVerify));
+  const kept = pairs.length > max ? pairs.slice().sort(cmp).slice(0, max) : pairs;
+  const shards = opts.shards !== void 0 ? Math.max(1, Math.floor(opts.shards)) : void 0;
+  const shard = shards !== void 0 ? Math.min(Math.max(0, Math.floor(opts.shard ?? 0)), shards - 1) : 0;
+  const shaped = shards !== void 0 ? kept.slice().sort(cmp).filter((_, i) => i % shards === shard) : kept;
+  const lost = opts.keysOnly ? [] : [...new Set(shaped.map((p) => p.source))].filter((s) => !textOf(s));
+  if (lost.length) throw new Error(missingText(dir, lost));
+  const emit = (p) => {
+    if (opts.keysOnly) {
+      return { claimId: p.claimId, file: p.file, sourceId: p.sourceId, claim: p.claim, extractPath: p.extractPath, extractDigest: "" };
+    }
+    const numeralsAbsent = p.noNumerals ? [] : absentFigures(p.rawClaim, [evidenceFor(p.source)]);
+    return {
+      claimId: p.claimId,
+      file: p.file,
+      sourceId: p.sourceId,
+      claim: p.claim,
+      extractPath: p.extractPath,
+      extractDigest: focusedSnippet(textOf(p.source), p.rawClaim, { maxChars: 600, maxSentences: 4 }),
+      // Bound to the FULL claim + the FULL extract as they are RIGHT NOW.
+      fingerprint: pairFingerprint(p.rawClaim, textOf(p.source)),
+      ...numeralsAbsent.length ? { numeralsAbsent } : {}
+    };
+  };
+  const worklist = { run: dir, pairs: shaped.map(emit) };
+  return { worklist, total: pairs.length, kept: shaped.length, capped: kept.length };
+}
+function runVerifyCounted(dir, opts = {}) {
+  const built = buildWorklist(dir, opts);
+  const { worklist } = built;
+  const shards = opts.shards !== void 0 ? Math.max(1, Math.floor(opts.shards)) : void 0;
+  const shard = shards !== void 0 ? Math.min(Math.max(0, Math.floor(opts.shard ?? 0)), shards - 1) : 0;
+  const todo = {
+    run: dir,
+    pairs: worklist.pairs.map((p) => ({ ...p, verdict: null, note: "" }))
+  };
+  const todoName = shards !== void 0 ? `VERIFY.todo.${shard}.json` : "VERIFY.todo.json";
+  const mdName = shards !== void 0 ? `VERIFY.${shard}.md` : "VERIFY.md";
+  writeArtifact(join18(dir, todoName), JSON.stringify(todo, null, 2));
+  writeArtifact(join18(dir, mdName), renderWorklistMd(worklist, built));
+  return built;
+}
+function renderWorklistMd(wl, counts) {
+  const out = [];
+  out.push(`# Verification worklist`);
+  out.push("");
+  out.push(
+    `For each pair below, open the cited extract and judge whether it **supports** the claim. In \`VERIFY.todo.json\`, set each \`verdict\` to one of supported \xB7 partial \xB7 refuted \xB7 unsupported, add a short \`note\`, save it (e.g. as \`verdicts.json\`), then run \`ultrasearch verify --apply verdicts.json --run <dir>\`. A specific numeral/date/quantity asserted by the claim but absent from the cited extract caps the verdict at **partial** \u2014 never \`supported\` (flagged pairs carry a precomputed warning).`
+  );
+  const cut2 = capNotice(counts);
+  if (cut2) out.push(`
+_Showing ${counts.kept} pair(s): ${cut2}_`);
+  out.push("");
+  for (const p of wl.pairs) {
+    out.push(`## ${p.claimId} \xB7 ${p.sourceId}`);
+    out.push(`**Claim:** ${p.claim}`);
+    out.push(`**Cited source (\`${p.extractPath}\`):** ${p.extractDigest}`);
+    if (p.numeralsAbsent?.length) {
+      out.push(
+        `**\u26A0 Numerals not found in this source's extract:** ${p.numeralsAbsent.join(", ")} \u2014 verdict caps at *partial* unless you locate them in the full extract.`
+      );
+    }
+    out.push(`**Verdict:** _____ \xB7 **Note:** _____`);
+    out.push("");
+  }
+  return out.join("\n");
+}
+function parseVerdictFile(verdictsPath) {
+  const raw = readJson3(verdictsPath, `verdicts file`);
+  const list = Array.isArray(raw) ? raw : Array.isArray(raw?.pairs) ? raw.pairs : Array.isArray(raw?.verdicts) ? raw.verdicts : [];
+  const verdicts = [];
+  for (const v of list) {
+    if (!v || typeof v.claimId !== "string" || typeof v.sourceId !== "string") continue;
+    const verdict = VALID_VERDICTS.includes(v.verdict) ? v.verdict : void 0;
+    verdicts.push({
+      claimId: v.claimId,
+      file: typeof v.file === "string" ? v.file : "",
+      sourceId: v.sourceId,
+      claim: typeof v.claim === "string" ? v.claim : "",
+      extractPath: typeof v.extractPath === "string" ? v.extractPath : "",
+      extractDigest: typeof v.extractDigest === "string" ? v.extractDigest : "",
+      ...typeof v.fingerprint === "string" && v.fingerprint ? { fingerprint: v.fingerprint } : {},
+      verdict,
+      note: typeof v.note === "string" ? v.note : ""
+    });
+  }
+  if (verdicts.length === 0) {
+    throw new Error(
+      `${verdictsPath}: no verdict rows found \u2014 expected a bare array, { pairs: [...] } or { verdicts: [...] } with at least one { claimId, sourceId, verdict, note } row (fail-closed: an empty fold would pass a 0/0 gate).`
+    );
+  }
+  return verdicts;
+}
+var pairKey = (p) => `${p.claimId}/${p.sourceId}`;
+function bindToWorklist(dir, verdicts, opts = {}) {
+  let expected;
+  try {
+    expected = buildWorklist(dir, { maxVerify: UNCAPPED }).worklist.pairs;
+  } catch (e) {
+    return { derivable: false, why: e.message, stale: [], unbound: [], bound: verdicts, expected: [] };
+  }
+  const byKey = new Map(expected.map((p) => [pairKey(p), p]));
+  const saved = /* @__PURE__ */ new Map();
+  if (!opts.strict) {
+    for (const name of readdirSync9(dir).filter((name2) => /^VERIFY\.todo(?:\.\d+)?\.json$/.test(name2))) {
+      try {
+        const todo = JSON.parse(readFileSync17(join18(dir, name), "utf8"));
+        if (!Array.isArray(todo?.pairs)) continue;
+        for (const p of todo.pairs) {
+          if (!p || typeof p.claimId !== "string" || typeof p.sourceId !== "string" || !/^[a-f0-9]{32}$/.test(p.fingerprint ?? "")) continue;
+          const key2 = pairKey(p);
+          const fingerprints = saved.get(key2) ?? /* @__PURE__ */ new Set();
+          fingerprints.add(p.fingerprint);
+          saved.set(key2, fingerprints);
+        }
+      } catch {
+      }
+    }
+  }
+  const stale = [];
+  const unbound = [];
+  const bound = [];
+  for (const v of verdicts) {
+    const key2 = pairKey(v);
+    const exp = byKey.get(key2);
+    if (!exp) {
+      bound.push(v);
+      continue;
+    }
+    if (v.fingerprint) {
+      if (v.fingerprint !== exp.fingerprint) stale.push(key2);
+      bound.push(v);
+      continue;
+    }
+    const contradicts = !!v.claim && v.claim.trim() !== exp.claim.trim() || !!v.extractPath && v.extractPath !== exp.extractPath || !!v.extractDigest && v.extractDigest !== exp.extractDigest;
+    const fingerprints = saved.get(key2);
+    if (contradicts || !opts.strict && fingerprints && !fingerprints.has(exp.fingerprint)) stale.push(key2);
+    else if (opts.strict || !fingerprints) {
+      if (v.verdict) unbound.push(key2);
+      bound.push(v);
+      continue;
+    }
+    bound.push(stale.includes(key2) ? v : { ...v, fingerprint: exp.fingerprint });
+  }
+  return { derivable: true, stale, unbound, bound, expected };
+}
+function unjudgedClaims(binding) {
+  const stale = new Set(binding.stale);
+  const judged = new Set(
+    binding.bound.filter((v) => !!v.verdict).map(pairKey).filter((k) => !stale.has(k))
+  );
+  return [...new Set(binding.expected.filter((p) => !judged.has(pairKey(p))).map((p) => p.claimId))];
+}
+function applyVerdicts(dir, verdictsPath) {
+  const paths = Array.isArray(verdictsPath) ? verdictsPath : [verdictsPath];
+  const merged2 = /* @__PURE__ */ new Map();
+  for (const p of paths) {
+    for (const v of parseVerdictFile(p)) {
+      merged2.set(`${v.claimId} ${v.sourceId}`, v);
+    }
+  }
+  const binding = bindToWorklist(dir, [...merged2.values()]);
+  if (!binding.derivable) throw new Error(`the verdicts cannot be tied to what they judged: ${binding.why} (nothing was written)`);
+  if (binding.stale.length) {
+    throw new Error(
+      `${binding.stale.length} verdict(s) judged text that has changed since the worklist was generated (${binding.stale.slice(0, 6).join(", ")}${binding.stale.length > 6 ? ", \u2026" : ""}): REPORT.md and/or the cited extract were edited after \`verify\`. Re-run \`verify\` and re-adjudicate the regenerated worklist, then \`verify --apply\` \u2014 a verdict cannot be transferred to text nobody judged (nothing was written).`
+    );
+  }
+  if (binding.unbound.length) {
+    throw new Error(
+      `Unbound verdict(s) (${binding.unbound.join(", ")}): missing a valid generation-time fingerprint. Re-run \`verify\`, re-adjudicate the saved worklist, then \`verify --apply\` (nothing was written).`
+    );
+  }
+  const verdicts = binding.bound;
+  const result = reduceVerdicts(verdicts, binding.expected);
+  writeArtifact(join18(dir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
+  const unjudged = unjudgedClaims(binding);
+  return unjudged.length ? { ...result, unjudged } : result;
+}
+function reduceVerdicts(verdicts, expected = []) {
+  const cites = new Set(expected.map(pairKey));
+  const counts = { supported: 0, partial: 0, refuted: 0, unsupported: 0 };
+  for (const v of verdicts) if (v.verdict && counts[v.verdict] !== void 0) counts[v.verdict]++;
+  const byClaim = /* @__PURE__ */ new Map();
+  for (const v of verdicts) {
+    const group = byClaim.get(v.claimId) ?? [];
+    group.push(v);
+    byClaim.set(v.claimId, group);
+  }
+  const failures = [];
+  const unadjudicated = [];
+  const contradictions = [];
+  const uniqSorted = (ids) => [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+  for (const [claimId, rows] of byClaim) {
+    const cited = rows.filter((g) => cites.has(pairKey(g)));
+    const group = cited.length ? rows.filter((g) => g.verdict === "refuted" || cites.has(pairKey(g))) : rows;
+    const adjudicated = group.filter((g) => !!g.verdict);
+    if (adjudicated.length < group.length) unadjudicated.push(claimId);
+    const refuted = adjudicated.find((g) => g.verdict === "refuted");
+    const hasSupport = adjudicated.some((g) => g.verdict === "supported" || g.verdict === "partial");
+    if (refuted) {
+      failures.push({ claimId, sourceId: refuted.sourceId, verdict: "refuted", note: refuted.note });
+    } else if (adjudicated.length === group.length && adjudicated.length > 0 && !hasSupport) {
+      const u = adjudicated.find((g) => g.verdict === "unsupported") ?? adjudicated[0];
+      failures.push({ claimId, sourceId: u.sourceId, verdict: u.verdict, note: u.note });
+    }
+    const supporting = adjudicated.filter((g) => g.verdict === "supported" || g.verdict === "partial");
+    const refuting = adjudicated.filter((g) => g.verdict === "refuted");
+    if (supporting.length && refuting.length) {
+      const note = refuting.find((g) => g.note)?.note ?? supporting.find((g) => g.note)?.note ?? "";
+      contradictions.push({
+        claimId,
+        supporting: uniqSorted(supporting.map((g) => g.sourceId)),
+        refuting: uniqSorted(refuting.map((g) => g.sourceId)),
+        note
+      });
+    }
+  }
+  return {
+    ok: failures.length === 0,
+    pairs: verdicts.length,
+    adjudicated: verdicts.filter((v) => !!v.verdict).length,
+    supported: counts.supported,
+    partial: counts.partial,
+    refuted: counts.refuted,
+    unsupported: counts.unsupported,
+    failures,
+    unadjudicated,
+    ...contradictions.length ? { contradictions } : {}
+  };
+}
+function formatVerifyReport(r) {
+  const lines = [];
+  const unjudged = (/* @__PURE__ */ new Set([...r.unadjudicated, ...r.unjudged ?? []])).size;
+  lines.push(`ultrasearch verify: ${r.adjudicated}/${r.pairs} pair(s) adjudicated`);
+  lines.push(`  supported: ${r.supported} \xB7 partial: ${r.partial} \xB7 refuted: ${r.refuted} \xB7 unsupported: ${r.unsupported}`);
+  for (const f of r.failures.slice(0, 12)) {
+    lines.push(`  \u2717 ${f.claimId} (${f.sourceId}): ${f.verdict}${f.note ? " \u2014 " + f.note : ""}`);
+  }
+  if (r.unadjudicated.length) {
+    lines.push(`  \u26A0 ${r.unadjudicated.length} claim(s) not fully adjudicated: ${r.unadjudicated.join(", ")}`);
+  }
+  if (!r.ok) lines.push(`  \u2717 some claims are refuted or unsupported`);
+  else if (unjudged) lines.push(`  \xB7 no verdict refuses a claim, but ${unjudged} claim(s) still have an unjudged source`);
+  else lines.push(r.pairs ? `  \u2713 every claim is backed by a cited source` : `  \xB7 no claim was judged`);
+  return lines.join("\n");
 }
 
 // src/render.ts
@@ -22985,9 +23447,9 @@ function loadRenderContext(dir) {
   const tiers = [];
   const cited = /* @__PURE__ */ new Set();
   for (const tier of TIERS) {
-    const p = join18(dir, tier.file);
-    if (!existsSync15(p)) continue;
-    const text = redactText(readFileSync17(p, "utf8"));
+    const p = join23(dir, tier.file);
+    if (!existsSync16(p)) continue;
+    const text = redactText(readFileSync18(p, "utf8"));
     tiers.push({ tier, text });
     for (const id of citedSourceIds(text)) cited.add(id);
   }
@@ -22997,10 +23459,12 @@ function toContext(dirOrCtx) {
   return typeof dirOrCtx === "string" ? loadRenderContext(dirOrCtx) : dirOrCtx;
 }
 function readVerify(dir) {
-  const p = join18(dir, "VERIFY.json");
-  if (!existsSync15(p)) return void 0;
+  const p = join23(dir, "VERIFY.json");
+  if (!existsSync16(p)) return void 0;
   try {
-    return redactDeep(JSON.parse(readFileSync17(p, "utf8")));
+    const stored = JSON.parse(readFileSync18(p, "utf8"));
+    const binding = bindToWorklist(dir, stored.verdicts ?? [], { strict: true });
+    return redactDeep({ ...stored, unjudged: binding.derivable ? unjudgedClaims(binding) : stored.unadjudicated ?? [] });
   } catch {
     return void 0;
   }
@@ -23077,9 +23541,14 @@ ${main2.join("\n")}
 </html>
 `;
 }
+function verificationStatus(r) {
+  if (!r.ok) return { kind: "refuted", label: `${r.failures.length} claim(s) failed` };
+  return r.unjudged?.length ? { kind: "partial", label: `${r.unjudged.length} claim(s) not judged` } : { kind: "supported", label: "grounded" };
+}
 function verificationSection(r) {
   const summary = `supported ${r.supported} \xB7 partial ${r.partial} \xB7 refuted ${r.refuted} \xB7 unsupported ${r.unsupported}`;
-  const status = r.ok ? `<span class="vbadge v-supported">grounded</span>` : `<span class="vbadge v-refuted">${r.failures.length} claim(s) failed</span>`;
+  const { kind, label } = verificationStatus(r);
+  const status = `<span class="vbadge v-${kind}">${label}</span>`;
   const rows = (r.verdicts ?? []).map(
     (v) => `<tr><td>${escapeHtml(v.claimId)}</td><td><a href="#src-${escapeHtml(String(v.sourceId))}">[${escapeHtml(String(v.sourceId))}]</a></td><td><span class="vbadge v-${escapeHtml(String(v.verdict))}">${escapeHtml(v.verdict ?? "\u2014")}</span></td><td>${escapeHtml(v.claim)}</td><td>${escapeHtml(v.note || "")}</td></tr>`
   ).join("");
@@ -23125,14 +23594,14 @@ function sourcesSection(sources, cited) {
 function writeHtml(dirOrCtx, out) {
   const ctx = toContext(dirOrCtx);
   const html = renderHtml(ctx);
-  const path = out ?? join18(ctx.dir, "index.html");
+  const path = out ?? join23(ctx.dir, "index.html");
   return writeArtifact(path, html);
 }
 function mdLinkText(s) {
   return s.replace(/[[\]]/g, "").trim() || "(untitled)";
 }
 function verificationMarkdown(r) {
-  const status = r.ok ? "**grounded**" : `**${r.failures.length} claim(s) failed**`;
+  const status = `**${verificationStatus(r).label}**`;
   const counts = `supported ${r.supported} \xB7 partial ${r.partial} \xB7 refuted ${r.refuted} \xB7 unsupported ${r.unsupported}`;
   const out = [`## Verification`, "", `${status} \u2014 ${counts}`, ""];
   const verdicts = r.verdicts ?? [];
@@ -23186,463 +23655,13 @@ function buildReportMarkdown(dirOrCtx) {
 function writeReportMarkdown(dirOrCtx, out) {
   const ctx = toContext(dirOrCtx);
   const md = buildReportMarkdown(ctx);
-  const path = out ?? join18(ctx.dir, "index.md");
+  const path = out ?? join23(ctx.dir, "index.md");
   return writeArtifact(path, md);
 }
 
 // src/check.ts
 import { existsSync as existsSync17, readFileSync as readFileSync19 } from "fs";
 import { join as join24 } from "path";
-
-// src/verify.ts
-import { createHash } from "crypto";
-import { existsSync as existsSync16, readFileSync as readFileSync18, readdirSync as readdirSync9 } from "fs";
-import { join as join23 } from "path";
-
-// src/grounding.ts
-var MONTH_NAMES2 = [
-  ["jan", "january", "janvier", "janv", "januar", "enero"],
-  ["feb", "february", "fevrier", "fevr", "februar", "febrero"],
-  ["mar", "march", "mars", "marz", "marzo"],
-  ["apr", "april", "avril", "avr", "abril"],
-  ["may", "mai", "mayo"],
-  ["jun", "june", "juin", "juni", "junio"],
-  ["jul", "july", "juillet", "juil", "juli", "julio"],
-  ["aug", "august", "aout", "agosto"],
-  ["sep", "sept", "september", "septembre", "septiembre"],
-  ["oct", "october", "octobre", "oktober", "octubre"],
-  ["nov", "november", "novembre", "noviembre"],
-  ["dec", "december", "decembre", "dezember", "diciembre"]
-];
-var MONTHS2 = new Map(MONTH_NAMES2.flatMap((names, i) => names.map((n) => [n, i + 1])));
-var monthOf = (word) => MONTHS2.get(word.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase());
-var ISO_DATE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
-var DAY_FIRST = new RegExp("(?<!\\d)(?:(\\d{1,2})\\s*(?:[-\u2013\u2014]|to|and|et|au|bis|und|y|al)\\s*)?(\\d{1,2})(?:st|nd|rd|th|er|\\.)?\\s+(?:of\\s+|de\\s+)?(\\p{L}{3,10})\\.?(?:,?\\s+(?:de\\s+)?(\\d{4})(?!\\d))?", "giu");
-var MONTH_FIRST = new RegExp("(?<!\\p{L})(\\p{L}{3,10})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)(?:\\s*(?:[-\u2013\u2014]|to|and)\\s*(\\d{1,2})(?:st|nd|rd|th)?(?!\\d))?(?:,?\\s+(\\d{4})(?!\\d))?", "giu");
-var NUMERIC_DATE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g;
-var key = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${m}-${d}` : void 0;
-var lettersOnly = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-var COUNT_AFTER_PRICE = /(?<=\d)€(\d\d)(?=[^\S\n]*(?:%|(?:mois|months?|monate?n?|meses|mesi|jours?|days?|tagen?|tage|días|giorni|semaines?|weeks?|wochen|semanas|settimane|ans|années|years?|jahren?|jahre|años|anni|h|heures?|hours?|stunden|horas|min|minutes?|pièces|stück|go|gb|cm|mm|kg)(?![\p{L}\p{N}])))/giu;
-var pointDecimals = (s) => s.replace(/(?<=\d)[\u2009\u2008\u2007](?=\d{3}(?!\d))/g, "\u202F").replace(/(?<![\d·.,])(\d{1,4})·(\d+)(?![\d·])/g, "$1.$2").replace(COUNT_AFTER_PRICE, " \u20AC $1").replace(/(?<=\d)€(\d\d)(?![\d€]|[.,]\d)/g, ".$1 \u20AC").replace(/(?<![\p{L}\p{N}.,/_)\]])\.(?=\d+(?![\p{L}\d.]))/gu, "0.");
-var recordTitle = (s) => {
-  const year = s.meta?.year;
-  return year && !s.title.includes(String(year)) ? `${s.title} (${year})` : s.title;
-};
-function evidenceOf(extract, title = "") {
-  const text = pointDecimals(sourceTextWithoutPassageLabels(extract));
-  const dates = /* @__PURE__ */ new Set();
-  const days = /* @__PURE__ */ new Set();
-  const add2 = (y, m, ds) => {
-    for (const d of ds) {
-      if (!m || !d || !key(2e3, m, Number(d))) continue;
-      if (y) dates.add(key(Number(y), m, Number(d)));
-      else days.add(`${m}-${Number(d)}`);
-    }
-  };
-  for (const m of text.matchAll(ISO_DATE)) add2(m[1], Number(m[2]), [m[3]]);
-  for (const m of text.matchAll(DAY_FIRST)) add2(m[4], monthOf(m[3]), [m[1], m[2]]);
-  for (const m of text.matchAll(MONTH_FIRST)) add2(m[4], monthOf(m[1]), [m[2], m[3]]);
-  for (const m of text.matchAll(NUMERIC_DATE)) {
-    add2(m[3], Number(m[2]), [m[1]]);
-    add2(m[3], Number(m[1]), [m[2]]);
-  }
-  return {
-    // A report says "a 2025 meta-analysis"; the paper's own text rarely prints its year, its title or record does.
-    numerals: trimDecimalZeros(normalizeNumeralText(`${pointDecimals(title)}
-${text}`)),
-    dates,
-    days,
-    // Reference marks ("…efficient.[12]") are the page's furniture, not its words.
-    words: lettersOnly(`${title}
-${text}`.replace(/\[\d{1,3}\]/g, ""))
-  };
-}
-var withoutFlagged = (claim) => claim.split(CELL_BREAK).map(
-  (cell3) => sentencesOf(cell3).filter((s) => !/\[M\]/.test(s) || /\[S\d+\]/.test(s)).map((s) => s.replace(/(\[S\d+\])[^[\]]*\[M\]/g, "$1")).join(" ")
-).join(CELL_BREAK);
-var TODAY = new RegExp("(?<!\\p{L})(?:today|read on|checked on|aujourd['\u2019]hui|\xE0 ce jour|lue?s? le|consult\xE9e?s? le|relev\xE9e?s? le)(?!\\p{L})", "iu");
-function absentFigures(claim, evidence, readOn2 = /* @__PURE__ */ new Set()) {
-  const out = [];
-  const saysToday = TODAY.test(claim);
-  const inOne = (y, m, d) => evidence.some((e) => e.dates.has(`${Number(y)}-${m}-${Number(d)}`) || e.days.has(`${m}-${Number(d)}`) && hasNumeral(e.numerals, y));
-  const judge = (raw, y, m, ds) => {
-    const given = ds.filter((d) => !!d);
-    if (!y || !m || given.some((d) => !key(Number(y), m, Number(d)))) return raw;
-    if (given.every((d) => inOne(y, m, d) || saysToday && readOn2.has(`${Number(y)}-${m}-${Number(d)}`))) return " ";
-    const partsThere = [...given, y].every((n) => n.length < 2 || evidence.some((e) => hasNumeral(e.numerals, n) || hasNumeral(e.numerals, String(Number(n)))));
-    if (!partsThere || !evidence.some((e) => e.dates.size)) return raw;
-    out.push(raw.trim());
-    return " ";
-  };
-  const rest = pointDecimals(withoutFlagged(stripInlineCode(claim))).replace(ISO_DATE, (raw, y, m, d) => judge(raw, y, Number(m), [d])).replace(DAY_FIRST, (raw, d0, d, word, y) => judge(raw, y, monthOf(word), [d0, d])).replace(MONTH_FIRST, (raw, word, d, d2, y) => judge(raw, y, monthOf(word), [d, d2]));
-  for (const n of extractNumerals(rest, Number.POSITIVE_INFINITY)) {
-    if (!evidence.some((e) => hasNumeral(e.numerals, trimDecimalZeros(n)))) out.push(n);
-  }
-  return out;
-}
-var MIN_QUOTE_WORDS = 5;
-var QUOTE = /“([^“”]+)”|«([^«»]+)»|„([^„“”]+)[“”]|"([^"]+)"/g;
-var wordCount = (s) => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
-function carriesQuote(e, quote2) {
-  const parts = quote2.split(/\[[^\]]*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}/).filter((p) => wordCount(p) >= 3);
-  return parts.every((p) => e.words.includes(lettersOnly(p)));
-}
-function absentQuotes(claim, evidence) {
-  const text = stripInlineCode(claim).replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\[(?:S\d+|M)\]/g, "");
-  const straight = (text.match(/"/g) ?? []).length % 2 === 0;
-  const out = [];
-  let foundUpTo = -1;
-  for (const m of text.matchAll(QUOTE)) {
-    const quote2 = (m[1] ?? m[2] ?? m[3] ?? m[4]).trim();
-    if (m[4] !== void 0 && !straight) continue;
-    const end = m.index + m[0].length;
-    const gloss = foundUpTo >= 0 && !/[\p{L}\p{N}]/u.test(text.slice(foundUpTo, m.index));
-    if (gloss || wordCount(quote2) < MIN_QUOTE_WORDS) continue;
-    if (evidence.some((e) => carriesQuote(e, quote2))) foundUpTo = end;
-    else out.push(quote2);
-  }
-  return out;
-}
-function claimUrls(claim) {
-  return [...new Set([...stripInlineCode(claim).matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)].map((m) => m[0].replace(/[.,;:!?*_]+$/, "")))];
-}
-var sentencesOf = (text) => text.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“«*_])/u).map((s) => s.trim()).filter(Boolean);
-function daysOf(iso3) {
-  const at = new Date(iso3 ?? "");
-  if (Number.isNaN(at.getTime())) return [];
-  const local2 = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-  return [...evidenceOf(`${at.toISOString().slice(0, 10)} ${local2}`).dates];
-}
-var LINKING = new Set(
-  "a an the this that these those here there is are was were be it they we i you in on of for from to by with and or as at each both two three four five six seven eight nine ten first second third next last following below above point points reason reasons table list row rows line lines section sections part parts paragraph question questions answer answers order turn detail details summary conclusion conclusions result results follow follows come comes see listed given summarised summarized read page pages source sources le la les l un une des du de d ce cet cette ces voici ici est sont ont ete il elle ils elles on nous en dans sur pour par avec et ou a au aux chaque deux trois quatre cinq sept huit neuf dix premier premiere suivant suivante suivants suivantes ci dessous dessus raison raisons tableau liste ligne lignes partie parties paragraphe reponse reponses ordre resume resultat resultats decoule decoulent suit suivent ressort ressortent lu lue lus lues".split(" ")
-);
-function isLinkingSentence(unit, readOn2) {
-  if (/["“”«»`]/.test(unit)) return false;
-  const text = [ISO_DATE, DAY_FIRST, MONTH_FIRST].reduce(
-    (t, re) => t.replace(re, (raw) => [...evidenceOf(raw).dates].some((d) => readOn2.has(d)) ? " " : raw),
-    unit
-  );
-  const words = text.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  return words.length > 0 && words.every((w) => LINKING.has(w));
-}
-function uncitedTail(claim, isClaim, linked = false) {
-  const text = stripInlineCode(claim);
-  let last = -1;
-  for (const m of text.matchAll(new RegExp(TOKEN_RE2.source, TOKEN_RE2.flags))) if (/^(?:S\d+|M)$/.test(m[1].trim())) last = m.index + m[0].length;
-  if (last < 0) return [];
-  if (/\[S\d+\]/.test(text.slice(0, Math.max(0, text.indexOf(CELL_BREAK))))) return [];
-  if (linked && text.includes(CELL_BREAK) && new Set(text.match(/\[(?:S\d+|M)\]/g)).size === 1) return [];
-  const after = text.slice(last);
-  const goesOn = linked && !/^\s*[.!?]/.test(after) && !new RegExp(`^[\\s"\u201C\xAB]*\\p{Lu}[\\p{Ll}'\u2019]+\\s`, "u").test(after);
-  return sentencesOf(after.replace(/^[\s.,;:!?)»”"*_]+/, "")).slice(goesOn ? 1 : 0).filter(isClaim);
-}
-
-// src/verify.ts
-var HARD_FILES = ["REPORT.md"];
-var VALID_VERDICTS = ["supported", "partial", "refuted", "unsupported"];
-function pairFingerprint(claim, extract) {
-  return createHash("sha256").update(String(claim.length)).update("|").update(claim).update(extract).digest("hex").slice(0, 32);
-}
-function capNotice(b, raise = (n) => `--max-verify ${n}`) {
-  if (b.capped >= b.total) return void 0;
-  return `capped at ${b.capped} of ${b.total} claim\u2194source pair(s) (highest-trust sources first) \u2014 ${b.total - b.capped} pair(s) are left unverified and \`check --require-verify\` will fail on them. Re-run with \`${raise(b.total)}\` to verify them all.`;
-}
-var UNCAPPED = Number.POSITIVE_INFINITY;
-function claimStrings(text) {
-  const out = [];
-  for (const u of unitsOfFile(text)) {
-    const noNumerals = u.noNumerals === true;
-    if (u.kind === "text") out.push({ claim: u.text, noNumerals });
-    else for (const it of u.items) out.push({ claim: it, noNumerals });
-  }
-  return out;
-}
-function buildWorklist(dir, opts = {}) {
-  const sources = upgradeLegacySources(readJson3(join23(dir, "sources.json"), "sources.json"));
-  const identityError = sourceIdentityError(sources);
-  if (identityError) throw new Error(`sources.json in ${dir} ${identityError} \u2014 re-run \`ultrasearch gather\`.`);
-  const byId = new Map(sources.map((s) => [s.id, s]));
-  const textCache = /* @__PURE__ */ new Map();
-  const textOf = (s) => {
-    let t = textCache.get(s.id);
-    if (t === void 0) {
-      t = heldText(dir, s) ?? "";
-      textCache.set(s.id, t);
-    }
-    return t;
-  };
-  const evidence = /* @__PURE__ */ new Map();
-  const evidenceFor = (s) => {
-    let e = evidence.get(s.id);
-    if (e === void 0) {
-      e = evidenceOf(textOf(s), recordTitle(s));
-      evidence.set(s.id, e);
-    }
-    return e;
-  };
-  const pairs = [];
-  let claimNo = 0;
-  for (const file of HARD_FILES) {
-    const p = join23(dir, file);
-    if (!existsSync16(p)) continue;
-    const text = readFileSync18(p, "utf8");
-    for (const { claim, noNumerals } of claimStrings(text)) {
-      const ids = unitSourceTokens(claim).filter((id) => byId.has(id));
-      if (!ids.length) continue;
-      claimNo++;
-      const claimId = `C${claimNo}`;
-      for (const id of ids) {
-        const s = byId.get(id);
-        pairs.push({
-          claimId,
-          file,
-          sourceId: id,
-          claim: redactText(claim.trim()).slice(0, 400),
-          extractPath: s.extract,
-          trust: s.trust,
-          source: s,
-          rawClaim: claim,
-          noNumerals
-        });
-      }
-    }
-  }
-  const cmp = (a, b) => b.trust - a.trust || a.claimId.localeCompare(b.claimId) || a.sourceId.localeCompare(b.sourceId);
-  const max = Math.max(1, Math.floor(opts.maxVerify ?? DEEP_CAPS.maxVerify));
-  const kept = pairs.length > max ? pairs.slice().sort(cmp).slice(0, max) : pairs;
-  const shards = opts.shards !== void 0 ? Math.max(1, Math.floor(opts.shards)) : void 0;
-  const shard = shards !== void 0 ? Math.min(Math.max(0, Math.floor(opts.shard ?? 0)), shards - 1) : 0;
-  const shaped = shards !== void 0 ? kept.slice().sort(cmp).filter((_, i) => i % shards === shard) : kept;
-  const lost = opts.keysOnly ? [] : [...new Set(shaped.map((p) => p.source))].filter((s) => !textOf(s));
-  if (lost.length) throw new Error(missingText(dir, lost));
-  const emit = (p) => {
-    if (opts.keysOnly) {
-      return { claimId: p.claimId, file: p.file, sourceId: p.sourceId, claim: p.claim, extractPath: p.extractPath, extractDigest: "" };
-    }
-    const numeralsAbsent = p.noNumerals ? [] : absentFigures(p.rawClaim, [evidenceFor(p.source)]);
-    return {
-      claimId: p.claimId,
-      file: p.file,
-      sourceId: p.sourceId,
-      claim: p.claim,
-      extractPath: p.extractPath,
-      extractDigest: focusedSnippet(textOf(p.source), p.rawClaim, { maxChars: 600, maxSentences: 4 }),
-      // Bound to the FULL claim + the FULL extract as they are RIGHT NOW.
-      fingerprint: pairFingerprint(p.rawClaim, textOf(p.source)),
-      ...numeralsAbsent.length ? { numeralsAbsent } : {}
-    };
-  };
-  const worklist = { run: dir, pairs: shaped.map(emit) };
-  return { worklist, total: pairs.length, kept: shaped.length, capped: kept.length };
-}
-function runVerifyCounted(dir, opts = {}) {
-  const built = buildWorklist(dir, opts);
-  const { worklist } = built;
-  const shards = opts.shards !== void 0 ? Math.max(1, Math.floor(opts.shards)) : void 0;
-  const shard = shards !== void 0 ? Math.min(Math.max(0, Math.floor(opts.shard ?? 0)), shards - 1) : 0;
-  const todo = {
-    run: dir,
-    pairs: worklist.pairs.map((p) => ({ ...p, verdict: null, note: "" }))
-  };
-  const todoName = shards !== void 0 ? `VERIFY.todo.${shard}.json` : "VERIFY.todo.json";
-  const mdName = shards !== void 0 ? `VERIFY.${shard}.md` : "VERIFY.md";
-  writeArtifact(join23(dir, todoName), JSON.stringify(todo, null, 2));
-  writeArtifact(join23(dir, mdName), renderWorklistMd(worklist, built));
-  return built;
-}
-function renderWorklistMd(wl, counts) {
-  const out = [];
-  out.push(`# Verification worklist`);
-  out.push("");
-  out.push(
-    `For each pair below, open the cited extract and judge whether it **supports** the claim. In \`VERIFY.todo.json\`, set each \`verdict\` to one of supported \xB7 partial \xB7 refuted \xB7 unsupported, add a short \`note\`, save it (e.g. as \`verdicts.json\`), then run \`ultrasearch verify --apply verdicts.json --run <dir>\`. A specific numeral/date/quantity asserted by the claim but absent from the cited extract caps the verdict at **partial** \u2014 never \`supported\` (flagged pairs carry a precomputed warning).`
-  );
-  const cut2 = capNotice(counts);
-  if (cut2) out.push(`
-_Showing ${counts.kept} pair(s): ${cut2}_`);
-  out.push("");
-  for (const p of wl.pairs) {
-    out.push(`## ${p.claimId} \xB7 ${p.sourceId}`);
-    out.push(`**Claim:** ${p.claim}`);
-    out.push(`**Cited source (\`${p.extractPath}\`):** ${p.extractDigest}`);
-    if (p.numeralsAbsent?.length) {
-      out.push(
-        `**\u26A0 Numerals not found in this source's extract:** ${p.numeralsAbsent.join(", ")} \u2014 verdict caps at *partial* unless you locate them in the full extract.`
-      );
-    }
-    out.push(`**Verdict:** _____ \xB7 **Note:** _____`);
-    out.push("");
-  }
-  return out.join("\n");
-}
-function parseVerdictFile(verdictsPath) {
-  const raw = readJson3(verdictsPath, `verdicts file`);
-  const list = Array.isArray(raw) ? raw : Array.isArray(raw?.pairs) ? raw.pairs : Array.isArray(raw?.verdicts) ? raw.verdicts : [];
-  const verdicts = [];
-  for (const v of list) {
-    if (!v || typeof v.claimId !== "string" || typeof v.sourceId !== "string") continue;
-    const verdict = VALID_VERDICTS.includes(v.verdict) ? v.verdict : void 0;
-    verdicts.push({
-      claimId: v.claimId,
-      file: typeof v.file === "string" ? v.file : "",
-      sourceId: v.sourceId,
-      claim: typeof v.claim === "string" ? v.claim : "",
-      extractPath: typeof v.extractPath === "string" ? v.extractPath : "",
-      extractDigest: typeof v.extractDigest === "string" ? v.extractDigest : "",
-      ...typeof v.fingerprint === "string" && v.fingerprint ? { fingerprint: v.fingerprint } : {},
-      verdict,
-      note: typeof v.note === "string" ? v.note : ""
-    });
-  }
-  if (verdicts.length === 0) {
-    throw new Error(
-      `${verdictsPath}: no verdict rows found \u2014 expected a bare array, { pairs: [...] } or { verdicts: [...] } with at least one { claimId, sourceId, verdict, note } row (fail-closed: an empty fold would pass a 0/0 gate).`
-    );
-  }
-  return verdicts;
-}
-var pairKey = (p) => `${p.claimId}/${p.sourceId}`;
-function bindToWorklist(dir, verdicts, opts = {}) {
-  let expected;
-  try {
-    expected = buildWorklist(dir, { maxVerify: UNCAPPED }).worklist.pairs;
-  } catch (e) {
-    return { derivable: false, why: e.message, stale: [], unbound: [], bound: verdicts, expected: [] };
-  }
-  const byKey = new Map(expected.map((p) => [pairKey(p), p]));
-  const saved = /* @__PURE__ */ new Map();
-  if (!opts.strict) {
-    for (const name of readdirSync9(dir).filter((name2) => /^VERIFY\.todo(?:\.\d+)?\.json$/.test(name2))) {
-      try {
-        const todo = JSON.parse(readFileSync18(join23(dir, name), "utf8"));
-        if (!Array.isArray(todo?.pairs)) continue;
-        for (const p of todo.pairs) {
-          if (!p || typeof p.claimId !== "string" || typeof p.sourceId !== "string" || !/^[a-f0-9]{32}$/.test(p.fingerprint ?? "")) continue;
-          const key2 = pairKey(p);
-          const fingerprints = saved.get(key2) ?? /* @__PURE__ */ new Set();
-          fingerprints.add(p.fingerprint);
-          saved.set(key2, fingerprints);
-        }
-      } catch {
-      }
-    }
-  }
-  const stale = [];
-  const unbound = [];
-  const bound = [];
-  for (const v of verdicts) {
-    const key2 = pairKey(v);
-    const exp = byKey.get(key2);
-    if (!exp) {
-      bound.push(v);
-      continue;
-    }
-    if (v.fingerprint) {
-      if (v.fingerprint !== exp.fingerprint) stale.push(key2);
-      bound.push(v);
-      continue;
-    }
-    const contradicts = !!v.claim && v.claim.trim() !== exp.claim.trim() || !!v.extractPath && v.extractPath !== exp.extractPath || !!v.extractDigest && v.extractDigest !== exp.extractDigest;
-    const fingerprints = saved.get(key2);
-    if (contradicts || !opts.strict && fingerprints && !fingerprints.has(exp.fingerprint)) stale.push(key2);
-    else if (opts.strict || !fingerprints) {
-      if (v.verdict) unbound.push(key2);
-      bound.push(v);
-      continue;
-    }
-    bound.push(stale.includes(key2) ? v : { ...v, fingerprint: exp.fingerprint });
-  }
-  return { derivable: true, stale, unbound, bound, expected };
-}
-function applyVerdicts(dir, verdictsPath) {
-  const paths = Array.isArray(verdictsPath) ? verdictsPath : [verdictsPath];
-  const merged2 = /* @__PURE__ */ new Map();
-  for (const p of paths) {
-    for (const v of parseVerdictFile(p)) {
-      merged2.set(`${v.claimId} ${v.sourceId}`, v);
-    }
-  }
-  const binding = bindToWorklist(dir, [...merged2.values()]);
-  if (!binding.derivable) throw new Error(`the verdicts cannot be tied to what they judged: ${binding.why} (nothing was written)`);
-  if (binding.stale.length) {
-    throw new Error(
-      `${binding.stale.length} verdict(s) judged text that has changed since the worklist was generated (${binding.stale.slice(0, 6).join(", ")}${binding.stale.length > 6 ? ", \u2026" : ""}): REPORT.md and/or the cited extract were edited after \`verify\`. Re-run \`verify\` and re-adjudicate the regenerated worklist, then \`verify --apply\` \u2014 a verdict cannot be transferred to text nobody judged (nothing was written).`
-    );
-  }
-  if (binding.unbound.length) {
-    throw new Error(
-      `Unbound verdict(s) (${binding.unbound.join(", ")}): missing a valid generation-time fingerprint. Re-run \`verify\`, re-adjudicate the saved worklist, then \`verify --apply\` (nothing was written).`
-    );
-  }
-  const verdicts = binding.bound;
-  const result = reduceVerdicts(verdicts);
-  writeArtifact(join23(dir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
-  return result;
-}
-function reduceVerdicts(verdicts) {
-  const counts = { supported: 0, partial: 0, refuted: 0, unsupported: 0 };
-  for (const v of verdicts) if (v.verdict && counts[v.verdict] !== void 0) counts[v.verdict]++;
-  const byClaim = /* @__PURE__ */ new Map();
-  for (const v of verdicts) {
-    const group = byClaim.get(v.claimId) ?? [];
-    group.push(v);
-    byClaim.set(v.claimId, group);
-  }
-  const failures = [];
-  const unadjudicated = [];
-  const contradictions = [];
-  const uniqSorted = (ids) => [...new Set(ids)].sort((a, b) => a.localeCompare(b));
-  for (const [claimId, group] of byClaim) {
-    const adjudicated = group.filter((g) => !!g.verdict);
-    if (adjudicated.length < group.length) unadjudicated.push(claimId);
-    const refuted = adjudicated.find((g) => g.verdict === "refuted");
-    const hasSupport = adjudicated.some((g) => g.verdict === "supported" || g.verdict === "partial");
-    if (refuted) {
-      failures.push({ claimId, sourceId: refuted.sourceId, verdict: "refuted", note: refuted.note });
-    } else if (adjudicated.length === group.length && adjudicated.length > 0 && !hasSupport) {
-      const u = adjudicated.find((g) => g.verdict === "unsupported") ?? adjudicated[0];
-      failures.push({ claimId, sourceId: u.sourceId, verdict: u.verdict, note: u.note });
-    }
-    const supporting = adjudicated.filter((g) => g.verdict === "supported" || g.verdict === "partial");
-    const refuting = adjudicated.filter((g) => g.verdict === "refuted");
-    if (supporting.length && refuting.length) {
-      const note = refuting.find((g) => g.note)?.note ?? supporting.find((g) => g.note)?.note ?? "";
-      contradictions.push({
-        claimId,
-        supporting: uniqSorted(supporting.map((g) => g.sourceId)),
-        refuting: uniqSorted(refuting.map((g) => g.sourceId)),
-        note
-      });
-    }
-  }
-  return {
-    ok: failures.length === 0,
-    pairs: verdicts.length,
-    adjudicated: verdicts.filter((v) => !!v.verdict).length,
-    supported: counts.supported,
-    partial: counts.partial,
-    refuted: counts.refuted,
-    unsupported: counts.unsupported,
-    failures,
-    unadjudicated,
-    ...contradictions.length ? { contradictions } : {}
-  };
-}
-function formatVerifyReport(r) {
-  const lines = [];
-  lines.push(`ultrasearch verify: ${r.adjudicated}/${r.pairs} pair(s) adjudicated`);
-  lines.push(`  supported: ${r.supported} \xB7 partial: ${r.partial} \xB7 refuted: ${r.refuted} \xB7 unsupported: ${r.unsupported}`);
-  for (const f of r.failures.slice(0, 12)) {
-    lines.push(`  \u2717 ${f.claimId} (${f.sourceId}): ${f.verdict}${f.note ? " \u2014 " + f.note : ""}`);
-  }
-  if (r.unadjudicated.length) {
-    lines.push(`  \u26A0 ${r.unadjudicated.length} claim(s) not fully adjudicated: ${r.unadjudicated.join(", ")}`);
-  }
-  if (!r.ok) lines.push(`  \u2717 some claims are refuted or unsupported`);
-  else if (r.unadjudicated.length) lines.push(`  \xB7 no verdict refuses a claim, but ${r.unadjudicated.length} claim(s) still have an unjudged source`);
-  else lines.push(r.pairs ? `  \u2713 every claim is backed by a cited source` : `  \xB7 no claim was judged`);
-  return lines.join("\n");
-}
 
 // src/answer.ts
 function addresses(sources) {
@@ -23823,7 +23842,8 @@ function applySemantic(dir, result, requireVerify) {
     return;
   }
   const verdicts = Array.isArray(stored.verdicts) ? stored.verdicts : [];
-  const reduced = reduceVerdicts(verdicts);
+  const binding = bindToWorklist(dir, verdicts, { strict: true });
+  const reduced = reduceVerdicts(verdicts, binding.expected);
   result.semantic = { ...reduced, verdicts };
   if (!reduced.adjudicated) {
     result.ok = false;
@@ -23837,7 +23857,6 @@ function applySemantic(dir, result, requireVerify) {
     result.ok = false;
     result.errors.push(`Semantic verification failed: ${reduced.failures.length} claim(s) refuted or unsupported by their cited source (see VERIFY.json).`);
   }
-  const binding = bindToWorklist(dir, verdicts, { strict: true });
   if (!binding.derivable) {
     result.ok = false;
     result.errors.push(
@@ -24964,7 +24983,14 @@ function runMerge(options) {
     }
     lists.push(list);
   }
-  const fused = fuseSources(lists);
+  const wasRead = (r) => r.fullText !== false && !r.wall;
+  const read2 = /* @__PURE__ */ new Map();
+  for (const r of lists.flat()) if (wasRead(r) && !read2.has(identityKey(r))) read2.set(identityKey(r), r);
+  const best = (r) => {
+    const full = wasRead(r) ? void 0 : read2.get(identityKey(r));
+    return full ? { ...full, score: r.score, meta: { ...r.meta, ...full.meta } } : r;
+  };
+  const fused = fuseSources(lists.map((list) => list.map(best)));
   const deduped = dedupeNearDuplicates(fused);
   const merged2 = deduped.items;
   for (const it of merged2) {
