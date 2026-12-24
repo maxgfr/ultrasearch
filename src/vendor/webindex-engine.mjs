@@ -5220,10 +5220,10 @@ function entriesOf(dir) {
     throw e;
   }
 }
-function moveAll(from, to) {
+function moveAll(from, to, isOurs = () => true) {
   for (const e of entriesOf(from)) {
     const [source2, target] = [join5(from, e.name), join5(to, e.name)];
-    if (e.name === BEFORE) continue;
+    if (!isOurs(e.name)) continue;
     if (e.isDirectory()) {
       mkdirSync3(target, { recursive: true });
       moveAll(source2, target);
@@ -5259,7 +5259,7 @@ function settle(dir) {
       if (codeOf(e) !== "EEXIST" && !existsSync3(before)) copyFileSync(index, before, constants.COPYFILE_EXCL);
     }
   }
-  moveAll(next, dir);
+  moveAll(next, dir, (name) => PARTS.has(name));
   for (const f of listedFrames(before)) if (!listedFrames(index).includes(f) && lstat(join5(dir, f))?.isFile()) rmSync3(join5(dir, f), { force: true });
   rmSync3(before, { force: true });
   removeEmpty(next);
@@ -5297,7 +5297,7 @@ function refuse(next, dir, within = "") {
 }
 function sweep(dir) {
   for (const e of entriesOf(dir)) {
-    if (!e.name.startsWith(`${NEXT}-`) || Date.now() - (lstat(join5(dir, e.name))?.mtimeMs ?? Date.now()) < ABANDONED_AFTER_MS) continue;
+    if (!BEGUN.test(e.name) || Date.now() - (lstat(join5(dir, e.name))?.mtimeMs ?? Date.now()) < ABANDONED_AFTER_MS) continue;
     const gone = join5(dir, `${NEXT}-${randomUUID()}`);
     try {
       renameSync2(join5(dir, e.name), gone);
@@ -5334,7 +5334,7 @@ function replaceRun(dir, make) {
     removeEmpty(dir);
   }
 }
-var NEXT, BEFORE, INDEX, lstat, codeOf, FRAME_FILE, ABANDONED_AFTER_MS;
+var NEXT, BEFORE, INDEX, PARTS, BEGUN, lstat, codeOf, FRAME_FILE, ABANDONED_AFTER_MS;
 var init_generation = __esm({
   "src/video/generation.ts"() {
     "use strict";
@@ -5342,6 +5342,8 @@ var init_generation = __esm({
     NEXT = ".next";
     BEFORE = ".before.json";
     INDEX = "frames.json";
+    PARTS = /* @__PURE__ */ new Set(["TRANSCRIPT.md", "segments.json", "meta.json", "FRAMES.md", INDEX, "frames"]);
+    BEGUN = /^\.next-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
     lstat = (path) => lstatSync2(path, { throwIfNoEntry: false });
     codeOf = (e) => e.code ?? "";
     FRAME_FILE = /^frames\/\d{4,}_(?:\d+-)?\d{2}-\d{2}\.jpg$/;
@@ -10347,7 +10349,7 @@ function cacheDir() {
   return namedCacheDir() ?? userTmpDir("cache");
 }
 function cachePath(url, acceptLanguage = "", extractor = "native", variant = "") {
-  const canon = canonicalizeUrl(url) + (extractor === "browser" ? ROUTE.exec(url.trim())?.[1] ?? "" : "");
+  const canon = canonicalizeUrl(url) + (extractor === "browser" || extractor === HOST_CACHE_NS ? ROUTE.exec(url.trim())?.[1] ?? "" : "");
   const domain = domainOf(url).replace(/[^a-z0-9.-]/gi, "_") || "url";
   const ns = extractor === "browser" ? "browser\0no-overlays" : extractor === "firecrawl" ? "firecrawl\0shaped" : extractor;
   const key = `${canon}\0${acceptLanguage}\0${ns}${variant ? `\0${variant}` : ""}`;
@@ -13646,11 +13648,17 @@ function contentStart(clean3, main, stats) {
   if (!article || stats(article.start, article.end).len * 2 < stats(main.start, main.end).len) return main.start;
   const before = clean3.slice(main.start, article.from);
   if (/<h[1-6](?=[\s/>])/i.test(before)) return main.start;
-  const closed = [...elementsWith(before, new RegExp(CLOSED, "gi"))].flatMap((tag) => balancedRegions(before, tag, (open2) => CLOSED.test(open2)));
-  for (const m of before.matchAll(LOOSE_TAG_RE)) {
-    if (NOTICE.test(m[0]) && !closed.some((r) => r.from <= m.index && m.index < r.end)) return main.start + m.index;
-  }
-  return article.from;
+  const regions = (attribute, isOne) => [...elementsWith(before, attribute)].flatMap((tag) => balancedRegions(before, tag, isOne));
+  const inside = (panels, at2) => panels.some((r) => r.from <= at2 && at2 < r.end);
+  const closed = regions(new RegExp(CLOSED, "gi"), (open2) => CLOSED.test(open2));
+  const notice = [...before.matchAll(LOOSE_TAG_RE)].find((m) => NOTICE.test(m[0]) && !inside(closed, m.index));
+  const ids = new Set([...clean3.matchAll(OPENS)].map((m) => m[1]));
+  const opened = ids.size ? regions(/\sid\s*=/gi, (open2) => ids.has(htmlAttributes(open2).get("id"))) : [];
+  const sentence = [...before.matchAll(TEXT_BLOCK)].find((m) => {
+    const { len, link } = stats(main.start + m.index, main.start + m.index + m[0].length);
+    return link * 2 < len && SENTENCE_END2.test(m[2].replace(LOOSE_TAG_RE, "").trim()) && !inside(closed, m.index) && !inside(opened, m.index);
+  });
+  return Math.min(article.from, ...[notice, sentence].flatMap((m) => m ? [main.start + m.index] : []));
 }
 function extractMainHtml(html) {
   return mainContent(html).html;
@@ -14181,7 +14189,7 @@ function capExtract(text, depth) {
   const lastNl = slice.lastIndexOf("\n");
   return (lastNl > cap * 0.6 ? slice.slice(0, lastNl) : slice) + "\n\n\u2026 [truncated]";
 }
-var DEFAULT_BROWSER_UA, WIKIMEDIA_HOST, RETRY_STATUS, defaultTimeoutMs2, mimeOf, namesDocument, CREDENTIAL_HEADERS, carriesCredential, notOffline, INLINE_FORMAT, INLINE_FORMAT_TAG, NUL2, PRE_SLOT, PRE_SLOT_INLINE, HEADING_OPEN, HEADING_BOUNDARY, PERMALINK, visibleLength, ROLE_MAIN, ROLE_MAIN_ANY, CONTENT_WORDS, CHROME_WORDS, CLOSES_P, isLinkList, MIN_PROSE, SIDE_TAGS, SIDE_WORDS, NOTICE, CLOSED, PDF_URL_RE, PDF_ROUTE_RE, NON_PDF_TAIL_RE, PDF_FETCH_OPTS, DOC_FETCH_OPTS, PURE_VIDEO_HOSTS, HTML_TYPE_RE, NON_TEXT_TYPE_RE, DEAD_LINK_STATUS, CONSENT_PATTERNS, CONSENT_ACTIONS, BANNER_VOICE, BUTTON_LABEL, BUTTON_LENGTH, NOTICE_LENGTH, MD_FENCE, MD_LINE_START, MD_DESTINATION, MD_MARKUP, PROSE_END;
+var DEFAULT_BROWSER_UA, WIKIMEDIA_HOST, RETRY_STATUS, defaultTimeoutMs2, mimeOf, namesDocument, CREDENTIAL_HEADERS, carriesCredential, notOffline, INLINE_FORMAT, INLINE_FORMAT_TAG, NUL2, PRE_SLOT, PRE_SLOT_INLINE, HEADING_OPEN, HEADING_BOUNDARY, PERMALINK, visibleLength, ROLE_MAIN, ROLE_MAIN_ANY, CONTENT_WORDS, CHROME_WORDS, CLOSES_P, isLinkList, MIN_PROSE, SIDE_TAGS, SIDE_WORDS, NOTICE, CLOSED, OPENS, TEXT_BLOCK, SENTENCE_END2, PDF_URL_RE, PDF_ROUTE_RE, NON_PDF_TAIL_RE, PDF_FETCH_OPTS, DOC_FETCH_OPTS, PURE_VIDEO_HOSTS, HTML_TYPE_RE, NON_TEXT_TYPE_RE, DEAD_LINK_STATUS, CONSENT_PATTERNS, CONSENT_ACTIONS, BANNER_VOICE, BUTTON_LABEL, BUTTON_LENGTH, NOTICE_LENGTH, MD_FENCE, MD_LINE_START, MD_DESTINATION, MD_MARKUP, PROSE_END;
 var init_fetch = __esm({
   "src/fetch.ts"() {
     "use strict";
@@ -14294,6 +14302,9 @@ ${NUL2}${i}${NUL2}
     SIDE_WORDS = /comment|repl(?:y|ies)|respon[ds]|discuss|review|related|sidebar|footer|cookie|consent|banner|promo|newsletter/i;
     NOTICE = /\srole\s*=\s*["']?(?:alert|note)(?=["'\s/>])|\sclass\s*=\s*["'][^"']*\b(?:alert|notice|admonition|callout)\b/i;
     CLOSED = /\saria-hidden\s*=\s*["']?true(?=["'\s/>])/i;
+    OPENS = /\s(?:aria-controls|data-(?:bs-)?target|popovertarget|commandfor)\s*=\s*["']?#?([\w:.-]+)/gi;
+    TEXT_BLOCK = /<(p|div)(?=[\s>])[^<>]*>([^<]*(?:<(?!\/?(?:p|div|ul|ol|table|form|section)(?=[\s/>]))[^<]*)*)<\/\1\s*>/gi;
+    SENTENCE_END2 = /[.!?\u2026\u3002][)"'\u00BB\u201D\u2019]*$/;
     PDF_URL_RE = /\.pdf($|[?#])/i;
     PDF_ROUTE_RE = /\/pdf\/[^/?#]+($|[?#])/i;
     NON_PDF_TAIL_RE = /\.(html?|php|aspx?|jsp|json|xml|txt|md|csv)($|[?#])/i;
@@ -15122,7 +15133,7 @@ var init_read = __esm({
 });
 
 // src/version.ts
-var ENGINE_VERSION = "1.43.1";
+var ENGINE_VERSION = "1.43.2";
 
 // src/index.ts
 init_brand();
