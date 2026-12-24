@@ -243,4 +243,22 @@ describe("verify/check content binding — the adjudicated worklist is bound to 
     expect(r.errors.join(" ")).toMatch(/verify --apply/);
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it("a source the claim does not cite cannot stand in for the one that does not support it", () => {
+    const dir = dossier();
+    writeFixtureDossier(dir, 2);
+    writeFileSync(join(dir, "sources", "S1.md"), EXTRACT);
+    runVerify(dir);
+    const f = join(dir, "verdicts.json");
+    const row = (sourceId: string, verdict: string) => ({ claimId: "C1", sourceId, verdict, note: "" });
+    writeFileSync(f, JSON.stringify([row("S1", "unsupported"), row("S2", "supported")]));
+    const r = applyVerdicts(dir, f);
+    expect(r.ok).toBe(false);
+    expect(r.failures).toMatchObject([{ claimId: "C1", sourceId: "S1", verdict: "unsupported" }]);
+    expect(gate(dir).ok).toBe(false);
+    // What it refutes still counts.
+    writeFileSync(f, JSON.stringify([row("S1", "supported"), row("S2", "refuted")]));
+    expect(applyVerdicts(dir, f).ok).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
 });

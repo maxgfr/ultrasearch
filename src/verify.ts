@@ -441,7 +441,7 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[]): Ver
     );
   }
   const verdicts = binding.bound;
-  const result = reduceVerdicts(verdicts);
+  const result = reduceVerdicts(verdicts, binding.expected);
   // Persist the gate result + the full adjudicated list (the latter only for
   // `render`'s per-claim verdict table / badges; `check --semantic` ignores it).
   writeArtifact(join(dir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
@@ -452,7 +452,11 @@ export function applyVerdicts(dir: string, verdictsPath: string | string[]): Ver
 // REFUTES it, or if every one of its fully-adjudicated cited sources is
 // `unsupported` (nothing actually backs the claim). Pairs still missing a
 // verdict are reported as unadjudicated (a warning, not a failure).
-export function reduceVerdicts(verdicts: Verdict[]): VerifyResult {
+//
+// `expected` is the report's own worklist: a source the claim does not cite may
+// refute it, but never stands in for a cited one that does not support it.
+export function reduceVerdicts(verdicts: Verdict[], expected: ClaimEvidencePair[] = []): VerifyResult {
+  const cites = new Set(expected.map(pairKey));
   const counts: Record<VerdictKind, number> = { supported: 0, partial: 0, refuted: 0, unsupported: 0 };
   for (const v of verdicts) if (v.verdict && counts[v.verdict] !== undefined) counts[v.verdict]++;
 
@@ -467,7 +471,9 @@ export function reduceVerdicts(verdicts: Verdict[]): VerifyResult {
   const unadjudicated: string[] = [];
   const contradictions: NonNullable<VerifyResult["contradictions"]> = [];
   const uniqSorted = (ids: string[]): string[] => [...new Set(ids)].sort((a, b) => a.localeCompare(b));
-  for (const [claimId, group] of byClaim) {
+  for (const [claimId, rows] of byClaim) {
+    const cited = rows.filter((g) => cites.has(pairKey(g)));
+    const group = cited.length ? rows.filter((g) => g.verdict === "refuted" || cites.has(pairKey(g))) : rows;
     const adjudicated = group.filter((g) => !!g.verdict);
     if (adjudicated.length < group.length) unadjudicated.push(claimId);
     const refuted = adjudicated.find((g) => g.verdict === "refuted");

@@ -169,7 +169,8 @@ function applySemantic(dir: string, result: CheckResult, requireVerify: boolean)
     return;
   }
   const verdicts = Array.isArray(stored.verdicts) ? stored.verdicts : [];
-  const reduced = reduceVerdicts(verdicts);
+  const binding = bindToWorklist(dir, verdicts, { strict: true });
+  const reduced = reduceVerdicts(verdicts, binding.expected);
   result.semantic = { ...reduced, verdicts };
   // A record with nothing actually adjudicated hasn't verified anything — a
   // bare summary (no verdicts[]) or all-null verdicts must not quietly pass.
@@ -187,7 +188,6 @@ function applySemantic(dir: string, result: CheckResult, requireVerify: boolean)
   }
   // BINDING, under either flag: a verdict given on other words says nothing about
   // the report as it stands, whatever it concluded.
-  const binding = bindToWorklist(dir, verdicts, { strict: true });
   if (!binding.derivable) {
     result.ok = false;
     result.errors.push(
