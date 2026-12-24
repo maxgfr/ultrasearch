@@ -306,4 +306,24 @@ describe("runMerge", () => {
     expect(runMerge({ runs: [d1], master: legacy, question: "Q" }).manifest.depth).toBe("deep");
     rmSync(root, { recursive: true, force: true });
   });
+
+  it("keeps the text of a page one sub-question read, though another had only its snippet", () => {
+    const root = scratch();
+    const [d1, d2] = [join(root, "r1"), join(root, "r2")] as const;
+    const page = { url: "https://shared.test/page", title: "Shared", backend: "duckduckgo" as const, score: 1, snippet: "s" };
+    subDossier(d1, "refused here", [{ ...page, text: "s", fullText: false, meta: { year: 2026 } }]);
+    subDossier(d2, "read here", [{ ...page, text: longText("the whole article") }]);
+    for (const runs of [
+      [d1, d2],
+      [d2, d1],
+    ]) {
+      const m = join(root, `m-${runs[0] === d1 ? 1 : 2}`);
+      const { sources } = runMerge({ runs, master: m, question: "Q" });
+      expect(sources).toHaveLength(1);
+      expect(sources[0]!.fullText).toBeUndefined();
+      expect(sources[0]!.meta).toMatchObject({ year: 2026, foundBy: 2, provenance: [{ runDir: d1 }, { runDir: d2 }] });
+      expect(readFileSync(join(m, "sources", "S1.md"), "utf8")).toContain("the whole article");
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
 });

@@ -83,10 +83,20 @@ export function runMerge(options: MergeOptions): MergeResult {
     lists.push(list);
   }
 
+  // A page one sub-question read stands in for the snippet or the wall that
+  // another was left with: the fusion keeps the first copy that has any text.
+  const wasRead = (r: RawSource): boolean => r.fullText !== false && !r.wall;
+  const read = new Map<string, RawSource>();
+  for (const r of lists.flat()) if (wasRead(r) && !read.has(identityKey(r))) read.set(identityKey(r), r);
+  const best = (r: RawSource): RawSource => {
+    const full = wasRead(r) ? undefined : read.get(identityKey(r));
+    return full ? { ...full, score: r.score, meta: { ...r.meta, ...full.meta } } : r;
+  };
+
   // Fuse across the combined pool (RRF over identity), then collapse near-dup
   // content. Both are deterministic and preserve a best-first order, which
   // writeDossier turns into S1..Sn.
-  const fused = fuseSources(lists);
+  const fused = fuseSources(lists.map((list) => list.map(best)));
   const deduped = dedupeNearDuplicates(fused);
   const merged = deduped.items;
   for (const it of merged) {
