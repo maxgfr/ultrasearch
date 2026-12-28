@@ -1,10 +1,10 @@
 {
-  "tag": "v1.43.5",
-  "engineVersion": "1.43.5",
+  "tag": "v1.43.6",
+  "engineVersion": "1.43.6",
   "sha256": {
-    "webindex-engine.mjs": "420a5e795c78eff43e0b475977ed0461c8208776f1f0df9545eb65019b990686",
-    "webindex-engine.d.mts": "79bbf89e43649b4620e7037afce4b8a2d507308470a44b6ae9d451355d21c847"
+    "webindex-engine.mjs": "971988e21cdeb575f38afb570ad35eea32071a372f0b7de07c8e797a0d4892c9",
+    "webindex-engine.d.mts": "1a665c53d205e334f43059f80c143e8511ddbf435b2932776208c33d00b774be"
   },
-  "syncedAt": "2026-12-24T20:07:24.934Z",
-  "commit": "777bfb908eefd2798e4371630a337a6ce20e291f"
+  "syncedAt": "2026-12-28T15:42:48.306Z",
+  "commit": "1543820abf124f7aabb0f3fe95ca08b11c8d41c7"
 }
