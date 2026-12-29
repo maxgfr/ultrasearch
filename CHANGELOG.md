@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.55.11](https://github.com/maxgfr/ultrasearch/compare/v1.55.10...v1.55.11) (2026-12-29)
+
+### Bug Fixes
+
+* **flights:** tell the empty form Google serves to a data center from a page nobody can read ([8279709](https://github.com/maxgfr/ultrasearch/commit/82797094615a1859944772f59e305581b57dfd1f))
+
 ## [1.55.10](https://github.com/maxgfr/ultrasearch/compare/v1.55.9...v1.55.10) (2026-12-28)
 
 ### Bug Fixes
