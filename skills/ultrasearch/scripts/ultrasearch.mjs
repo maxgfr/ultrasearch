@@ -16589,6 +16589,10 @@ var GATE = /\/(?:sgsync|sorry)(?:[/?]|$)|\/captcha|^https:\/\/consent\./i;
 function gateNote(finalUrl) {
   return finalUrl && GATE.test(finalUrl.split("?")[0]) ? "The site answered with a verification or consent page instead of results: whether it has offers is unknown" : void 0;
 }
+function emptyFormNote(html) {
+  const origin = html.match(/<input\b[^>]*\brole="combobox"[^>]*>/i)?.[0];
+  return origin && /\bvalue=""/i.test(origin) ? "Google answered with its empty search form instead of results, as it does to data-center addresses: whether it has offers is unknown" : void 0;
+}
 async function observe(url, source2, browser) {
   const base3 = { source: source2, url };
   let reason = "No readable flight offers on this page";
@@ -16608,7 +16612,7 @@ async function observe(url, source2, browser) {
     if (response.ok) {
       const result = extract(response.body);
       if (result) return result;
-      reason = gateNote(response.url) ?? reason;
+      reason = gateNote(response.url) ?? (source2 === "Google Flights" ? emptyFormNote(response.body) : void 0) ?? reason;
     } else reason = response.error || "HTTP " + response.status;
   }
   if (browser !== "off") {
@@ -16616,7 +16620,7 @@ async function observe(url, source2, browser) {
       const rendered = await readRenderedPage(url, { keepHtml: true, timeoutMs: 18e3 });
       const result = rendered.status < 400 && extract(rendered.html ?? "");
       if (result) return result;
-      reason = gateNote(rendered.finalUrl) ?? (rendered.note || "No readable itinerary cards in the rendered page");
+      reason = gateNote(rendered.finalUrl) ?? (source2 === "Google Flights" ? emptyFormNote(rendered.html ?? "") : void 0) ?? (rendered.note || "No readable itinerary cards in the rendered page");
     } catch (error) {
       reason = String(error);
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { flightLinks, gateNote, googleCards, lookupFlights, searchFlights } from "../src/flights.js";
+import { emptyFormNote, flightLinks, gateNote, googleCards, lookupFlights, searchFlights } from "../src/flights.js";
 import { nearbyAirports } from "../src/flight-airports.js";
 import { rankFlightOffers } from "../src/flight-offers.js";
 import { installFetchMock } from "./fetchmock.js";
@@ -111,6 +111,22 @@ describe("live flight comparison", () => {
     expect(gateNote("https://www.google.com/travel/flights?q=captcha/sorry")).toBeUndefined();
     expect(gateNote("https://www.skyscanner.fr/transport/vols/cdg/jfk/270301/")).toBeUndefined();
     expect(gateNote(undefined)).toBeUndefined();
+  });
+  it("calls the empty form Google serves to a data center unknown, and a searched route without offers unreadable", async () => {
+    const field = (value: string) => `<input type="text" value="${value}" role="combobox" aria-label="Where from? ${value}" />`;
+    // The second box of each end ("Where else?") is empty on every page.
+    const [empty, searched] = [field("") + field(""), field("Paris") + field("")];
+    expect(emptyFormNote(empty)).toMatch(/unknown/);
+    expect(emptyFormNote(searched)).toBeUndefined();
+    expect(emptyFormNote("<p>Something else</p>")).toBeUndefined();
+    for (const [body, why] of [
+      [empty, /empty search form/],
+      [searched, /^No readable flight offers/],
+    ] as const) {
+      installFetchMock(() => ({ body }));
+      const r = await lookupFlights({ query: "CDG JFK 2027-02-27", lang: "en", region: "FR", browser: "off" });
+      expect(r.pages[0]!.observations[0]).toMatchObject({ source: "Google Flights", unavailable: expect.stringMatching(why) });
+    }
   });
   it("refuses a departure in the past and skips the flexible dates that are", async () => {
     const now = Date.parse("2026-12-22T12:00:00Z");

@@ -168,6 +168,16 @@ export function gateNote(finalUrl: string | undefined): string | undefined {
     : undefined;
 }
 
+// To a data-center address Google also answers with its search form, the date
+// kept and the airports emptied, whatever the link. The origin is the first
+// field of the form: filled in, a page without offers is a page to look at.
+export function emptyFormNote(html: string): string | undefined {
+  const origin = html.match(/<input\b[^>]*\brole="combobox"[^>]*>/i)?.[0];
+  return origin && /\bvalue=""/i.test(origin)
+    ? "Google answered with its empty search form instead of results, as it does to data-center addresses: whether it has offers is unknown"
+    : undefined;
+}
+
 async function observe(url: string, source: "Google Flights" | "Skyscanner", browser: BrowserMode) {
   const base = { source, url };
   let reason = "No readable flight offers on this page";
@@ -191,7 +201,7 @@ async function observe(url: string, source: "Google Flights" | "Skyscanner", bro
     if (response.ok) {
       const result = extract(response.body);
       if (result) return result;
-      reason = gateNote(response.url) ?? reason;
+      reason = gateNote(response.url) ?? (source === "Google Flights" ? emptyFormNote(response.body) : undefined) ?? reason;
     } else reason = response.error || "HTTP " + response.status;
   }
   if (browser !== "off") {
@@ -199,7 +209,10 @@ async function observe(url: string, source: "Google Flights" | "Skyscanner", bro
       const rendered = await readRenderedPage(url, { keepHtml: true, timeoutMs: 18000 });
       const result = rendered.status < 400 && extract(rendered.html ?? "");
       if (result) return result;
-      reason = gateNote(rendered.finalUrl) ?? (rendered.note || "No readable itinerary cards in the rendered page");
+      reason =
+        gateNote(rendered.finalUrl) ??
+        (source === "Google Flights" ? emptyFormNote(rendered.html ?? "") : undefined) ??
+        (rendered.note || "No readable itinerary cards in the rendered page");
     } catch (error) {
       reason = String(error);
     }
